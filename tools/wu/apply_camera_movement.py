@@ -14,6 +14,12 @@ for file, old, new, count in ops:
     if n != count:
         raise RuntimeError(f"{file}: expected {count}, found {n}: {old[:120]}")
     p.write_text(s.replace(old, new), encoding="utf-8")
-for file in ("wu_movement.rs", "wu_movement_math.rs"):
+for file in ("wu_movement.rs", "wu_movement_math.rs", "wu_stance_core.rs"):
     (root / "engine/nvf-play/src" / file).write_bytes((root / "tools/wu" / file).read_bytes())
-print("WU movement first integration applied; not a full package.")
+lib = root / "engine/nvf-play/src/lib.rs"
+s = lib.read_text(encoding="utf-8")
+anchor = "pub mod wu_movement;\n"
+if s.count(anchor) != 1:
+    raise RuntimeError("WU movement module anchor missing or ambiguous")
+lib.write_text(s.replace(anchor, anchor + "pub mod wu_stance_core;\n"), encoding="utf-8")
+print("WU movement integration and stance core applied; live stance adapter pending.")

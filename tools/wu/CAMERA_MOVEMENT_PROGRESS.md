@@ -7,3 +7,7 @@ First source integration (not release):
 - No changes to native ADS, sprint camera, jump, swim, VATS, or core accepted Bodycam motion.
 - Preflight only (source anchors and pure math / Bodycam standalone tests), not full Windows compile. Native settings menu and ECS integrations remain uncompiled and untested in game.
 Still pending: actual prone, lean, vault, climb + lawful animation assets and collision/transition integration, Power Armor profile, noise and full stance stability, custom preset manager, final equipment rules and full test/build/package.
+
+## Stance/traversal foundation
+- Added pure state controller with native stance synchronization, prone requests and safe rise, animation/context gating, traversal classification, cancellation and collision-limited lean shares. Tested separately; not yet wired to actual player physics/rig/input.
+- Added local animation inventory helper, source/permission notes and adapter requirements. No external assets bundled. See WU_STANCE_INTEGRATION.md.

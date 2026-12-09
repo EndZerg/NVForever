@@ -22,6 +22,14 @@ jobs:
         run: |
           rustc --edition=2021 --test tools/wu/wu_movement_math.rs -o wu-movement-tests
           ./wu-movement-tests
+      - name: Test stance and traversal state core
+        run: |
+          rustc --edition=2021 --test tools/wu/wu_stance_core.rs -o wu-stance-tests
+          ./wu-stance-tests
+      - name: Test animation asset inventory helper
+        run: |
+          python -m py_compile tools/wu/inspect_movement_assets.py
+          python -c "import sys; sys.path.insert(0,'tools/wu'); from inspect_movement_assets import inspect; r=inspect(['Meshes/_1stperson/prone_idle.kf','Meshes/climb.kf','readme.txt']); assert r['prone'][0]['view_hint']=='first' and len(r['climb'])==1 and not r['lean']"
       - name: Test preserved Bodycam core
         run: |
           rustc --edition=2021 --test engine/nvforever/src/tactical_bodycam.rs -o wu-bodycam-tests
