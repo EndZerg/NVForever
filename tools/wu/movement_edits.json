@@ -259,6 +259,12 @@
   ],
   [
     "engine/nvf-play/src/player.rs",
+    "struct Status {",
+    "pub(crate) struct Status {",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
     "fn log_status(time: Res<Time>",
     "pub(crate) fn log_status(time: Res<Time>",
     1
