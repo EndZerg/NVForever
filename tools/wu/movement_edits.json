@@ -561,7 +561,7 @@
     "engine/nvf-play/src/settings_layout.rs",
     "\"wu-lean\", \"\", \"[World Interaction]\"",
     "\"wu-lean\", \"wu-prone\", \"wu-crawl-pace\", \"wu-traversal\", \"wu-movement-noise\", \"wu-crouch-noise\", \"wu-sprint-noise\", \"\", \"[World Interaction]\"",
-    1
+    2
   ],
   [
     "docs/settings-reference.md",
