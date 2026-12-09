@@ -83,3 +83,7 @@ New explicit path catalogue and one-time diagnostic in drive_body decode 14 sele
 
 ## Per-suit Power Armor settings
 - Added bounded, versioned per-suit profiles persisted in native settings: capture the four generic pace, AP, inertia and camera-follow sliders for the actual worn upper-body powered suit, or remove the override. Key uses its editor ID and plugin-local record number (not high load-order byte). Invalid keys/configs fail closed, profiles are inactive with WU armor off, and generic movement defaults retain saved custom profiles. No hardcoded recovered balance values; ordinary native mechanical footstep records remain. Standalone roundtrip tests added. New integration requires verification.
+
+## Combined test candidate
+- Integrated Windows check and native collision regression for aca8bb7 succeeded (run 48361013509); 6089f51 per-suit profiles passed preflight (48361680921).
+- A single guarded test artifact workflow checks the exact combined revision, then builds once only if verification and Windows type-check pass. Includes MO2 config, local asset staging helper and acceptance instructions. Stable v0.2 unchanged. No stable release declaration. Third-person full-body traversal, advanced sprint traversal, unsupported weapon poses, provisional balance and in-game acceptance remain limitations.

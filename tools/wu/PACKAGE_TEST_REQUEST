@@ -1,0 +1,1 @@
+Combined Camera & Movement test candidate, requested after integrated aca8bb7 validation and 6089f51 preflight. Run all gates on the exact new commit before the single Windows build. Not PACKAGE_READY or stable release.

@@ -12,7 +12,7 @@ import json
 import shutil
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".git").exists() and (p / "tools/wu").is_dir()), None)
 PRONE_ROOTS = tuple(
     "meshes/animgroupoverride/" + name + "/_male/"
     for name in ("em_prone", "em_prone_move", "em_prone_move360", "em_prone_move360weap")
@@ -67,7 +67,7 @@ def inventory(sources):
 
 def stage(sources, output):
     output = Path(output).resolve()
-    if output.is_relative_to(ROOT):
+    if ROOT is not None and output.is_relative_to(ROOT):
         raise ValueError("Output must be outside the Git repository")
     if output.exists():
         raise FileExistsError("Use a new empty destination; existing mods are not changed")

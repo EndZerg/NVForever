@@ -1,0 +1,90 @@
+name: WU Camera and Movement - combined Windows test
+on:
+  push:
+    branches: [wu-dev]
+    paths:
+      - 'tools/wu/PACKAGE_TEST_REQUEST'
+permissions:
+  contents: read
+concurrency:
+  group: wu-camera-movement-test
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Apply source integration and verify exact anchors
+        run: python tools/wu/apply_camera_movement.py
+      - name: Test standalone movement math
+        run: |
+          rustc --edition=2021 --test tools/wu/wu_movement_math.rs -o wu-movement-tests
+          ./wu-movement-tests
+      - name: Test stance and traversal state core
+        run: |
+          rustc --edition=2021 --test tools/wu/wu_stance_core.rs -o wu-stance-tests
+          ./wu-stance-tests
+      - name: Test animation asset inventory helper
+        run: |
+          python -m py_compile tools/wu/inspect_movement_assets.py
+          python -c "import sys; sys.path.insert(0,'tools/wu'); from inspect_movement_assets import inspect; r=inspect(['Meshes/_1stperson/prone_idle.kf','Meshes/climb.kf','readme.txt']); assert r['prone'][0]['view_hint']=='first' and len(r['climb'])==1 and not r['lean']"
+      - name: Test isolated local animation staging
+        run: python tools/wu/test_stage_movement_assets.py
+      - name: Test Bodycam preset serialization
+        run: |
+          printf 'mod tactical_bodycam;\nmod wu_preset_core;\n' > engine/nvforever/src/wu_preset_test.rs
+          rustc --edition=2021 --test engine/nvforever/src/wu_preset_test.rs -o wu-preset-tests
+          ./wu-preset-tests
+      - name: Test external animation path catalogue
+        run: |
+          rustc --edition=2021 --test tools/wu/wu_animation_catalog.rs -o wu-animation-tests
+          ./wu-animation-tests
+      - name: Test preserved Bodycam core
+        run: |
+          rustc --edition=2021 --test engine/nvforever/src/tactical_bodycam.rs -o wu-bodycam-tests
+          ./wu-bodycam-tests
+      - name: Native prone collision regression
+        run: cargo test --locked -p fnv-phys --lib wu_horizontal_collider_refuses_to_rise_under_low_ceiling
+  build:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: engine -> target
+          cache-on-failure: true
+      - name: Apply combined source
+        run: python tools/wu/apply_camera_movement.py
+      - name: Type-check exact combined Windows source
+        working-directory: engine
+        run: cargo check --release --locked -p nvforever
+      - name: Build combined Windows executable
+        working-directory: engine
+        run: cargo build --release --locked -p nvforever
+      - name: Stage one test package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/engine, dist/module/Config/WastelandUnfiltered, dist/Support | Out-Null
+          Copy-Item engine/target/release/nvforever.exe dist/engine/
+          Copy-Item LICENSE,LEGAL.md dist/engine/
+          Copy-Item tools/wu/bodycam-v02.ini dist/module/Config/WastelandUnfiltered/bodycam.ini
+          Copy-Item tools/wu/stage_movement_assets.py dist/Support/
+          Copy-Item tools/wu/CAMERA_MOVEMENT_TEST_README.md dist/README.md
+          $env:GITHUB_SHA | Set-Content dist/SOURCE_COMMIT.txt
+          Compress-Archive -Path dist/module/* -DestinationPath dist/WU-Camera-Movement-MO2.zip -Force
+          Remove-Item dist/module -Recurse -Force
+      - uses: actions/upload-artifact@v7
+        with:
+          name: WU-Camera-Movement-Test-Windows
+          path: dist/
+          if-no-files-found: error
