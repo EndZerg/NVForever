@@ -1,3 +1,3 @@
-Retry consolidated integration check after correcting workspace for native physics tests.
-Source parent: 113c3c423a095309300b6935dc5267e5c25e5141
+Recheck after the actual compiler lifetime fix and armor-weight inertia integration.
+Source parent: ed73ebb1d2ff958fffc139e0c4699c7976965f2a
 No release.

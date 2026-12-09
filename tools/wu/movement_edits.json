@@ -152,13 +152,13 @@
   [
     "engine/nvf-play/src/player.rs",
     "        if let Some(w)=wu.as_deref_mut() {\n            if let Some(e)=e.as_ref(){ w.set_load(e.weight,e.capacity); } else { w.set_load(0.0,0.0); }\n        }",
-    "        if let Some(w)=wu.as_deref_mut() {\n            if let Some(e)=e.as_ref(){ w.set_load(e.weight,e.capacity); } else { w.set_load(0.0,0.0); }\n            // Only a worn suit with the native Power Armor flag and upper-body slot;\n            // a helmet alone does not grant servo assistance.\n            w.armor_id = sim.world.peek(FormId::PLAYER_REF)\n                .and_then(|s|s.inventory.as_ref()).map(|i|i.equipped()).unwrap_or_default()\n                .into_iter().filter(|id|sim.forms.item(*id).is_some_and(|item|\n                    item.power_armor && item.slots.is_some_and(|bits|bits & (1 << 2) != 0)))\n                .map(|id|id.0).min();\n        }",
+    "        if let Some(w)=wu.as_deref_mut() {\n            if let Some(e)=e.as_ref(){ w.set_load(e.weight,e.capacity); } else { w.set_load(0.0,0.0); }\n            // Only a worn suit with the native Power Armor flag and upper-body slot;\n            // a helmet alone does not grant servo assistance.\n            w.armor_id = sim.world.peek(FormId::PLAYER_REF)\n                .and_then(|s|s.inventory.as_ref()).map(|i|i.equipped()).unwrap_or_default()\n                .into_iter().filter(|id|sim.forms.item(*id).is_some_and(|item|\n                    item.power_armor && item.slots.is_some_and(|bits|bits & (1 << 2) != 0)))\n                .map(|id|id.0).min();\n            w.armor_weight=w.armor_id.and_then(|id|sim.forms.item(FormId(id))).and_then(|item|item.weight).unwrap_or(0.0);\n        }",
     1
   ],
   [
     "engine/nvf-play/src/player.rs",
     "w.set_load(0.0,0.0);} return };",
-    "w.set_load(0.0,0.0); w.armor_id=None;} return };",
+    "w.set_load(0.0,0.0); w.armor_id=None; w.armor_weight=0.0;} return };",
     1
   ],
   [
@@ -597,6 +597,60 @@
     "engine/nvforever/src/player_body.rs",
     "(frame.upright && wu_lean==0.0, first_eye, third_eye)",
     "(frame.upright && wu_lean==0.0 && !wu_prone_active, first_eye, third_eye)",
+    1
+  ],
+  [
+    "engine/nvf-play/src/inertia.rs",
+    "    pub fn step(&mut self, key: [f32; 2], walk: bool, dt: f32) -> [f32; 2] {\n        if key",
+    "    pub fn step(&mut self, key: [f32; 2], walk: bool, dt: f32) -> [f32; 2] {\n        self.step_with_time_scale(key,walk,dt,1.0)\n    }\n    /// WU extends the existing spring response rather than introducing a second\n    /// movement inertia system. A neutral scale gives the original behavior.\n    pub fn step_with_time_scale(&mut self, key:[f32;2], walk:bool, dt:f32, time_scale:f32)->[f32;2] {\n        let time_scale=if time_scale.is_finite(){time_scale.clamp(1.0,2.0)}else{1.0};\n        if key",
+    1
+  ],
+  [
+    "engine/nvf-play/src/inertia.rs",
+    "let omega = omega_for(self.weighted(if starting { START_SECONDS } else { STOP_SECONDS }));",
+    "let omega = omega_for(self.weighted(if starting { START_SECONDS } else { STOP_SECONDS })*time_scale);",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "inertia.step(key, intent.walk && sprint.0 < crate::sprint::RUN_GAIT_FROM, dt)",
+    "inertia.step_with_time_scale(key, intent.walk && sprint.0 < crate::sprint::RUN_GAIT_FROM, dt, wu.as_deref().map_or(1.0,|w|w.armor_inertia_time()))",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "pub const NVF_FEATURES_KEYS: [&str; 47]",
+    "pub const NVF_FEATURES_KEYS: [&str; 48]",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "    \"wu-armor-ap\",\n    \"wu-armor-follow\",",
+    "    \"wu-armor-ap\",\n    \"wu-armor-inertia\",\n    \"wu-armor-follow\",",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "\"wu-armor-ap\", \"wu-armor-follow\", \"wu-presets\", \"wu-lean\",",
+    "\"wu-armor-ap\", \"wu-armor-inertia\", \"wu-armor-follow\", \"wu-presets\", \"wu-lean\",",
+    1
+  ],
+  [
+    "engine/nvf-play/src/settings_layout.rs",
+    "        (\"wu-armor-follow\", \"Gameplay\"),",
+    "        (\"wu-armor-inertia\", \"Gameplay\"),\n        (\"wu-armor-follow\", \"Gameplay\"),",
+    1
+  ],
+  [
+    "engine/nvf-play/src/settings_layout.rs",
+    "\"wu-armor-ap\", \"wu-armor-follow\", \"wu-presets\", \"wu-lean\",",
+    "\"wu-armor-ap\", \"wu-armor-inertia\", \"wu-armor-follow\", \"wu-presets\", \"wu-lean\",",
+    2
+  ],
+  [
+    "docs/settings-reference.md",
+    "### `wu-armor-follow`: WU setting",
+    "### `wu-armor-inertia`: Power armor inertia\n\n- Additional native movement spring time based on the actual worn suit weight, with a configurable upper limit; provisional balance. No effect with the WU armor switch off.\n\n### `wu-armor-follow`: WU setting",
     1
   ]
 ]

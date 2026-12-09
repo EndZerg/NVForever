@@ -24,6 +24,14 @@ pub fn movement_noise(enabled: bool, grounded: bool, swimming: bool, sneaking: b
     if sneaking { return crouch; }
     1.0 + finite(sprint_share, 0.0, 1.0, 0.0) * (sprint - 1.0)
 }
+/// Extra acceleration/braking time for a worn powered suit, based on the
+/// suit's actual item mass (not its load-order slot or hardcoded FormID).
+/// The scale and reference mass are provisional tuning, not original WU balance.
+pub fn armor_inertia(enabled:bool,suit_weight:f32,max_extra:f32)->f32{
+    if !enabled{return 1.0;}
+    let mass=finite(suit_weight,0.0,100.0,0.0)/100.0;
+    1.0+mass*finite(max_extra,0.0,1.0,0.0)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,6 +52,14 @@ mod tests {
         assert!((factor(true,true,false,false,0.5)-1.2).abs()<1e-5);
         assert_eq!(factor(true,true,false,false,f32::NAN),1.0);
         assert_eq!(movement_noise(true,true,false,true,0.0,f32::NAN,1.0),1.0);
+    }
+    #[test] fn armor_inertia_uses_real_mass_and_safe_fallback(){
+        assert_eq!(armor_inertia(false,100.0,0.5),1.0);
+        assert_eq!(armor_inertia(true,50.0,0.5),1.25);
+        assert_eq!(armor_inertia(true,100.0,0.5),1.5);
+        assert_eq!(armor_inertia(true,200.0,0.5),1.5);
+        assert_eq!(armor_inertia(true,f32::NAN,0.5),1.0);
+        assert_eq!(armor_inertia(true,50.0,f32::NAN),1.0);
     }
     #[test] fn load_is_bounded_and_opt_in() {
         assert_eq!(load_ratio(50.0,100.0),0.5);
