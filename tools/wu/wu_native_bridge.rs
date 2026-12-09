@@ -1,9 +1,13 @@
-//! Read-only native stance/physics bridge. It never requests movement or fakes pose assets.
+//! Native movement observation and experimental stationary lean.
 use bevy::prelude::*;
-use crate::{PlaySet, PlayState, control::{PlayerControl, ControlLocks}, player::{MoveIntent, ViewDriven, NoClip, PlayerToddler}, phys::PhysState, furniture::PlayerSeat};
+use bevy::window::{CursorOptions,PrimaryWindow};
+use fnv_collide::{Iso,Shape};
+use fnv_phys::Filter;
+use crate::{PlaySet, PlayState, bindings::{ControlInput,Control,GAME_CONTROLS}, control::{PlayerControl, ControlLocks}, player::{MoveIntent, ViewDriven, NoClip, PlayerToddler, Player,BodySet}, phys::PhysState, furniture::PlayerSeat};
 use crate::wu_stance_core::{Controller, Context};
 use crate::wu_movement::WuMovement;
 
+pub const MAX_LEAN_DEG:f32=12.0;
 #[derive(Resource, Default)]
 pub struct NativeStance {
     pub controller: Controller,
@@ -13,18 +17,57 @@ pub struct NativeStance {
 }
 pub fn register(app: &mut App) {
     app.init_resource::<NativeStance>()
-        .add_systems(Update, observe.after(PlaySet::Physics).before(PlaySet::Activation));
+        .add_systems(Update, observe.in_set(PlaySet::Physics).after(crate::player::log_status).before(BodySet));
 }
+// Sample conservative spheres along the upright body's torso/head/arms. A true
+// sweep is used, not a ray. This is a conservative approximation, not a new
+// articulated player collider. Errors and overlaps fail closed.
+fn side_clear(p:&mut PhysState,feet:Vec3,heading:f32,height:f32,sign:f32)->f32{
+    let Some(c)=p.player.as_ref() else {return 0.0};
+    let filter=Filter{exclude:vec![c.key()],no_actors:true,exclude_layers:fnv_phys::layers::character_ignores(),..Default::default()};
+    let forward=Vec3::new(heading.sin(),heading.cos(),0.0);
+    let right=Vec3::new(heading.cos(),-heading.sin(),0.0);
+    let angle=MAX_LEAN_DEG.to_radians()*sign;
+    let turn=Quat::from_axis_angle(forward,angle);
+    let queries=p.world.queries_no_hitvol();
+    let mut limit=1.0_f32;
+    for (z,ahead,radius) in [(0.48,0.0,12.0),(0.72,0.0,14.0),(0.94,0.0,10.0),(0.68,25.0,10.0)]{
+        let local=Vec3::Z*(height*z)+forward*ahead;
+        let origin=feet+local;
+        let delta=turn*local-local;
+        // The chord approximates the short arc; extra sphere radius and contact
+        // margin give conservative clearance for small angles.
+        let shape=Shape::Sphere{radius:radius+3.0};
+        let at=Iso{translation:origin.to_array(),..Iso::IDENTITY};
+        let motion=if delta.dot(right)*sign<0.0 {return 0.0}else{delta.to_array()};
+        match queries.sweep(&shape,&at,motion,&filter){
+            Ok(None)=>{},
+            Ok(Some(h))=>limit=limit.min((h.fraction-0.1).clamp(0.0,1.0)),
+            Err(_)=>return 0.0,
+        }
+    }
+    limit
+}
+fn key(input:&ControlInput,k:KeyCode)->bool{
+    !GAME_CONTROLS.iter().any(|(c,_,_)|input.bindings.get(*c).key==Some(k))
+        && !input.blocked.as_ref().is_some_and(|b|b.keys.contains(&k))
+        && input.keys.pressed(k)
+}
+#[allow(clippy::too_many_arguments)]
 fn observe(
     mut native: ResMut<NativeStance>,
     state: Option<Res<State<PlayState>>>,
-    phys: Option<Res<PhysState>>,
+    mut phys: Option<ResMut<PhysState>>,
+    player: Option<Res<Player>>,
     control: Option<Res<PlayerControl>>,
     intent: Option<Res<MoveIntent>>,
     locks: Option<Res<ControlLocks>>,
     (seat,driven,noclip,toddler,wu): (Option<Res<PlayerSeat>>,Option<Res<ViewDriven>>,Option<Res<NoClip>>,Option<Res<PlayerToddler>>,Option<Res<WuMovement>>),
+    input:ControlInput,
+    cursor:Query<&CursorOptions,With<PrimaryWindow>>,
+    time:Res<Time>,
 ) {
-    let (Some(p),Some(c))=(phys.as_deref(),control.as_deref()) else {
+    let (Some(p),Some(c))=(phys.as_deref_mut(),control.as_deref()) else {
         *native=NativeStance::default(); return
     };
     if native.travel_serial!=Some(p.travel_serial) {
@@ -33,21 +76,39 @@ fn observe(
     }
     let ch=p.player.as_ref();
     native.body_height=ch.map(|ch|ch.params.height);
+    let grounded=ch.is_some_and(|ch|ch.grounded);
+    let swimming=ch.is_some_and(|ch|ch.swimming);
+    let h=ch.map_or(0.0,|ch|ch.params.height);
     let locked=locks.as_deref().is_some_and(|l|l.movement||l.sneaking||l.looking||l.fighting)
         || seat.as_deref().is_some_and(|s|s.hold.is_some())
         || driven.as_deref().is_some_and(|d|d.0) || noclip.as_deref().is_some_and(|n|n.0)
         || toddler.as_deref().is_some_and(|t|t.active) || c.cinematic || c.scene_cam || c.wheel;
+    let live=state.as_deref().is_some_and(|s|*s.get()==PlayState::Playing) && ch.is_some();
+    let crouched=intent.as_deref().is_some_and(|i|i.sneak)||c.sneak;
+    let still=intent.as_deref().is_none_or(|i|i.forward.abs()+i.right.abs()<0.05 && !i.jump);
+    let enabled=wu.as_deref().is_some_and(|w|w.lean_enabled);
+    let armored=wu.as_deref().is_some_and(|w|w.armor_id.is_some());
     native.context=Context {
-        live: state.as_deref().is_some_and(|s|*s.get()==PlayState::Playing) && ch.is_some(),
-        grounded: ch.is_some_and(|ch|ch.grounded),
-        swimming: ch.is_some_and(|ch|ch.swimming),
-        locked,
-        power_armor: wu.as_deref().is_some_and(|w|w.armor_id.is_some()),
-        // These are false until actual swept collision and rig availability are verified.
-        prone_space:false, rise_space:false, prone_animation:false, lean_animation:false,
+        live,grounded,swimming,locked,
+        power_armor:armored,
+        prone_space:false, rise_space:false, prone_animation:false,
+        lean_animation:enabled&&!armored&&still&&!c.aiming&&!c.sprint_held&&!c.third_person_view()
+            &&c.talk_camera==0.0&&!input.suppressed()&&!input.controller()&&!input.held(Control::Use)
+            &&crate::player::look_input_on(&cursor,false),
     };
-    if !native.context.live || native.context.swimming || native.context.locked {
-        native.controller.reset();
+    if !live || swimming || locked {native.controller.reset();}
+    native.controller.sync_native(crouched);
+    let ctx=native.context;
+    let requested=(i32::from(key(&input,KeyCode::Numpad6))-i32::from(key(&input,KeyCode::Numpad4))) as f32;
+    let mut left=0.0;let mut right=0.0;
+    if ctx.live&&ctx.grounded&&!ctx.swimming&&!ctx.locked&&ctx.lean_animation {
+        if let Some(pl)=player.as_deref().filter(|_|h>0.0) {
+            // When the native sneak collider is not shortened, use its visual height.
+            let h=if crouched {h.min(fnv_phys::character::HEIGHT*fnv_phys::character::CROUCH_HEIGHT_SCALE)}else{h};
+            let old=native.controller.lean();
+            if requested<0.0||old<0.0 {left=side_clear(p,Vec3::from_array(pl.feet),pl.heading,h,-1.0);}
+            if requested>0.0||old>0.0 {right=side_clear(p,Vec3::from_array(pl.feet),pl.heading,h,1.0);}
+        }
     }
-    native.controller.sync_native(intent.as_deref().is_some_and(|i|i.sneak)||c.sneak);
+    native.controller.update_lean(requested,left,right,ctx,time.delta_secs());
 }

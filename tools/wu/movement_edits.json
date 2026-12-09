@@ -256,5 +256,83 @@
     "mod wu_preset_ui;\n",
     "mod wu_preset_ui;\nmod wu_animation_catalog;\n",
     1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "fn log_status(time: Res<Time>",
+    "pub(crate) fn log_status(time: Res<Time>",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    (mut driven, parents, mut toddler, play_state, free_cam, wu_movement, mut wu_assets_probed): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Option<ResMut<nvf_play::player::PlayerToddler>>, Option<Res<State<nvf_play::PlayState>>>, Option<Res<nvf_play::free_cam::FreeCam>>, Option<Res<nvf_play::wu_movement::WuMovement>>, Local<bool>),",
+    "    (mut driven, parents, mut toddler, play_state, free_cam, wu_movement, mut wu_assets_probed, wu_native): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Option<ResMut<nvf_play::player::PlayerToddler>>, Option<Res<State<nvf_play::PlayState>>>, Option<Res<nvf_play::free_cam::FreeCam>>, Option<Res<nvf_play::wu_movement::WuMovement>>, Local<bool>, Option<Res<nvf_play::wu_native_bridge::NativeStance>>),",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    let lean = if third_view { crate::sprint_view::lean(sprint_share) } else { Quat::IDENTITY };",
+    "    // Procedural lean is a shared world-space rig transform, never a camera-only roll.\n    // Stationary hip-fire only for this initial opt-in integration.\n    let wu_lean = if state.tactical_bodycam_installed && state.tactical_bodycam && state.bodycam_config.directional\n        && !third_view && !control.aiming && !control.wheel && !driven.0\n        && control.talk_camera==0.0 && !paused.as_deref().is_some_and(|p|p.0)\n        && play_state.as_deref().is_some_and(|s|*s.get()==nvf_play::PlayState::Playing)\n        && !free_cam.as_deref().is_some_and(|f|f.active) && !pip.shown() && nvf_play::pipboy::glance::arm_clip(&pip,&glance).is_none()\n        && idles.held.is_none() && !idles.first.covers() && !hidden && body.first.is_some()\n        && grounded && !swimming && sprint_share<0.01 {\n        wu_native.as_deref().map_or(0.0,|n|n.controller.lean()) * nvf_play::wu_native_bridge::MAX_LEAN_DEG.to_radians()\n    } else {0.0};\n    let lean = if third_view { crate::sprint_view::lean(sprint_share) } else { Quat::from_rotation_y(wu_lean) };",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "rotation: Quat::from_rotation_z(-held), ..root }, look_pitch: pitch, special: &idles.first",
+    "rotation: Quat::from_rotation_z(-held)*Quat::from_rotation_y(wu_lean), ..root }, look_pitch: pitch, special: &idles.first",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    let first = Posed { root: Transform",
+    "    let wu_lean = if pipboy.is_none() {wu_lean} else {0.0};\n    let first = Posed { root: Transform",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    state.script_view = script_turn.is_some();\n    let bodycam_on",
+    "    if wu_lean != 0.0 {\n        let q = Quat::from_axis_angle(Vec3::new(player.heading.sin(),player.heading.cos(),0.0),wu_lean);\n        let base=player.body_view.unwrap_or_else(||crate::sprint_view::rolled_view(player.heading,player.pitch,0.0));\n        player.body_view=Some(q*base);\n    }\n    state.script_view = script_turn.is_some();\n    let bodycam_on",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    if let (true, Some(cam), Some(head)) = (frame.upright, first_eye, third_eye) {",
+    "    if let (true, Some(cam), Some(head)) = (frame.upright && wu_lean==0.0, first_eye, third_eye) {",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "pub const NVF_FEATURES_KEYS: [&str; 40]",
+    "pub const NVF_FEATURES_KEYS: [&str; 41]",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "    \"wu-presets\",\n    \"grass-fire\",",
+    "    \"wu-presets\",\n    \"wu-lean\",\n    \"grass-fire\",",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "\"wu-presets\"]),",
+    "\"wu-presets\", \"wu-lean\"]),",
+    1
+  ],
+  [
+    "engine/nvf-play/src/settings_layout.rs",
+    "        (\"wu-presets\", \"Display\"),",
+    "        (\"wu-presets\", \"Display\"),\n        (\"wu-lean\", \"Gameplay\"),",
+    1
+  ],
+  [
+    "engine/nvf-play/src/settings_layout.rs",
+    "\"wu-presets\", \"\", \"[World Interaction]\"",
+    "\"wu-presets\", \"wu-lean\", \"\", \"[World Interaction]\"",
+    2
+  ],
+  [
+    "docs/settings-reference.md",
+    "## NVF Features › World Interaction",
+    "### `wu-lean`: Lean (experimental)\n\n- Hold Num 4 or Num 6 while stationary; off by default. Requires active Bodycam and Directional Shooting.\n\n## NVF Features › World Interaction",
+    1
   ]
 ]

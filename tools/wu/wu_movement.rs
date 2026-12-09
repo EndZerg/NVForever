@@ -14,6 +14,7 @@ pub struct WuMovement {
     pub max_slowdown: f32,
     pub max_extra_ap: f32,
     pub injury: bool,
+    pub lean_enabled: bool,
     pub armor_movement: bool,
     pub armor_id: Option<u32>,
     pub armor_pace: f32,
@@ -23,7 +24,7 @@ pub struct WuMovement {
 impl Default for WuMovement {
     fn default() -> Self {
         Self { crouch: true, crouch_spread: 0.75, crouch_recoil: 0.8,
-            weight: false, load_ratio: 0.0, max_slowdown: 0.3, max_extra_ap: 0.5, injury: true, armor_movement: false, armor_id: None, armor_pace: 0.90, armor_ap: 0.80, armor_follow: 0.80 }
+            weight: false, load_ratio: 0.0, max_slowdown: 0.3, max_extra_ap: 0.5, injury: true, lean_enabled: false, armor_movement: false, armor_id: None, armor_pace: 0.90, armor_ap: 0.80, armor_follow: 0.80 }
     }
 }
 impl WuMovement {
@@ -71,5 +72,6 @@ pub fn register(app: &mut App) {
     slider!("wu-armor-pace","Power armor pace","Additional ground pace multiplier while wearing a power armor suit.",armor_pace,0.5_f32,1.0_f32);
     slider!("wu-armor-ap","Power armor servo AP","Sprint AP multiplier while wearing a power armor suit.",armor_ap,0.2_f32,1.0_f32);
     slider!("wu-armor-follow","Power armor camera follow","Bodycam follow strength multiplier in power armor.",armor_follow,0.2_f32,1.0_f32);
+    toggle!("wu-lean","Lean (experimental)","Hold Num 4 or Num 6 while stationary, weapon at hip. Requires Bodycam and Directional Shooting. Off by default.",lean_enabled);
     crate::wu_native_bridge::register(app);
 }
