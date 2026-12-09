@@ -1,0 +1,48 @@
+name: WU Bodycam v0.2 Windows build
+on:
+  workflow_dispatch:
+  push:
+    branches: [wu-bodycam-v0.2]
+    paths:
+      - tools/wu/**
+      - .github/workflows/wu-bodycam-v02.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: engine -> target
+          cache-on-failure: true
+      - name: Apply WU integration
+        run: python tools/wu/apply_bodycam_v02.py
+      - name: Camera motion and configuration tests
+        shell: pwsh
+        run: |
+          rustc --edition=2021 --test engine/nvforever/src/tactical_bodycam.rs -o wu-bodycam-tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\wu-bodycam-tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows engine
+        working-directory: engine
+        run: cargo build --release --locked -p nvforever
+      - name: Stage engine and MO2 module
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/engine, dist/module/Config/WastelandUnfiltered | Out-Null
+          Copy-Item engine/target/release/nvforever.exe dist/engine/
+          Copy-Item LICENSE,LEGAL.md dist/engine/
+          Copy-Item tools/wu/bodycam-v02.ini dist/module/Config/WastelandUnfiltered/bodycam.ini
+          Compress-Archive -Path dist/module/* -DestinationPath dist/WU-Tactical-Bodycam-v0.2-MO2.zip -Force
+      - uses: actions/upload-artifact@v7
+        with:
+          name: WU-Bodycam-v0.2-Windows
+          path: |
+            dist/engine/
+            dist/WU-Tactical-Bodycam-v0.2-MO2.zip
