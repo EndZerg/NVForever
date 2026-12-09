@@ -26,13 +26,13 @@
   [
     "engine/nvf-play/src/player.rs",
     "type StepSettings<'w> = (Option<Res<'w, crate::tweaks::TweakSettings>>, Option<ResMut<'w, PlayerControl>>, Option<Res<'w, crate::coop_hold::CoopHold>>);",
-    "type StepSettings<'w> = (Option<Res<'w, crate::tweaks::TweakSettings>>, Option<ResMut<'w, PlayerControl>>, Option<Res<'w, crate::coop_hold::CoopHold>>, Option<Res<'w, crate::wu_movement::WuMovement>>);",
+    "type StepSettings<'w> = (Option<Res<'w, crate::tweaks::TweakSettings>>, Option<ResMut<'w, PlayerControl>>, Option<Res<'w, crate::coop_hold::CoopHold>>, Option<Res<'w, crate::wu_movement::WuMovement>>, Option<ResMut<'w, crate::wu_native_bridge::NativeStance>>, Option<Res<'w, crate::control::ControlLocks>>);",
     1
   ],
   [
     "engine/nvf-play/src/player.rs",
     "    (tweaks, mut control, hold): StepSettings,",
-    "    (tweaks, mut control, hold, wu): StepSettings,",
+    "    (tweaks, mut control, hold, wu, mut wu_native, wu_locks): StepSettings,",
     1
   ],
   [
@@ -272,7 +272,7 @@
   [
     "engine/nvforever/src/player_body.rs",
     "    (mut driven, parents, mut toddler, play_state, free_cam, wu_movement, mut wu_assets_probed): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Option<ResMut<nvf_play::player::PlayerToddler>>, Option<Res<State<nvf_play::PlayState>>>, Option<Res<nvf_play::free_cam::FreeCam>>, Option<Res<nvf_play::wu_movement::WuMovement>>, Local<bool>),",
-    "    (mut driven, parents, mut toddler, play_state, free_cam, wu_movement, mut wu_assets_probed, wu_native): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Option<ResMut<nvf_play::player::PlayerToddler>>, Option<Res<State<nvf_play::PlayState>>>, Option<Res<nvf_play::free_cam::FreeCam>>, Option<Res<nvf_play::wu_movement::WuMovement>>, Local<bool>, Option<Res<nvf_play::wu_native_bridge::NativeStance>>),",
+    "    (mut driven, parents, mut toddler, play_state, free_cam, wu_movement, mut wu_assets_probed, mut wu_native): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Option<ResMut<nvf_play::player::PlayerToddler>>, Option<Res<State<nvf_play::PlayState>>>, Option<Res<nvf_play::free_cam::FreeCam>>, Option<Res<nvf_play::wu_movement::WuMovement>>, Local<bool>, Option<ResMut<nvf_play::wu_native_bridge::NativeStance>>),",
     1
   ],
   [
@@ -363,6 +363,72 @@
     "engine/nvforever/src/detection.rs",
     "let (det, before) = g.detect(&settings, FormId(d.id), FormId(t.id), &sit);",
     "let pair_settings = if t.id == FormId::PLAYER_REF.0 { &wu_player_settings } else { &settings };\n            let (det, before) = g.detect(pair_settings, FormId(d.id), FormId(t.id), &sit);",
+    1
+  ],
+  [
+    "crates/fnv-phys/src/character.rs",
+    "    /// One fixed step of character movement (call once per [`PhysWorld::step`], before\n",
+    "    /// WU traversal accepts only fixed support bodies, not moving references.\n    pub fn wu_fixed_owner(&self,owner:Owner)->bool{\n        match owner {\n            Owner::Terrain{..}=>true,\n            Owner::Ref{form_id,object,..}=>self.refs.get(&form_id).into_iter().flatten().any(|&b|\n                self.w.bodies.get(b).is_some_and(|body|body.is_fixed() &&\n                    matches!(Owner::decode(body.user_data),Some(Owner::Ref{object:o,..}) if o==object))),\n            _=>false,\n        }\n    }\n    /// Sweep the actual character shape along a straight segment, without sliding,\n    /// autostep, actor pass-through, or a teleport fallback.\n    pub fn wu_character_path_clear(&mut self,c:&Character,from:[f32;3],to:[f32;3])->bool{\n        if !from.iter().chain(to.iter()).all(|v|v.is_finite()){return false}\n        let k=self.k;\n        let delta=(vec3(to)-vec3(from))*k;\n        self.update_queries_for(crate::world::QueryConsumer::Controller);\n        let solid=solid_for(c.ignore_layers,false);\n        let filter=QueryFilter::default().exclude_sensors().exclude_rigid_body(c.body).predicate(&solid);\n        let q=self.w.query_pipeline_with_filter(filter);\n        let pose=Pose::from_translation((vec3(from)+Vector::Z*(c.params.height*0.5))*k);\n        let opts=ShapeCastOptions{max_time_of_impact:1.0,target_distance:0.0,stop_at_penetration:false,compute_impact_geometry_on_penetration:true};\n        if delta.length_squared()>1e-12 && q.cast_shape(&pose,delta,c.shape.as_ref(),opts).is_some(){return false}\n        self.queries().character_overlap(c,to).is_empty()\n    }\n    /// Commit one fixed swept traversal step to the native kinematic body.\n    /// Failure leaves position unchanged. Never call place_character here.\n    pub fn wu_traversal_step(&mut self,c:&mut Character,to:[f32;3],finished:bool)->Option<CharacterStep>{\n        if !self.wu_character_path_clear(c,c.feet,to){return None}\n        let dt=self.params.dt;\n        let from=c.feet;\n        c.feet=to;\n        c.grounded=finished;\n        c.ground_gap=finished.then_some(0.0);\n        c.vertical_speed=0.0;\n        c.velocity=if finished{[0.0;2]}else{[(to[0]-from[0])/dt,(to[1]-from[1])/dt]};\n        c.air_time=0.0;c.since_landing=None;c.walked_off_z=None;c.air_top_z=None;\n        c.held=None;c.perch_base=None;\n        self.w.bodies[c.body].set_next_kinematic_translation(c.center(self.k));\n        Some(CharacterStep{feet:to,grounded:finished,sliding:false,landed_speed:None,gap:c.gap,swimming:false,touched:Vec::new()})\n    }\n\n    /// One fixed step of character movement (call once per [`PhysWorld::step`], before\n",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "    // The world goes on behind this player's own menu in a co-op game while another player",
+    "    if let Some(n)=wu_native.as_deref_mut(){\n        n.begin_frame();\n        let allowed=*state.get()==PlayState::Playing && wu.as_deref().is_some_and(|w|w.traversal_enabled && w.armor_id.is_none())\n            && control.as_deref().is_some_and(|c|!c.weapon_out&&!c.sneak&&!c.third_person_view()&&!c.aiming&&!c.sprint_held&&!c.trigger&&!c.reload&&!c.wheel&&!c.cinematic&&!c.scene_cam&&c.talk_camera==0.0)\n            && wu_locks.as_deref().is_none_or(|l|!l.movement&&!l.fighting&&!l.looking&&!l.sneaking&&!l.pov)\n            && n.travel_serial==Some(phys.travel_serial) && n.traversal_view_ok\n            && seat.hold.is_none()&&!noclip.0&&d.auto_walk==0.0\n            && !toddler.as_deref().is_some_and(|t|t.active)\n            && !intent.jump;\n        if !allowed{n.cancel_traversal();}\n        if n.traversing(){\n            intent.forward=0.0;intent.right=0.0;intent.jump=false;\n            inertia.reset();player.placed=None;\n        }\n    }\n    // The world goes on behind this player's own menu in a co-op game while another player",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "        let s = p.world.move_character(c, CharacterInput { velocity: go, jump: intent.jump && i == 0, vertical: vz, view });",
+    "        let traversed=wu_native.as_deref_mut().and_then(|n|n.advance_traversal(&mut p.world,c,dt,player.heading));\n        let s=traversed.unwrap_or_else(||p.world.move_character(c, CharacterInput { velocity: go, jump: intent.jump && i == 0, vertical: vz, view }));",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    // Photo mode's Hide Player: no rig is drawn (the shadow stays).",
+    "    if let Some(n)=wu_native.as_deref_mut(){n.traversal_view_ok=false;}\n    // Photo mode's Hide Player: no rig is drawn (the shadow stays).",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    let third_view = control.third_person_view();\n    if let Some(o) = furniture.0.as_ref() {",
+    "    let third_view = control.third_person_view();\n    let wu_traversal_clip = |ctx:&mut ActorCtx,rig:&Rig,path:&str|->Option<Arc<Clip>>{\n        let path=crate::wu_animation_catalog::staged_path(path);\n        if !ctx.models.data.vfs.exists(&path){return None}\n        let clip=ctx.clip(&path)?;\n        let required=[\"Camera1st\",\"Bip01 L Hand\",\"Bip01 R Hand\"];\n        if !required.iter().all(|n|rig.animator.skel.by_name.contains_key(*n) && clip.tracks.iter().any(|(t,_)|t.as_str()==*n)){return None}\n        let len=clip.length();\n        if !len.is_finite() || !(0.3..=4.0).contains(&len){return None}\n        Some(clip)\n    };\n    let wu_traversal_view=wu_movement.as_deref().is_some_and(|w|w.traversal_enabled)\n        && !third_view && !control.weapon_out && !control.aiming && !control.wheel\n        && control.talk_camera==0.0 && !driven.0 && !hidden && !swimming\n        && furniture.0.is_none() && idles.held.is_none() && !idles.first.covers()\n        && !pip.shown() && nvf_play::pipboy::glance::arm_clip(&pip,&glance).is_none()\n        && !paused.as_deref().is_some_and(|p|p.0)\n        && !free_cam.as_deref().is_some_and(|f|f.on)\n        && !photo.as_deref().is_some_and(|p|p.on)\n        && !vats.as_deref().is_some_and(|v|v.holds_input())\n        && play_state.as_deref().is_some_and(|s|*s.get()==nvf_play::PlayState::Playing)\n        && m.hands.phase==WeaponPhase::Holstered;\n    let mut wu_traversal_pose:Option<(Arc<Clip>,f32)>=None;\n    if let Some(n)=wu_native.as_deref_mut(){\n        n.traversal_ready=[0.0;2];\n        if let Some(rig)=body.first.as_ref().filter(|_|wu_traversal_view){\n            let clips=[wu_traversal_clip(&mut ctx,rig,crate::wu_animation_catalog::MANTLE_LOW),\n                wu_traversal_clip(&mut ctx,rig,crate::wu_animation_catalog::MANTLE_BASE)\n                    .or_else(||wu_traversal_clip(&mut ctx,rig,crate::wu_animation_catalog::CLIMB_ALT))];\n            n.traversal_ready=std::array::from_fn(|i|clips[i].as_ref().map_or(0.0,|c|c.length()));\n            n.traversal_view_ok=n.traversal_ready.iter().any(|s|*s>0.0);\n            wu_traversal_pose=n.traversal_pose.and_then(|(action,phase)|{\n                let i=match action{nvf_play::wu_stance_core::Action::Vault=>0,nvf_play::wu_stance_core::Action::Climb=>1,_=>return None};\n                Some((clips[i].as_ref()?.clone(),phase))\n            });\n        }\n    }\n    if let Some(o) = furniture.0.as_ref() {",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "posed: Posed, ctx: &mut ActorCtx, (transforms, parents): (&mut Query<&mut Transform>, &Query<&ChildOf>)) -> Option<(Vec3, Option<Quat>)>",
+    "posed: Posed, ctx: &mut ActorCtx, (transforms, parents): (&mut Query<&mut Transform>, &Query<&ChildOf>), wu_traversal: Option<(&Arc<Clip>,f32)>) -> Option<(Vec3, Option<Quat>)>",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    a.end();\n    // Movement clips play at the speed the character actually moves",
+    "    // Traversal motion has a single physics-driven clock; sample the real KF.\n    const WU_TRAVERSAL_TAG:u32=0x2000_0010;\n    if let Some((clip,phase))=wu_traversal.filter(|_|rig.view==View::First){\n        let i=a.want(clip,WU_TRAVERSAL_TAG,1.0,Mode::Once,0.0);\n        let l=&mut a.layers[i];\n        l.rate=0.0;l.time=clip.length()*phase.clamp(0.0,1.0);\n        l.sequence_priority=100;l.weight=1.0;l.ease=1.0;\n        view_driven=true;\n    }else{\n        a.layers.retain(|l|l.tag!=WU_TRAVERSAL_TAG);\n    }\n    a.end();\n    // Movement clips play at the speed the character actually moves",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "pose_rig(&mut body.third, &frame, &events, third, &mut ctx, (&mut transforms, &parents))",
+    "pose_rig(&mut body.third, &frame, &events, third, &mut ctx, (&mut transforms, &parents), None)",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "pose_rig(f, &frame, &events, first, &mut ctx, (&mut transforms, &parents))",
+    "pose_rig(f, &frame, &events, first, &mut ctx, (&mut transforms, &parents), wu_traversal_pose.as_ref().map(|(clip,phase)|(clip,*phase)))",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    let seen = Seen { body: seen.body && !state.out_of_view, ..seen };",
+    "    // Only first-person traversal clips are available; hide the unanimated third rig during that action.\n    let seen = Seen { body: seen.body && !state.out_of_view && wu_traversal_pose.is_none(), ..seen };",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    let sway = crate::view_sway::rescale(sway, sway_share * if live { GLANCE_SWAY } else { 1.0 });",
+    "    let sway = if wu_traversal_pose.is_some(){SwayPose::NONE}else{crate::view_sway::rescale(sway, sway_share * if live { GLANCE_SWAY } else { 1.0 })};",
     1
   ]
 ]

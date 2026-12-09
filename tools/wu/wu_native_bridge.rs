@@ -4,7 +4,8 @@ use bevy::window::{CursorOptions,PrimaryWindow};
 use fnv_collide::{Iso,Shape};
 use fnv_phys::Filter;
 use crate::{PlaySet, PlayState, bindings::{ControlInput,Control,GAME_CONTROLS}, control::{PlayerControl, ControlLocks}, player::{MoveIntent, ViewDriven, NoClip, PlayerToddler, Player,BodySet}, phys::PhysState, furniture::PlayerSeat};
-use crate::wu_stance_core::{Controller, Context};
+use crate::wu_stance_core::{Controller, Context, Action, Route, Traversal, Tick};
+use fnv_phys::{Character, CharacterStep, PhysWorld, Owner};
 use crate::wu_movement::WuMovement;
 
 pub const MAX_LEAN_DEG:f32=12.0;
@@ -14,6 +15,87 @@ pub struct NativeStance {
     pub context: Context,
     pub travel_serial: Option<u64>,
     pub body_height: Option<f32>,
+    pub traversal_ready: [f32;2],
+    pub traversal_view_ok: bool,
+    pub traversal_pose: Option<(Action,f32)>,
+    route: Option<(Route,Owner,f32,f32)>,
+}
+impl NativeStance {
+    pub fn traversing(&self)->bool { self.route.is_some() }
+    pub fn cancel_traversal(&mut self){
+        if self.route.take().is_some(){self.controller.reset();}
+        self.traversal_pose=None;
+    }
+    pub fn begin_frame(&mut self){
+        if self.route.is_none(){self.traversal_pose=None;}
+    }
+    pub fn advance_traversal(&mut self,world:&mut PhysWorld,c:&mut Character,dt:f32,heading:f32)->Option<CharacterStep>{
+        let (route,owner,surface,asked_heading)=self.route?;
+        let Some(t)=self.controller.transition() else {self.cancel_traversal();return None};
+        let delta=(heading-asked_heading+std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)-std::f32::consts::PI;
+        if !dt.is_finite() || dt<=0.0 || dt>0.25 || c.swimming || delta.abs()>0.26
+            || Vec3::from_array(c.feet).distance(Vec3::from_array(route.at(t.phase())))>1.0
+            || !world.wu_fixed_owner(owner) || !support_still(world,c,route,owner,surface) {
+            self.cancel_traversal();return None
+        }
+        let phase=(t.phase()+dt/route.duration).min(1.0);
+        let finished=phase>=1.0;
+        let Some(step)=world.wu_traversal_step(c,route.at(phase),finished) else{
+            self.cancel_traversal();return None
+        };
+        let tick=self.controller.tick(dt,true,true,finished);
+        self.traversal_pose=Some((route.action,phase));
+        if matches!(tick,Tick::Finished(_)){self.route=None;}
+        Some(step)
+    }
+}
+fn support_filter(c:&Character)->Filter{
+    Filter{exclude:vec![c.key()],no_actors:true,no_dynamic:true,exclude_layers:c.ignore_layers,..Default::default()}
+}
+fn support_still(world:&mut PhysWorld,c:&Character,route:Route,owner:Owner,z:f32)->bool{
+    let f=support_filter(c);
+    let at=[route.landing[0],route.landing[1],z+12.0];
+    world.queries_no_hitvol().ray(at,[0.0,0.0,-1.0],20.0,&f)
+        .is_some_and(|h|h.owner==owner && (h.point[2]-z).abs()<1.0 && h.normal[2]>=0.9)
+}
+// Only broad, fixed, near-horizontal tops. No loose objects, moving doors,
+// narrow rails, or unsupported drops. Ordinary Jump is not intercepted.
+fn plan_route(p:&mut PhysState,heading:f32,ready:[f32;2])->Option<(Route,Owner,f32,Traversal)>{
+    let c=p.player.as_ref()?;
+    if !c.grounded || c.swimming || !heading.is_finite(){return None}
+    let h=c.params.height;
+    if h<fnv_phys::character::HEIGHT*0.9{return None}
+    let start=Vec3::from_array(c.feet);
+    let fwd=Vec3::new(heading.sin(),heading.cos(),0.0);
+    let right=Vec3::new(heading.cos(),-heading.sin(),0.0);
+    let radius=c.params.radius;
+    let filter=support_filter(c);
+    let q=p.world.queries_no_hitvol();
+    let face=q.ray((start+Vec3::Z*(c.params.step_height+3.0)).to_array(),fwd.to_array(),radius+34.0,&filter)?;
+    if face.normal[2].abs()>0.45 || Vec3::from_array(face.normal).dot(fwd)>-0.4{return None}
+    let target=start+fwd*(face.distance+radius+7.0);
+    let top=q.ray((target+Vec3::Z*(h+12.0)).to_array(),[0.0,0.0,-1.0],h+10.0,&filter)?;
+    if top.normal[2]<0.9 || top.owner.key()!=face.owner.key(){return None}
+    let rise=top.point[2]-start.z;
+    let fraction=rise/h;
+    // 0.35: low-obstacle boundary observed in Mantle; maximum is provisional.
+    if rise<=c.params.step_height+2.0 || fraction>0.95{return None}
+    for v in [fwd,-fwd,right,-right]{
+        let at=Vec3::new(target.x,target.y,top.point[2]+12.0)+v*radius*0.65;
+        let s=q.ray(at.to_array(),[0.0,0.0,-1.0],20.0,&filter)?;
+        if s.owner.key()!=top.owner.key() || s.normal[2]<0.9 || (s.point[2]-top.point[2]).abs()>2.0{return None}
+    }
+    let kind=if fraction<=0.35{Action::Vault}else{Action::Climb};
+    let duration=ready[if kind==Action::Vault{0}else{1}];
+    let landing=[target.x,target.y,top.point[2]+c.params.rest_gap(top.shell)+1.0];
+    let route=Route::new(start.to_array(),landing,duration,kind,6.0)?;
+    if !p.world.wu_fixed_owner(face.owner) || !p.world.wu_fixed_owner(top.owner) || !p.ready_at(landing){return None}
+    let c=p.player.as_ref()?;
+    if route.points().windows(2).any(|s|!p.world.wu_character_path_clear(c,s[0],s[1])){return None}
+    let candidate=Traversal{height:fraction,vault_max:0.35,climb_max:0.95,duration,
+        stable_support:true,landing_clear:true,swept_path_clear:true,
+        vault_animation:ready[0]>0.0,climb_animation:ready[1]>0.0};
+    Some((route,top.owner,top.point[2],candidate))
 }
 pub fn register(app: &mut App) {
     app.init_resource::<NativeStance>()
@@ -79,7 +161,10 @@ fn observe(
         *native=NativeStance::default(); return
     };
     if native.travel_serial!=Some(p.travel_serial) {
+        native.cancel_traversal();
         native.controller.reset();
+        native.traversal_ready=[0.0;2];
+        native.traversal_view_ok=false;
         native.travel_serial=Some(p.travel_serial);
     }
     let ch=p.player.as_ref();
@@ -104,7 +189,7 @@ fn observe(
             &&c.talk_camera==0.0&&!input.suppressed()&&!input.controller()&&!input.held(Control::Use)
             &&crate::player::look_input_on(&cursor,false),
     };
-    if !live || swimming || locked {native.controller.reset();}
+    if !live || swimming || locked {native.cancel_traversal();native.controller.reset();}
     native.controller.sync_native(crouched);
     let ctx=native.context;
     let requested=(i32::from(key(&input,KeyCode::Numpad6))-i32::from(key(&input,KeyCode::Numpad4))) as f32;
@@ -119,4 +204,22 @@ fn observe(
         }
     }
     native.controller.update_lean(requested,left,right,ctx,time.delta_secs());
+    let traversal_enabled=wu.as_deref().is_some_and(|w|w.traversal_enabled);
+    let traversal_allowed=traversal_enabled && live && !swimming && !locked && !armored
+        && !c.sneak && !c.weapon_out && !c.aiming && !c.sprint_held && !c.third_person_view()
+        && !c.trigger && !c.reload && c.talk_camera==0.0 && !input.suppressed()
+        && !input.controller() && !input.held(Control::Use)
+        && native.traversal_view_ok && crate::player::look_input_on(&cursor,false);
+    if !traversal_allowed {native.cancel_traversal();return}
+    if grounded && !native.traversing() && key(&input,KeyCode::Numpad8) && input.keys.just_pressed(KeyCode::Numpad8) {
+        if let Some(pl)=player.as_deref() {
+            if let Some((route,owner,z,candidate))=plan_route(p,pl.heading,native.traversal_ready){
+                if native.controller.request_traversal(candidate,ctx).is_ok(){
+                    native.route=Some((route,owner,z,pl.heading));
+                    native.traversal_pose=Some((route.action,0.0));
+                    info!("WU traversal: admitted {:?} ({:.2} s)",route.action,route.duration);
+                }
+            }
+        }
+    }
 }

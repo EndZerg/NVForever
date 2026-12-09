@@ -135,6 +135,41 @@ impl Traversal {
         } else if self.climb_animation {Ok(Action::Climb)}else{Err(Refusal::MissingAnimation)}
     }
 }
+/// Bounded three-leg mantle route in game units. Native physics must sweep the
+/// actual capsule before admission and again during every fixed step.
+#[derive(Clone, Copy, Debug)]
+pub struct Route {
+    pub start: [f32;3],
+    pub landing: [f32;3],
+    pub duration: f32,
+    pub action: Action,
+    pub clearance: f32,
+}
+impl Route {
+    pub fn new(start:[f32;3],landing:[f32;3],duration:f32,action:Action,clearance:f32)->Option<Self>{
+        if !start.iter().chain(landing.iter()).all(|n|n.is_finite())
+            || !duration.is_finite() || !(0.3..=4.0).contains(&duration)
+            || !clearance.is_finite() || !(2.0..=12.0).contains(&clearance)
+            || !matches!(action,Action::Vault|Action::Climb)
+            || landing[2]<=start[2]
+            || (landing[0]-start[0]).hypot(landing[1]-start[1])<1.0 {
+            return None;
+        }
+        Some(Self{start,landing,duration,action,clearance})
+    }
+    pub fn points(self)->[[f32;3];4] {
+        let z=self.landing[2]+self.clearance;
+        [self.start,[self.start[0],self.start[1],z],[self.landing[0],self.landing[1],z],self.landing]
+    }
+    pub fn at(self,phase:f32)->[f32;3]{
+        let p=if phase.is_finite(){phase.clamp(0.0,1.0)}else{0.0};
+        let pts=self.points();
+        let (i,t)=if p<0.40{(0,p/0.40)}else if p<0.85{(1,(p-0.40)/0.45)}else{(2,(p-0.85)/0.15)};
+        let t=t.clamp(0.0,1.0);
+        let t=t*t*(3.0-2.0*t);
+        std::array::from_fn(|j|pts[i][j]+(pts[i+1][j]-pts[i][j])*t)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +219,16 @@ mod tests {
         assert!(c.update_lean(-1.0,0.2,1.0,context(),0.1)<0.0);
         assert_eq!(c.update_lean(-1.0,1.0,1.0,Context{lean_animation:false,..context()},0.1),0.0);
         assert_eq!(c.update_lean(1.0,1.0,1.0,context(),f32::NAN),0.0);
+    }
+    #[test] fn route_never_moves_across_below_clearance(){
+        let r=Route::new([0.0,0.0,0.0],[0.0,60.0,40.0],0.8,Action::Vault,6.0).unwrap();
+        assert_eq!(r.at(0.0),r.start);
+        assert_eq!(r.at(0.2)[1],0.0);
+        assert!((r.at(0.6)[2]-46.0).abs()<0.001);
+        assert!((r.at(0.95)[1]-60.0).abs()<0.001);
+        assert!((r.at(1.0)[2]-40.0).abs()<0.001);
+        assert!(Route::new(r.start,r.landing,f32::NAN,Action::Vault,6.0).is_none());
+        assert!(Route::new(r.start,[0.0,60.0,-1.0],0.8,Action::Vault,6.0).is_none());
     }
     #[test] fn reset_and_native_stance(){
         let mut c=Controller::default();
