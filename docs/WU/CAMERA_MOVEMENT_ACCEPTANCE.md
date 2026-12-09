@@ -40,3 +40,5 @@ Prone native horizontal collider primitive and a blocked-rise regression test ar
 Third-person holstered prone prototype has now been wired to the native collision API and actual staged crawl animation loops. Do not mark the full acceptance gate complete: first-person weapon/ADS poses, bespoke transitions, scripted/travel edge cases and integrated compile/gameplay tests remain outstanding.
 
 Both-view holstered prone now uses the real full-body animated head as the first-person eye rather than a synthetic camera offset. The six previously missing settings have been added to the WU feature section. Native Power Armor already supplies its mechanized footstep records; do not duplicate them. These source changes still need integrated and gameplay verification, and armed prone/ADS, per-model PA motion and advanced traversal remain open.
+
+Low vault over a short obstacle with a separate landing footprint has now been added in source; original mantle-on-top remains fallback. Source-only test does not validate traversal collision or animation alignment in game. First-person holstered constraints remain.

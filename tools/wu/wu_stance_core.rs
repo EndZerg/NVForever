@@ -144,6 +144,8 @@ pub struct Route {
     pub duration: f32,
     pub action: Action,
     pub clearance: f32,
+    // Top of the obstacle, independent of the landing height for a vault.
+    crest: f32,
 }
 impl Route {
     pub fn new(start:[f32;3],landing:[f32;3],duration:f32,action:Action,clearance:f32)->Option<Self>{
@@ -155,10 +157,20 @@ impl Route {
             || (landing[0]-start[0]).hypot(landing[1]-start[1])<1.0 {
             return None;
         }
-        Some(Self{start,landing,duration,action,clearance})
+        Some(Self{start,landing,duration,action,clearance,crest:landing[2]})
+    }
+    /// A low obstacle with a landing on the opposite side, potentially at
+    /// the original ground level. The adapter supplies the measured obstacle top.
+    pub fn over(start:[f32;3],landing:[f32;3],crest:f32,duration:f32,clearance:f32)->Option<Self>{
+        if !crest.is_finite() || crest<=start[2] || crest<=landing[2]
+            || !landing.iter().all(|n|n.is_finite()){return None}
+        // Reuse ordinary route validation for finite coordinates and timing.
+        let mut r=Self::new(start,[landing[0],landing[1],crest],duration,Action::Vault,clearance)?;
+        r.landing=landing;
+        Some(r)
     }
     pub fn points(self)->[[f32;3];4] {
-        let z=self.landing[2]+self.clearance;
+        let z=self.crest+self.clearance;
         [self.start,[self.start[0],self.start[1],z],[self.landing[0],self.landing[1],z],self.landing]
     }
     pub fn at(self,phase:f32)->[f32;3]{
@@ -229,6 +241,14 @@ mod tests {
         assert!((r.at(1.0)[2]-40.0).abs()<0.001);
         assert!(Route::new(r.start,r.landing,f32::NAN,Action::Vault,6.0).is_none());
         assert!(Route::new(r.start,[0.0,60.0,-1.0],0.8,Action::Vault,6.0).is_none());
+    }
+    #[test] fn low_vault_keeps_crest_even_with_ground_level_landing(){
+        let r=Route::over([0.0,0.0,0.0],[0.0,90.0,0.0],35.0,1.0,6.0).unwrap();
+        assert_eq!(r.at(0.0),r.start);
+        assert_eq!(r.at(1.0),r.landing);
+        assert!((r.at(0.6)[2]-41.0).abs()<0.001);
+        assert!(Route::over(r.start,r.landing,-1.0,1.0,6.0).is_none());
+        assert!(Route::over(r.start,[0.0,90.0,40.0],35.0,1.0,6.0).is_none());
     }
     #[test] fn reset_and_native_stance(){
         let mut c=Controller::default();

@@ -60,8 +60,61 @@ fn support_still(world:&mut PhysWorld,c:&Character,route:Route,owner:Owner,z:f32
     world.queries_no_hitvol().ray(at,[0.0,0.0,-1.0],20.0,&f)
         .is_some_and(|h|h.owner==owner && (h.point[2]-z).abs()<1.0 && h.normal[2]>=0.9)
 }
-// Only broad, fixed, near-horizontal tops. No loose objects, moving doors,
-// narrow rails, or unsupported drops. Ordinary Jump is not intercepted.
+// First prefer a short, low obstacle with a solid landing beyond it. The
+// native capsule must clear the crest and both sides throughout the route.
+fn plan_over(p:&mut PhysState,heading:f32,ready:[f32;2])->Option<(Route,Owner,f32,Traversal)>{
+    let c=p.player.as_ref()?;
+    if !c.grounded || c.swimming || !heading.is_finite() || ready[0]<=0.0{return None}
+    let h=c.params.height;
+    if h<fnv_phys::character::HEIGHT*0.9{return None}
+    let start=Vec3::from_array(c.feet);
+    let fwd=Vec3::new(heading.sin(),heading.cos(),0.0);
+    let right=Vec3::new(heading.cos(),-heading.sin(),0.0);
+    let r=c.params.radius;
+    let filter=support_filter(c);
+    // Gather candidates with the read-only scene query, then sweep outside
+    // that borrow. A valid center ray alone is never sufficient.
+    let (face_owner,crest,ratio,candidates)={
+        let q=p.world.queries_no_hitvol();
+        let face=q.ray((start+Vec3::Z*(c.params.step_height+3.0)).to_array(),fwd.to_array(),r+34.0,&filter)?;
+        if face.normal[2].abs()>0.45 || Vec3::from_array(face.normal).dot(fwd)>-0.4{return None}
+        let near=start+fwd*(face.distance+4.0);
+        let top=q.ray((near+Vec3::Z*(h+12.0)).to_array(),[0.0,0.0,-1.0],h+10.0,&filter)?;
+        if top.owner.key()!=face.owner.key() || top.normal[2]<0.9{return None}
+        let rise=top.point[2]-start.z;
+        let ratio=rise/h;
+        if rise<=c.params.step_height+2.0 || ratio>0.35{return None}
+        let crest=top.point[2]+c.params.rest_gap(top.shell)+1.0;
+        let mut candidates=Vec::new();
+        // Search a bounded distance beyond the obstacle. Require a walkable
+        // footprint, no large drop, and no landing back on the obstacle top.
+        for extra in [0.0,8.0,16.0,24.0,32.0,40.0,48.0,56.0,64.0]{
+            let target=start+fwd*(face.distance+r+7.0+extra);
+            let Some(hit)=q.ray((target+Vec3::Z*(h+12.0)).to_array(),[0.0,0.0,-1.0],h+12.0+c.params.step_height,&filter)else{continue};
+            let z=hit.point[2];
+            if hit.normal[2]<0.9 || z>=top.point[2]-8.0 || (z-start.z).abs()>c.params.step_height{continue}
+            let broad=[fwd,-fwd,right,-right].into_iter().all(|v|{
+                let at=Vec3::new(target.x,target.y,z+12.0)+v*r*0.65;
+                q.ray(at.to_array(),[0.0,0.0,-1.0],20.0,&filter).is_some_and(|s|
+                    s.owner.key()==hit.owner.key() && s.normal[2]>=0.9 && (s.point[2]-z).abs()<=2.0)
+            });
+            if broad{candidates.push((hit.owner,z,[target.x,target.y,z+c.params.rest_gap(hit.shell)+1.0]));}
+        }
+        (face.owner,crest,ratio,candidates)
+    };
+    if !p.world.wu_fixed_owner(face_owner){return None}
+    for (owner,z,landing) in candidates {
+        if !p.world.wu_fixed_owner(owner)||!p.ready_at(landing){continue}
+        let Some(route)=Route::over(start.to_array(),landing,crest,ready[0],6.0)else{continue};
+        let c=p.player.as_ref()?;
+        if route.points().windows(2).any(|s|!p.world.wu_character_path_clear(c,s[0],s[1])){continue}
+        return Some((route,owner,z,Traversal{height:ratio,vault_max:0.35,climb_max:0.95,duration:ready[0],
+            stable_support:true,landing_clear:true,swept_path_clear:true,vault_animation:true,climb_animation:ready[1]>0.0}))
+    }
+    None
+}
+// Broad, fixed, near-horizontal tops are the fallback. No loose objects or
+// moving doors. Ordinary Jump is not intercepted.
 fn plan_route(p:&mut PhysState,heading:f32,ready:[f32;2])->Option<(Route,Owner,f32,Traversal)>{
     let c=p.player.as_ref()?;
     if !c.grounded || c.swimming || !heading.is_finite(){return None}
@@ -263,7 +316,7 @@ fn observe(
     if !traversal_allowed {native.cancel_traversal();return}
     if grounded && !native.traversing() && key(&input,KeyCode::Numpad8) && input.keys.just_pressed(KeyCode::Numpad8) {
         if let Some(pl)=player.as_deref() {
-            if let Some((route,owner,z,candidate))=plan_route(p,pl.heading,native.traversal_ready){
+            if let Some((route,owner,z,candidate))=plan_over(p,pl.heading,native.traversal_ready).or_else(||plan_route(p,pl.heading,native.traversal_ready)){
                 if native.controller.request_traversal(candidate,ctx).is_ok(){
                     native.route=Some((route,owner,z,pl.heading));
                     native.traversal_pose=Some((route.action,0.0));
