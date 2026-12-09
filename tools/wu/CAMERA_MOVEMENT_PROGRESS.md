@@ -63,3 +63,5 @@ New explicit path catalogue and one-time diagnostic in drive_body decode 14 sele
 - Reviewed native armour audio: upstream already plays FSTArmorPowerL/R from the Power Armor flag via anim_sounds.rs and fnv-actor ArmourStep, so no duplicate step playback was added. Existing configurable generic servo/AP/pace/follow tuning remains provisional. Per-model motion calibration is still outstanding. Equipment weight historical thresholds remain unrecovered; existing configurable continuous load tuning is retained, not a final balance decision.
 
 - Requested one combined native Windows check after the successful d4a8b2c preflight. CHECK_REQUEST is distinct from PACKAGE_READY; the check does not authorize or produce a release. It covers the accumulated physics, pose, controls, presets, detection and settings edits. Remaining design/animation/runtime gates are open.
+
+- Integrated check 48357443095 stopped before engine type-check: fnv-phys belongs to the root workspace rather than the engine workspace. Fixed the workflow to run physics regression separately from Windows cargo check, so a failed physics test no longer skips the engine check. No release produced.

@@ -25,9 +25,20 @@ jobs:
           cache-on-failure: true
       - name: Apply combined source
         run: python tools/wu/apply_camera_movement.py
-      - name: Run WU native prone collision regression
-        working-directory: engine
-        run: cargo test --release --locked -p fnv-phys wu_horizontal_collider_refuses_to_rise_under_low_ceiling
       - name: Type-check integrated Windows engine
         working-directory: engine
         run: cargo check --release --locked -p nvforever
+  physics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Apply combined source
+        run: python tools/wu/apply_camera_movement.py
+      - name: Run WU native prone collision regression (root workspace)
+        run: cargo test --locked -p fnv-phys --lib wu_horizontal_collider_refuses_to_rise_under_low_ceiling
