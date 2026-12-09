@@ -23,6 +23,9 @@ jobs:
           cache-on-failure: true
       - name: Apply combined source
         run: python tools/wu/apply_camera_movement.py
+      - name: Run WU native prone collision regression
+        working-directory: engine
+        run: cargo test --release --locked -p fnv-phys wu_horizontal_collider_refuses_to_rise_under_low_ceiling
       - name: Type-check integrated Windows engine
         working-directory: engine
         run: cargo check --release --locked -p nvforever
