@@ -38,3 +38,5 @@ A limited experimental first-person, weapon-holstered low mantle/climb source pa
 Prone native horizontal collider primitive and a blocked-rise regression test are now in the source patch. The primitive is deliberately not yet activated by player input, and the physics test has not run. Preflight anchor checks cannot validate the native Rust integration. Remaining scope is unchanged.
 
 Third-person holstered prone prototype has now been wired to the native collision API and actual staged crawl animation loops. Do not mark the full acceptance gate complete: first-person weapon/ADS poses, bespoke transitions, scripted/travel edge cases and integrated compile/gameplay tests remain outstanding.
+
+Both-view holstered prone now uses the real full-body animated head as the first-person eye rather than a synthetic camera offset. The six previously missing settings have been added to the WU feature section. Native Power Armor already supplies its mechanized footstep records; do not duplicate them. These source changes still need integrated and gameplay verification, and armed prone/ADS, per-model PA motion and advanced traversal remain open.

@@ -177,7 +177,7 @@ fn observe(
         && !input.suppressed()&&!input.controller()&&crate::player::look_input_on(&cursor,false);
     let prone_allowed=wu.as_deref().is_some_and(|w|w.prone_enabled&&w.armor_id.is_none())
         &&state.as_deref().is_some_and(|s|*s.get()==PlayState::Playing)
-        &&native.prone_view_ok&&c.own_third_person()&&!c.cinematic&&!c.scene_cam&&!c.wheel
+        &&native.prone_view_ok&&!c.cinematic&&!c.scene_cam&&!c.wheel
         &&!c.weapon_out&&!c.aiming&&!c.sprint_held&&!c.trigger&&!c.reload&&c.talk_camera==0.0
         &&!locks.as_deref().is_some_and(|l|l.any())
         &&!seat.as_deref().is_some_and(|s|s.hold.is_some())

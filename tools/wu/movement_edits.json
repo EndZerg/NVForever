@@ -278,7 +278,7 @@
   [
     "engine/nvforever/src/player_body.rs",
     "    let lean = if third_view { crate::sprint_view::lean(sprint_share) } else { Quat::IDENTITY };",
-    "    // Procedural lean is a shared world-space rig transform, never a camera-only roll.\n    // Stationary hip-fire only for this initial opt-in integration.\n    let wu_lean = if state.tactical_bodycam_installed && state.tactical_bodycam && state.bodycam_config.directional\n        && !third_view && !control.aiming && !control.wheel && !driven.0\n        && control.talk_camera==0.0 && !paused.as_deref().is_some_and(|p|p.0)\n        && play_state.as_deref().is_some_and(|s|*s.get()==nvf_play::PlayState::Playing)\n        && !free_cam.as_deref().is_some_and(|f|f.active) && !pip.shown() && nvf_play::pipboy::glance::arm_clip(&pip,&glance).is_none()\n        && idles.held.is_none() && !idles.first.covers() && !hidden && body.first.is_some()\n        && grounded && !swimming && sprint_share<0.01 {\n        wu_native.as_deref().map_or(0.0,|n|n.controller.lean()) * nvf_play::wu_native_bridge::MAX_LEAN_DEG.to_radians()\n    } else {0.0};\n    let lean = if third_view { crate::sprint_view::lean(sprint_share) } else { Quat::from_rotation_y(wu_lean) };",
+    "    // Procedural lean is a shared world-space rig transform, never a camera-only roll.\n    // Stationary hip-fire only for this initial opt-in integration.\n    let wu_lean = if state.tactical_bodycam_installed && state.tactical_bodycam && state.bodycam_config.directional\n        && !wu_prone_active && wu_traversal_pose.is_none() && !third_view && !control.aiming && !control.wheel && !driven.0\n        && control.talk_camera==0.0 && !paused.as_deref().is_some_and(|p|p.0)\n        && play_state.as_deref().is_some_and(|s|*s.get()==nvf_play::PlayState::Playing)\n        && !free_cam.as_deref().is_some_and(|f|f.active) && !pip.shown() && nvf_play::pipboy::glance::arm_clip(&pip,&glance).is_none()\n        && idles.held.is_none() && !idles.first.covers() && !hidden && body.first.is_some()\n        && grounded && !swimming && sprint_share<0.01 {\n        wu_native.as_deref().map_or(0.0,|n|n.controller.lean()) * nvf_play::wu_native_bridge::MAX_LEAN_DEG.to_radians()\n    } else {0.0};\n    let lean = if third_view { crate::sprint_view::lean(sprint_share) } else { Quat::from_rotation_y(wu_lean) };",
     1
   ],
   [
@@ -392,7 +392,7 @@
   [
     "engine/nvforever/src/player_body.rs",
     "    let third_view = control.third_person_view();\n    if let Some(o) = furniture.0.as_ref() {",
-    "    let third_view = control.third_person_view();\n    let wu_traversal_clip = |ctx:&mut ActorCtx,rig:&Rig,path:&str|->Option<Arc<Clip>>{\n        let path=crate::wu_animation_catalog::staged_path(path);\n        if !ctx.models.data.vfs.exists(&path){return None}\n        let clip=ctx.clip(&path)?;\n        let required=[\"Camera1st\",\"Bip01 L Hand\",\"Bip01 R Hand\"];\n        if !required.iter().all(|n|rig.animator.skel.by_name.contains_key(*n) && clip.tracks.iter().any(|(t,_)|t.as_str()==*n)){return None}\n        let len=clip.length();\n        if !len.is_finite() || !(0.3..=4.0).contains(&len){return None}\n        Some(clip)\n    };\n    let wu_traversal_view=wu_movement.as_deref().is_some_and(|w|w.traversal_enabled)\n        && !third_view && !control.weapon_out && !control.aiming && !control.wheel\n        && control.talk_camera==0.0 && !driven.0 && !hidden && !swimming\n        && furniture.0.is_none() && idles.held.is_none() && !idles.first.covers()\n        && !pip.shown() && nvf_play::pipboy::glance::arm_clip(&pip,&glance).is_none()\n        && !paused.as_deref().is_some_and(|p|p.0)\n        && !free_cam.as_deref().is_some_and(|f|f.on)\n        && !photo.as_deref().is_some_and(|p|p.on)\n        && !vats.as_deref().is_some_and(|v|v.holds_input())\n        && play_state.as_deref().is_some_and(|s|*s.get()==nvf_play::PlayState::Playing)\n        && m.hands.phase==WeaponPhase::Holstered;\n    let mut wu_traversal_pose:Option<(Arc<Clip>,f32)>=None;\n    if let Some(n)=wu_native.as_deref_mut(){\n        n.traversal_ready=[0.0;2];\n        if let Some(rig)=body.first.as_ref().filter(|_|wu_traversal_view){\n            let clips=[wu_traversal_clip(&mut ctx,rig,crate::wu_animation_catalog::MANTLE_LOW),\n                wu_traversal_clip(&mut ctx,rig,crate::wu_animation_catalog::MANTLE_BASE)\n                    .or_else(||wu_traversal_clip(&mut ctx,rig,crate::wu_animation_catalog::CLIMB_ALT))];\n            n.traversal_ready=std::array::from_fn(|i|clips[i].as_ref().map_or(0.0,|c|c.length()));\n            n.traversal_view_ok=n.traversal_ready.iter().any(|s|*s>0.0);\n            wu_traversal_pose=n.traversal_pose.and_then(|(action,phase)|{\n                let i=match action{nvf_play::wu_stance_core::Action::Vault=>0,nvf_play::wu_stance_core::Action::Climb=>1,_=>return None};\n                Some((clips[i].as_ref()?.clone(),phase))\n            });\n        }\n    }\n    let wu_prone_active=phys.player.as_ref().is_some_and(fnv_phys::PhysWorld::wu_is_prone);\n    let wu_prone_context=third_view&&!control.weapon_out&&!control.aiming&&!control.wheel\n        &&control.talk_camera==0.0&&!driven.0&&!hidden&&!swimming&&furniture.0.is_none()\n        &&idles.held.is_none()&&!idles.third.covers()&&!pip.shown()\n        &&!paused.as_deref().is_some_and(|p|p.0)\n        &&!free_cam.as_deref().is_some_and(|f|f.on)&&!photo.as_deref().is_some_and(|p|p.on)\n        &&!vats.as_deref().is_some_and(|v|v.holds_input())\n        &&play_state.as_deref().is_some_and(|s|*s.get()==nvf_play::PlayState::Playing)\n        &&m.hands.phase==WeaponPhase::Holstered;\n    let mut wu_prone_pose:Option<Arc<Clip>>=None;\n    if wu_prone_active||(wu_prone_context&&wu_movement.as_deref().is_some_and(|w|w.prone_enabled)){\n        let load=|ctx:&mut ActorCtx,name:&str,moving:bool|->Option<Arc<Clip>>{\n            let path=crate::wu_animation_catalog::staged_path(&crate::wu_animation_catalog::prone_path(name,moving)?);\n            if !ctx.models.data.vfs.exists(&path){return None}\n            let clip=ctx.clip(&path)?;\n            let required=[\"Bip01 Head\",\"Bip01 Pelvis\",\"Bip01 L Hand\",\"Bip01 R Hand\",\"Bip01 L Foot\",\"Bip01 R Foot\"];\n            if !required.iter().all(|n|body.third.animator.skel.by_name.contains_key(*n)&&clip.tracks.iter().any(|(t,_)|t.as_str()==*n)){return None}\n            if !clip.length().is_finite()||clip.length()<=0.0{return None}\n            Some(clip)\n        };\n        let clips=[load(&mut ctx,\"sneakmtidle.kf\",false),load(&mut ctx,\"sneakmtforward.kf\",true),\n            load(&mut ctx,\"sneakmtbackward.kf\",true),load(&mut ctx,\"sneakmtleft.kf\",true),load(&mut ctx,\"sneakmtright.kf\",true)];\n        let ready=clips.iter().all(Option::is_some);\n        if let Some(n)=wu_native.as_deref_mut(){n.prone_view_ok=wu_prone_context&&ready;}\n        if wu_prone_active&&ready{\n            let i=if m.speed<3.0{0}else if m.velocity.y.abs()>=m.velocity.x.abs(){if m.velocity.y>=0.0{1}else{2}}\n                else if m.velocity.x<0.0{3}else{4};\n            wu_prone_pose=clips[i].clone();\n        }\n    }\n    if let Some(o) = furniture.0.as_ref() {",
+    "    let third_view = control.third_person_view();\n    let wu_traversal_clip = |ctx:&mut ActorCtx,rig:&Rig,path:&str|->Option<Arc<Clip>>{\n        let path=crate::wu_animation_catalog::staged_path(path);\n        if !ctx.models.data.vfs.exists(&path){return None}\n        let clip=ctx.clip(&path)?;\n        let required=[\"Camera1st\",\"Bip01 L Hand\",\"Bip01 R Hand\"];\n        if !required.iter().all(|n|rig.animator.skel.by_name.contains_key(*n) && clip.tracks.iter().any(|(t,_)|t.as_str()==*n)){return None}\n        let len=clip.length();\n        if !len.is_finite() || !(0.3..=4.0).contains(&len){return None}\n        Some(clip)\n    };\n    let wu_traversal_view=wu_movement.as_deref().is_some_and(|w|w.traversal_enabled)\n        && !third_view && !control.weapon_out && !control.aiming && !control.wheel\n        && control.talk_camera==0.0 && !driven.0 && !hidden && !swimming\n        && furniture.0.is_none() && idles.held.is_none() && !idles.first.covers()\n        && !pip.shown() && nvf_play::pipboy::glance::arm_clip(&pip,&glance).is_none()\n        && !paused.as_deref().is_some_and(|p|p.0)\n        && !free_cam.as_deref().is_some_and(|f|f.on)\n        && !photo.as_deref().is_some_and(|p|p.on)\n        && !vats.as_deref().is_some_and(|v|v.holds_input())\n        && play_state.as_deref().is_some_and(|s|*s.get()==nvf_play::PlayState::Playing)\n        && m.hands.phase==WeaponPhase::Holstered;\n    let mut wu_traversal_pose:Option<(Arc<Clip>,f32)>=None;\n    if let Some(n)=wu_native.as_deref_mut(){\n        n.traversal_ready=[0.0;2];\n        if let Some(rig)=body.first.as_ref().filter(|_|wu_traversal_view){\n            let clips=[wu_traversal_clip(&mut ctx,rig,crate::wu_animation_catalog::MANTLE_LOW),\n                wu_traversal_clip(&mut ctx,rig,crate::wu_animation_catalog::MANTLE_BASE)\n                    .or_else(||wu_traversal_clip(&mut ctx,rig,crate::wu_animation_catalog::CLIMB_ALT))];\n            n.traversal_ready=std::array::from_fn(|i|clips[i].as_ref().map_or(0.0,|c|c.length()));\n            n.traversal_view_ok=n.traversal_ready.iter().any(|s|*s>0.0);\n            wu_traversal_pose=n.traversal_pose.and_then(|(action,phase)|{\n                let i=match action{nvf_play::wu_stance_core::Action::Vault=>0,nvf_play::wu_stance_core::Action::Climb=>1,_=>return None};\n                Some((clips[i].as_ref()?.clone(),phase))\n            });\n        }\n    }\n    let wu_prone_active=phys.player.as_ref().is_some_and(fnv_phys::PhysWorld::wu_is_prone);\n    let wu_prone_context=!control.weapon_out&&!control.aiming&&!control.wheel\n        &&control.talk_camera==0.0&&!driven.0&&!hidden&&!swimming&&furniture.0.is_none()\n        &&idles.held.is_none()&&!idles.third.covers()&&!idles.first.covers()&&!pip.shown()\n        &&nvf_play::pipboy::glance::arm_clip(&pip,&glance).is_none()\n        &&!paused.as_deref().is_some_and(|p|p.0)\n        &&!free_cam.as_deref().is_some_and(|f|f.on)&&!photo.as_deref().is_some_and(|p|p.on)\n        &&!vats.as_deref().is_some_and(|v|v.holds_input())\n        &&play_state.as_deref().is_some_and(|s|*s.get()==nvf_play::PlayState::Playing)\n        &&m.hands.phase==WeaponPhase::Holstered;\n    let mut wu_prone_pose:Option<Arc<Clip>>=None;\n    if wu_prone_active||(wu_prone_context&&wu_movement.as_deref().is_some_and(|w|w.prone_enabled)){\n        let load=|ctx:&mut ActorCtx,name:&str,moving:bool|->Option<Arc<Clip>>{\n            let path=crate::wu_animation_catalog::staged_path(&crate::wu_animation_catalog::prone_path(name,moving)?);\n            if !ctx.models.data.vfs.exists(&path){return None}\n            let clip=ctx.clip(&path)?;\n            let required=[\"Bip01 Head\",\"Bip01 Pelvis\",\"Bip01 L Hand\",\"Bip01 R Hand\",\"Bip01 L Foot\",\"Bip01 R Foot\"];\n            if !required.iter().all(|n|body.third.animator.skel.by_name.contains_key(*n)&&clip.tracks.iter().any(|(t,_)|t.as_str()==*n)){return None}\n            if !clip.length().is_finite()||clip.length()<=0.0{return None}\n            Some(clip)\n        };\n        let clips=[load(&mut ctx,\"sneakmtidle.kf\",false),load(&mut ctx,\"sneakmtforward.kf\",true),\n            load(&mut ctx,\"sneakmtbackward.kf\",true),load(&mut ctx,\"sneakmtleft.kf\",true),load(&mut ctx,\"sneakmtright.kf\",true)];\n        let ready=clips.iter().all(Option::is_some);\n        if let Some(n)=wu_native.as_deref_mut(){n.prone_view_ok=wu_prone_context&&ready;}\n        if wu_prone_active&&ready{\n            let i=if m.speed<3.0{0}else if m.velocity.y.abs()>=m.velocity.x.abs(){if m.velocity.y>=0.0{1}else{2}}\n                else if m.velocity.x<0.0{3}else{4};\n            wu_prone_pose=clips[i].clone();\n        }\n    }\n    if let Some(o) = furniture.0.as_ref() {",
     1
   ],
   [
@@ -422,7 +422,7 @@
   [
     "engine/nvforever/src/player_body.rs",
     "    let seen = Seen { body: seen.body && !state.out_of_view, ..seen };",
-    "    // Only first-person traversal clips are available; hide the unanimated third rig during that action.\n    let seen = Seen { body: seen.body && !state.out_of_view && wu_traversal_pose.is_none(), ..seen };",
+    "    // Only first-person traversal clips are available; hide the unanimated third rig during that action.\n    let seen = if wu_prone_pose.is_some(){\n        Seen {body:!state.out_of_view,head:third_view,arms:true,weapon:false}\n    }else{Seen { body: seen.body && !state.out_of_view && wu_traversal_pose.is_none(), ..seen }};",
     1
   ],
   [
@@ -531,6 +531,72 @@
     "engine/nvforever/src/player_body.rs",
     "    let first_eye = first.map(|(e, _)| e);",
     "    let first = if wu_prone_pose.is_some(){None}else{first};\n    let first_eye = first.map(|(e, _)| e);",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "pub const NVF_FEATURES_KEYS: [&str; 41]",
+    "pub const NVF_FEATURES_KEYS: [&str; 47]",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "    \"wu-lean\",\n    \"grass-fire\",",
+    "    \"wu-lean\",\n    \"wu-prone\",\n    \"wu-crawl-pace\",\n    \"wu-traversal\",\n    \"wu-movement-noise\",\n    \"wu-crouch-noise\",\n    \"wu-sprint-noise\",\n    \"grass-fire\",",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "\"wu-presets\", \"wu-lean\"]),",
+    "\"wu-presets\", \"wu-lean\", \"wu-prone\", \"wu-crawl-pace\", \"wu-traversal\", \"wu-movement-noise\", \"wu-crouch-noise\", \"wu-sprint-noise\"]),",
+    1
+  ],
+  [
+    "engine/nvf-play/src/settings_layout.rs",
+    "        (\"wu-lean\", \"Gameplay\"),",
+    "        (\"wu-lean\", \"Gameplay\"),\n        (\"wu-prone\", \"Gameplay\"),\n        (\"wu-crawl-pace\", \"Gameplay\"),\n        (\"wu-traversal\", \"Gameplay\"),\n        (\"wu-movement-noise\", \"Gameplay\"),\n        (\"wu-crouch-noise\", \"Gameplay\"),\n        (\"wu-sprint-noise\", \"Gameplay\"),",
+    1
+  ],
+  [
+    "engine/nvf-play/src/settings_layout.rs",
+    "\"wu-lean\", \"\", \"[World Interaction]\"",
+    "\"wu-lean\", \"wu-prone\", \"wu-crawl-pace\", \"wu-traversal\", \"wu-movement-noise\", \"wu-crouch-noise\", \"wu-sprint-noise\", \"\", \"[World Interaction]\"",
+    1
+  ],
+  [
+    "docs/settings-reference.md",
+    "## NVF Features › World Interaction",
+    "### `wu-prone`: Prone crawl (experimental)\n\n- Num 2 with weapon holstered; requires staged compatible full-body KF clips. Off by default.\n\n### `wu-crawl-pace`: Prone crawl pace\n\n- Provisional 45% of native sneaking/walking gait.\n\n### `wu-traversal`: Vault and climb (experimental)\n\n- Num 8 with weapon holstered in first person. Broad fixed ledges only. Off by default.\n\n### `wu-movement-noise`: Movement noise (experimental)\n\n- Native detection movement contribution; off by default.\n\n### `wu-crouch-noise`: Crouch movement noise\n\n- Provisional 65% of native crouched movement noise.\n\n### `wu-sprint-noise`: Sprint movement noise\n\n- Provisional 140% of native full-sprint movement noise.\n\n## NVF Features › World Interaction",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "time.delta_secs(), bodycam_on, control.aiming, wu_camera_config);",
+    "time.delta_secs(), bodycam_on && !wu_prone_active, control.aiming, wu_camera_config);",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    let eye = first_eye.or_else(|| {",
+    "    let eye = if wu_prone_pose.is_some(){third_eye}else{first_eye.or_else(|| {",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "        Some(e)\n    });\n    player.body_eye = eye.map",
+    "        Some(e)\n    })};\n    player.body_eye = eye.map",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "show_rigs(body, &mut commands, &mut visibility, seen, (!third_view || s1st) && !scoped && !targeting, hidden);",
+    "show_rigs(body, &mut commands, &mut visibility, seen, (!third_view || s1st) && !scoped && !targeting && wu_prone_pose.is_none(), hidden);",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "(frame.upright && wu_lean==0.0, first_eye, third_eye)",
+    "(frame.upright && wu_lean==0.0 && !wu_prone_active, first_eye, third_eye)",
     1
   ]
 ]

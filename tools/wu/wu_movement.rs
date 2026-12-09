@@ -82,7 +82,7 @@ pub fn register(app: &mut App) {
     slider!("wu-armor-ap","Power armor servo AP","Sprint AP multiplier while wearing a power armor suit.",armor_ap,0.2_f32,1.0_f32);
     slider!("wu-armor-follow","Power armor camera follow","Bodycam follow strength multiplier in power armor.",armor_follow,0.2_f32,1.0_f32);
     toggle!("wu-lean","Lean (experimental)","Hold Num 4 or Num 6 while stationary, weapon at hip. Requires Bodycam and Directional Shooting. Off by default.",lean_enabled);
-    toggle!("wu-prone","Prone crawl (experimental)","Num 2 in third person with weapon holstered. Requires five locally staged compatible KF clips. Off by default.",prone_enabled);
+    toggle!("wu-prone","Prone crawl (experimental)","Num 2 with weapon holstered, either view. Requires five locally staged compatible KF clips. Off by default.",prone_enabled);
     slider!("wu-crawl-pace","Prone crawl pace","Additional speed multiplier on the native walking/sneaking gait.",crawl_pace,0.1_f32,1.0_f32);
     toggle!("wu-traversal","Vault and climb (experimental)","Num 8 with weapon holstered in first person. Requires local compatible KF assets. Off by default.",traversal_enabled);
     toggle!("wu-movement-noise","Movement noise (experimental)","Modify only the movement contribution to native AI hearing; does not change gunshots. Off by default.",noise_enabled);
