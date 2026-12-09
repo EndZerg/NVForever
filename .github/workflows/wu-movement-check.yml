@@ -7,6 +7,8 @@ on:
       # Change this marker only when the entire package source is ready.
       # Ordinary development commits use the lightweight preflight instead.
       - 'tools/wu/PACKAGE_READY'
+      # Explicit combined type-check request; not a release readiness marker.
+      - 'tools/wu/CHECK_REQUEST'
 permissions:
   contents: read
 jobs:

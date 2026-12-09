@@ -1,0 +1,3 @@
+Combined native integration checkpoint after prone camera and settings integration.
+Source parent: d4a8b2c717d535151ba221f54adc8597e95149ce
+This requests cargo check and the targeted collision regression only; not PACKAGE_READY and not a release.
