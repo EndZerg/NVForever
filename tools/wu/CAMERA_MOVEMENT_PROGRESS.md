@@ -35,3 +35,7 @@ New explicit path catalogue and one-time diagnostic in drive_body decode 14 sele
 
 ## Named preset continuation
 - Added WU2 native INI schema with WU1 migration, named custom slots, overwrite/delete/load/restore default, and validated Windows .wupreset import/export. Rename is an explicit clipboard action (bounded ASCII names), not a new text editor. Existing files are never silently overwritten on export. File dialogs unavailable outside Windows; three slots retained. Core tests include schema migration, rename and invalid import preserving the existing slot. Integrated check and runtime verification remain pending.
+
+## Local asset staging and grouped build policy
+- Added `stage_movement_assets.py` and tests to stage user-local KF files only, from extracted mod directories, in a private meshes/wu/movement namespace outside Git. Conflicting copies are rejected; original mods and the repository are not overwritten. Diagnostics prefer staged paths; the earlier paths remain a diagnostic fallback. No third-party assets are in this commit. This does not yet enable pose playback or actual traversal.
+- The expensive integrated Windows check now runs manually or on changes to the explicit PACKAGE_READY marker. Ordinary development uses lightweight preflight; do not create or change the marker until all package implementation gates are satisfied. No release binary was generated.

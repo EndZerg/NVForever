@@ -4,12 +4,9 @@ on:
   push:
     branches: [wu-dev]
     paths:
-      - .github/workflows/wu-movement-check.yml
-      - 'tools/wu/**'
-      - 'engine/nvf-play/**'
-      - 'engine/nvforever/**'
-      - 'crates/fnv-phys/**'
-      - 'crates/fnv-actor/**'
+      # Change this marker only when the entire package source is ready.
+      # Ordinary development commits use the lightweight preflight instead.
+      - 'tools/wu/PACKAGE_READY'
 permissions:
   contents: read
 jobs:

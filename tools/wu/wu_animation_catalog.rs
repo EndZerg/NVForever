@@ -14,6 +14,12 @@ pub fn prone_path(clip:&str, locomotion:bool)->Option<String>{
         clip.contains("..") || !clip.to_ascii_lowercase().starts_with("sneak") {return None}
     Some(format!(r"{}\{}",if locomotion{PRONE_MOVE_ROOT}else{PRONE_ROOT},clip))
 }
+pub fn staged_path(original:&str)->String{
+    match original.strip_prefix("meshes\\"){
+        Some(tail)=>format!(r"meshes\wu\movement\{}",tail),
+        None=>original.to_string(),
+    }
+}
 pub fn candidates()->Vec<(&'static str,String)>{
     let mut v=vec![
         ("vault",MANTLE_LOW.to_string()),("climb",MANTLE_BASE.to_string()),
@@ -37,6 +43,7 @@ mod tests{
     #[test] fn exact_paths_and_safe_leaf(){
         assert_eq!(prone_path("sneakmtidle.kf",false).unwrap(),r"meshes\AnimGroupOverride\EM_Prone\_male\sneakmtidle.kf");
         assert_eq!(candidates().len(),14);
+        assert_eq!(staged_path(MANTLE_LOW),r"meshes\wu\movement\characters\_male\idleanims\Mantle\Low Obstacle\SpecialIdle_ClimbUp.kf");
         for bad in ["../sneakmtidle.kf","sneak\\file.kf","sneak..kf","mtidle.kf","sneak.txt"]{assert!(prone_path(bad,false).is_none());}
     }
     #[test] fn coverage_counts_actual_tracks(){

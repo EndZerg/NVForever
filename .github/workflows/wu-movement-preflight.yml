@@ -30,6 +30,8 @@ jobs:
         run: |
           python -m py_compile tools/wu/inspect_movement_assets.py
           python -c "import sys; sys.path.insert(0,'tools/wu'); from inspect_movement_assets import inspect; r=inspect(['Meshes/_1stperson/prone_idle.kf','Meshes/climb.kf','readme.txt']); assert r['prone'][0]['view_hint']=='first' and len(r['climb'])==1 and not r['lean']"
+      - name: Test isolated local animation staging
+        run: python tools/wu/test_stage_movement_assets.py
       - name: Test Bodycam preset serialization
         run: |
           printf 'mod tactical_bodycam;\nmod wu_preset_core;\n' > engine/nvforever/src/wu_preset_test.rs
