@@ -340,5 +340,29 @@
     "## NVF Features › World Interaction",
     "### `wu-lean`: Lean (experimental)\n\n- Hold Num 4 or Num 6 while stationary; off by default. Requires active Bodycam and Directional Shooting.\n\n## NVF Features › World Interaction",
     1
+  ],
+  [
+    "engine/nvforever/src/detection.rs",
+    "    mut cover: Option<ResMut<nvf_play::sound_cover::SoundCover>>,\n) {",
+    "    mut cover: Option<ResMut<nvf_play::sound_cover::SoundCover>>,\n    (wu_movement, wu_sprint): (Option<Res<nvf_play::wu_movement::WuMovement>>, Option<Res<nvf_play::stance::StanceMotion>>),\n) {",
+    1
+  ],
+  [
+    "engine/nvforever/src/detection.rs",
+    "    let mut player_noise = 0.0;\n    let mut player_cover = 0.0;",
+    "    // A copy for the local player as a detection target only. Scaling both boot\n    // coefficients preserves armor weight, native running rules and action sounds.\n    // Gauges and actual AI evaluate the exact same modified movement contribution.\n    let mut wu_player_settings = settings;\n    let me = &people[0];\n    let factor = wu_movement.as_deref().map_or(1.0, |w| w.noise_factor(\n        !me.in_air && phys.as_deref().and_then(|p|p.player.as_ref()).is_some_and(|c|c.grounded),\n        me.swimming, me.sneaking, wu_sprint.as_deref().map_or(0.0,|s|s.sprint_share)));\n    wu_player_settings.boot_weight_base *= f64::from(factor);\n    wu_player_settings.boot_weight_mult *= f64::from(factor);\n    let mut player_noise = 0.0;\n    let mut player_cover = 0.0;",
+    1
+  ],
+  [
+    "engine/nvforever/src/detection.rs",
+    "player_noise = settings.noise(&g.detection_pair(FormId::PLAYER_REF, FormId::PLAYER_REF), me.moving, me.running, player_shot);",
+    "player_noise = wu_player_settings.noise(&g.detection_pair(FormId::PLAYER_REF, FormId::PLAYER_REF), me.moving, me.running, player_shot);",
+    1
+  ],
+  [
+    "engine/nvforever/src/detection.rs",
+    "let (det, before) = g.detect(&settings, FormId(d.id), FormId(t.id), &sit);",
+    "let pair_settings = if t.id == FormId::PLAYER_REF.0 { &wu_player_settings } else { &settings };\n            let (det, before) = g.detect(pair_settings, FormId(d.id), FormId(t.id), &sit);",
+    1
   ]
 ]

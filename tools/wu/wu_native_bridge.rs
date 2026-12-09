@@ -24,7 +24,9 @@ pub fn register(app: &mut App) {
 // articulated player collider. Errors and overlaps fail closed.
 fn side_clear(p:&mut PhysState,feet:Vec3,heading:f32,height:f32,sign:f32)->f32{
     let Some(c)=p.player.as_ref() else {return 0.0};
-    let filter=Filter{exclude:vec![c.key()],no_actors:true,exclude_layers:fnv_phys::layers::character_ignores(),..Default::default()};
+    // Ignore detailed hit volumes, but keep other characters' solid capsules.
+    // Excluding the player's own key avoids colliding with our own character.
+    let filter=Filter{exclude:vec![c.key()],exclude_layers:fnv_phys::layers::character_ignores().union(fnv_phys::layers::actor_volumes()),..Default::default()};
     let forward=Vec3::new(heading.sin(),heading.cos(),0.0);
     let right=Vec3::new(heading.cos(),-heading.sin(),0.0);
     let angle=MAX_LEAN_DEG.to_radians()*sign;
@@ -40,6 +42,12 @@ fn side_clear(p:&mut PhysState,feet:Vec3,heading:f32,height:f32,sign:f32)->f32{
         let shape=Shape::Sphere{radius:radius+3.0};
         let at=Iso{translation:origin.to_array(),..Iso::IDENTITY};
         let motion=if delta.dot(right)*sign<0.0 {return 0.0}else{delta.to_array()};
+        // Reject an already obstructed envelope, including a nearby NPC capsule.
+        // Query errors fail closed, rather than allowing a camera-only lean.
+        match queries.overlap(&shape,&at,&filter) {
+            Ok(owners) if owners.is_empty()=>{},
+            _=>return 0.0,
+        }
         match queries.sweep(&shape,&at,motion,&filter){
             Ok(None)=>{},
             Ok(Some(h))=>limit=limit.min((h.fraction-0.1).clamp(0.0,1.0)),

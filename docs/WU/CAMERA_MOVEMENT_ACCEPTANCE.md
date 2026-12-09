@@ -25,3 +25,6 @@ This is a release gate for the native NVForever fork, not a declaration that the
 
 ## Recovery
 See `tools/wu/CAMERA_MOVEMENT_PROGRESS.md` and `tools/wu/WU_STANCE_INTEGRATION.md` for the earlier technical history. The five original mod archives remain separate dependencies/reference material. As of the recovery session the file library lists the archives, but raw-byte retrieval is unavailable. The current native source and diagnostic catalogue are preserved in Git. Do not mark pose playback, prone, vault or climb complete based on standalone controller tests.
+
+## Batch-only delivery
+Movement-noise source and conservative actor-aware lean clearance have been added to the combined source. They are not yet runtime-validated. Do not cut separate release binaries for these individual changes. A successful old check is not evidence that the final combined revision compiles.

@@ -15,6 +15,9 @@ pub struct WuMovement {
     pub max_extra_ap: f32,
     pub injury: bool,
     pub lean_enabled: bool,
+    pub noise_enabled: bool,
+    pub crouch_noise: f32,
+    pub sprint_noise: f32,
     pub armor_movement: bool,
     pub armor_id: Option<u32>,
     pub armor_pace: f32,
@@ -24,7 +27,7 @@ pub struct WuMovement {
 impl Default for WuMovement {
     fn default() -> Self {
         Self { crouch: true, crouch_spread: 0.75, crouch_recoil: 0.8,
-            weight: false, load_ratio: 0.0, max_slowdown: 0.3, max_extra_ap: 0.5, injury: true, lean_enabled: false, armor_movement: false, armor_id: None, armor_pace: 0.90, armor_ap: 0.80, armor_follow: 0.80 }
+            weight: false, load_ratio: 0.0, max_slowdown: 0.3, max_extra_ap: 0.5, injury: true, lean_enabled: false, noise_enabled: false, crouch_noise: 0.65, sprint_noise: 1.4, armor_movement: false, armor_id: None, armor_pace: 0.90, armor_ap: 0.80, armor_follow: 0.80 }
     }
 }
 impl WuMovement {
@@ -34,6 +37,9 @@ impl WuMovement {
     }
     pub fn set_load(&mut self, weight: f64, capacity: f64) { self.load_ratio = math::load_ratio(weight,capacity); }
     pub fn load(&self) -> (f32,f32) { math::load_factors(self.weight,self.load_ratio,self.max_slowdown,self.max_extra_ap) }
+    pub fn noise_factor(&self, grounded: bool, swimming: bool, sneaking: bool, sprint_share: f32) -> f32 {
+        math::movement_noise(self.noise_enabled,grounded,swimming,sneaking,sprint_share,self.crouch_noise,self.sprint_noise)
+    }
     pub fn powered(&self) -> bool { self.armor_movement && self.armor_id.is_some() }
     pub fn armor_factors(&self) -> (f32,f32,f32) {
         if self.powered() {(self.armor_pace.clamp(0.5,1.0),self.armor_ap.clamp(0.2,1.0),self.armor_follow.clamp(0.2,1.0))}
@@ -73,5 +79,8 @@ pub fn register(app: &mut App) {
     slider!("wu-armor-ap","Power armor servo AP","Sprint AP multiplier while wearing a power armor suit.",armor_ap,0.2_f32,1.0_f32);
     slider!("wu-armor-follow","Power armor camera follow","Bodycam follow strength multiplier in power armor.",armor_follow,0.2_f32,1.0_f32);
     toggle!("wu-lean","Lean (experimental)","Hold Num 4 or Num 6 while stationary, weapon at hip. Requires Bodycam and Directional Shooting. Off by default.",lean_enabled);
+    toggle!("wu-movement-noise","Movement noise (experimental)","Modify only the movement contribution to native AI hearing; does not change gunshots. Off by default.",noise_enabled);
+    slider!("wu-crouch-noise","Crouch movement noise","Native movement noise multiplier while crouched.",crouch_noise,0.1_f32,1.0_f32);
+    slider!("wu-sprint-noise","Sprint movement noise","Native movement noise multiplier at full sprint.",sprint_noise,1.0_f32,3.0_f32);
     crate::wu_native_bridge::register(app);
 }
