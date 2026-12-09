@@ -152,13 +152,13 @@
   [
     "engine/nvf-play/src/player.rs",
     "        if let Some(w)=wu.as_deref_mut() {\n            if let Some(e)=e.as_ref(){ w.set_load(e.weight,e.capacity); } else { w.set_load(0.0,0.0); }\n        }",
-    "        if let Some(w)=wu.as_deref_mut() {\n            if let Some(e)=e.as_ref(){ w.set_load(e.weight,e.capacity); } else { w.set_load(0.0,0.0); }\n            // Only a worn suit with the native Power Armor flag and upper-body slot;\n            // a helmet alone does not grant servo assistance.\n            w.armor_id = sim.world.peek(FormId::PLAYER_REF)\n                .and_then(|s|s.inventory.as_ref()).map(|i|i.equipped()).unwrap_or_default()\n                .into_iter().filter(|id|sim.forms.item(*id).is_some_and(|item|\n                    item.power_armor && item.slots.is_some_and(|bits|bits & (1 << 2) != 0)))\n                .map(|id|id.0).min();\n            w.armor_weight=w.armor_id.and_then(|id|sim.forms.item(FormId(id))).and_then(|item|item.weight).unwrap_or(0.0);\n        }",
+    "        if let Some(w)=wu.as_deref_mut() {\n            if let Some(e)=e.as_ref(){ w.set_load(e.weight,e.capacity); } else { w.set_load(0.0,0.0); }\n            // Only a worn suit with the native Power Armor flag and upper-body slot;\n            // a helmet alone does not grant servo assistance.\n            w.armor_id = sim.world.peek(FormId::PLAYER_REF)\n                .and_then(|s|s.inventory.as_ref()).map(|i|i.equipped()).unwrap_or_default()\n                .into_iter().filter(|id|sim.forms.item(*id).is_some_and(|item|\n                    item.power_armor && item.slots.is_some_and(|bits|bits & (1 << 2) != 0)))\n                .map(|id|id.0).min();\n            w.armor_weight=w.armor_id.and_then(|id|sim.forms.item(FormId(id))).and_then(|item|item.weight).unwrap_or(0.0);\n            let edid=w.armor_id.and_then(|id|sim.forms.get(FormId(id))).and_then(|base|base.edid.as_deref());\n            w.set_armor_key(edid);\n        }",
     1
   ],
   [
     "engine/nvf-play/src/player.rs",
     "w.set_load(0.0,0.0);} return };",
-    "w.set_load(0.0,0.0); w.armor_id=None; w.armor_weight=0.0;} return };",
+    "w.set_load(0.0,0.0); w.armor_id=None; w.armor_weight=0.0; w.armor_key=None;} return };",
     1
   ],
   [
@@ -813,6 +813,42 @@
     "docs/settings-reference.md",
     "## NVF Features › World Interaction",
     "### `wu-prone-spread`: Prone spread\n\n- Additional grounded prone spread multiplier; provisional default 70% after crouch.\n\n### `wu-prone-recoil`: Prone recoil\n\n- Additional grounded prone recoil multiplier; provisional default 75% after crouch.\n\n### `wu-movement-defaults`: Restore WU movement defaults\n\n- Restore the WU movement rows and persist the changes. Bodycam presets are not deleted.\n\n## NVF Features › World Interaction",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "pub const NVF_FEATURES_KEYS: [&str; 51]",
+    "pub const NVF_FEATURES_KEYS: [&str; 52]",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "    \"wu-armor-follow\",\n    \"wu-presets\",",
+    "    \"wu-armor-follow\",\n    \"wu-armor-profile\",\n    \"wu-presets\",",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "\"wu-armor-follow\", \"wu-presets\", \"wu-lean\",",
+    "\"wu-armor-follow\", \"wu-armor-profile\", \"wu-presets\", \"wu-lean\",",
+    1
+  ],
+  [
+    "engine/nvf-play/src/settings_layout.rs",
+    "        (\"wu-armor-follow\", \"Gameplay\"),",
+    "        (\"wu-armor-follow\", \"Gameplay\"),\n        (\"wu-armor-profile\", \"Gameplay\"),",
+    1
+  ],
+  [
+    "engine/nvf-play/src/settings_layout.rs",
+    "\"wu-armor-follow\", \"wu-presets\", \"wu-lean\",",
+    "\"wu-armor-follow\", \"wu-armor-profile\", \"wu-presets\", \"wu-lean\",",
+    2
+  ],
+  [
+    "docs/settings-reference.md",
+    "## NVF Features › World Interaction",
+    "### `wu-armor-profile`: Power armor suit profiles\n\n- Save the generic pace/AP/inertia/Bodycam-follow sliders for the worn suit, keyed by its editor ID and local record number; remove that suit's override to return to generic tuning. Saved profiles remain inactive when Power Armor Movement is off. No hardcoded final suit balance.\n\n## NVF Features › World Interaction",
     1
   ]
 ]

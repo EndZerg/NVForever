@@ -25,6 +25,8 @@ pub struct WuMovement {
     pub sprint_noise: f32,
     pub armor_movement: bool,
     pub armor_id: Option<u32>,
+    pub armor_key:Option<String>,
+    armor_profiles:math::ArmorProfiles,
     pub armor_weight: f32,
     pub armor_inertia: f32,
     pub armor_pace: f32,
@@ -34,7 +36,7 @@ pub struct WuMovement {
 impl Default for WuMovement {
     fn default() -> Self {
         Self { crouch: true, crouch_spread: 0.75, crouch_recoil: 0.8,
-            weight: false, load_ratio: 0.0, max_slowdown: 0.3, max_extra_ap: 0.5, injury: true, lean_enabled: false, traversal_enabled: false, prone_enabled: false, crawl_pace: 0.45, prone_spread:0.7, prone_recoil:0.75, noise_enabled: false, crouch_noise: 0.65, sprint_noise: 1.4, armor_movement: false, armor_id: None, armor_weight:0.0, armor_inertia:0.5, armor_pace: 0.90, armor_ap: 0.80, armor_follow: 0.80 }
+            weight: false, load_ratio: 0.0, max_slowdown: 0.3, max_extra_ap: 0.5, injury: true, lean_enabled: false, traversal_enabled: false, prone_enabled: false, crawl_pace: 0.45, prone_spread:0.7, prone_recoil:0.75, noise_enabled: false, crouch_noise: 0.65, sprint_noise: 1.4, armor_movement: false, armor_id: None, armor_key:None, armor_profiles:math::ArmorProfiles::default(), armor_weight:0.0, armor_inertia:0.5, armor_pace: 0.90, armor_ap: 0.80, armor_follow: 0.80 }
     }
 }
 impl WuMovement {
@@ -50,9 +52,19 @@ impl WuMovement {
         math::movement_noise(self.noise_enabled,grounded,swimming,sneaking,sprint_share,self.crouch_noise,self.sprint_noise)
     }
     pub fn powered(&self) -> bool { self.armor_movement && self.armor_id.is_some() }
-    pub fn armor_inertia_time(&self)->f32 {math::armor_inertia(self.powered(),self.armor_weight,self.armor_inertia)}
+    pub fn set_armor_key(&mut self,edid:Option<&str>){
+        self.armor_key=self.armor_id.zip(edid).and_then(|(id,edid)|math::suit_key(id,edid));
+    }
+    fn generic_profile(&self)->math::ArmorProfile{
+        math::ArmorProfile{pace:self.armor_pace.clamp(0.5,1.0),ap:self.armor_ap.clamp(0.2,1.0),
+            follow:self.armor_follow.clamp(0.2,1.0),inertia:self.armor_inertia.clamp(0.0,1.0)}
+    }
+    fn armor_profile(&self)->math::ArmorProfile{
+        self.armor_key.as_deref().and_then(|k|self.armor_profiles.get(k)).unwrap_or_else(||self.generic_profile())
+    }
+    pub fn armor_inertia_time(&self)->f32 {math::armor_inertia(self.powered(),self.armor_weight,self.armor_profile().inertia)}
     pub fn armor_factors(&self) -> (f32,f32,f32) {
-        if self.powered() {(self.armor_pace.clamp(0.5,1.0),self.armor_ap.clamp(0.2,1.0),self.armor_follow.clamp(0.2,1.0))}
+        if self.powered() {let p=self.armor_profile();(p.pace,p.ap,p.follow)}
         else {(1.0,1.0,1.0)}
     }
 }
@@ -89,6 +101,41 @@ pub fn register(app: &mut App) {
     slider!("wu-armor-ap","Power armor servo AP","Sprint AP multiplier while wearing a power armor suit.",armor_ap,0.2_f32,1.0_f32);
     slider!("wu-armor-inertia","Power armor inertia","Extra acceleration and braking time, scaled by the actual suit weight up to 100 game weight units.",armor_inertia,0.0_f32,1.0_f32);
     slider!("wu-armor-follow","Power armor camera follow","Bodycam follow strength multiplier in power armor.",armor_follow,0.2_f32,1.0_f32);
+    crate::settings::add_choice_list(app,
+        Setting{key:"wu-armor-profile",group,label:"Power armor suit profiles",
+            note:"Save the four generic armor sliders as the current suit's profile, or remove its override. Profiles use editor ID plus local record number.",switches:"",
+            get:|_|false,set:|_,_|{},slider:None},
+        crate::settings::ChoiceList{
+            names:|w|{
+                let a=w.resource::<WuMovement>();
+                let mut v=vec!["Manage suit profiles".into()];
+                if let Some(k)=a.armor_key.as_deref(){
+                    v.push("Save current tuning for worn suit".into());
+                    if a.armor_profiles.get(k).is_some(){v.push("Remove worn suit profile".into());}
+                }
+                v
+            },
+            chosen:|_|"Manage suit profiles".into(),
+            pick:|w,name|{
+                let mut a=w.resource_mut::<WuMovement>();
+                let Some(k)=a.armor_key.clone()else{return false};
+                match name{
+                    "Save current tuning for worn suit"=>{let p=a.generic_profile();a.armor_profiles.put(k,p)}
+                    "Remove worn suit profile"=>a.armor_profiles.remove(&k),
+                    _=>false,
+                }
+            },
+            save:|w|w.resource::<WuMovement>().armor_profiles.encode(),
+            load:|w,t|{if let Some(p)=math::ArmorProfiles::decode(t){w.resource_mut::<WuMovement>().armor_profiles=p;true}else{false}},
+            ask_keep:false});
+    crate::settings::set_note_now(app,"wu-armor-profile",|w|{
+        let a=w.resource::<WuMovement>();
+        Some(match a.armor_key.as_deref(){
+            Some(k)=>format!("Worn suit: {k}. {}. Save copies the four generic sliders; remove returns to them.",
+                if a.armor_profiles.get(k).is_some(){"Custom profile stored"}else{"Generic tuning"}),
+            None=>"Wear a Power Armor suit with a stable editor ID to manage its profile.".into(),
+        })
+    });
     toggle!("wu-lean","Lean (experimental)","Hold Num 4 or Num 6 while stationary or walking/crouched, including aiming. Requires Bodycam and Directional Shooting. Off by default.",lean_enabled);
     toggle!("wu-prone","Prone crawl (experimental)","Num 2 to enter holstered, either view. Compatible pistols and rifles may draw after the native KF set is validated. Off by default.",prone_enabled);
     slider!("wu-crawl-pace","Prone crawl pace","Additional speed multiplier on the native walking/sneaking gait.",crawl_pace,0.1_f32,1.0_f32);
@@ -102,7 +149,7 @@ pub fn register(app: &mut App) {
     // stored in the user's INI, rather than silently replacing runtime state.
     crate::settings::add_choice_list(app,
         Setting{key:"wu-movement-defaults",group,label:"Restore WU movement defaults",
-            note:"Reset WU movement tuning to its original defaults. Bodycam presets are retained.",switches:"",
+            note:"Reset WU generic movement tuning. Bodycam and saved per-suit presets are retained.",switches:"",
             get:|_|false,set:|_,_|{},slider:None},
         crate::settings::ChoiceList{
             names:|_|vec!["Manage movement".into(),"Restore defaults".into()],

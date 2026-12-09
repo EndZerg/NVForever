@@ -39,6 +39,56 @@ pub fn armor_inertia(enabled:bool,suit_weight:f32,max_extra:f32)->f32{
     let mass=finite(suit_weight,0.0,100.0,0.0)/100.0;
     1.0+mass*finite(max_extra,0.0,1.0,0.0)
 }
+/// User-defined per-suit motion profile. No hardcoded final balance or load-order
+/// dependent FormID: an editor ID and the plugin-local record number form the key.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct ArmorProfile{pub pace:f32,pub ap:f32,pub follow:f32,pub inertia:f32}
+impl ArmorProfile{
+    pub fn valid(self)->bool{
+        (0.5..=1.0).contains(&self.pace)&&(0.2..=1.0).contains(&self.ap)
+            &&(0.2..=1.0).contains(&self.follow)&&(0.0..=1.0).contains(&self.inertia)
+    }
+}
+pub fn suit_key(id:u32,edid:&str)->Option<String>{
+    if !valid_suit_edid(edid){return None}
+    Some(format!("{}:{:06x}",edid.to_ascii_lowercase(),id&0x00ff_ffff))
+}
+fn valid_suit_edid(s:&str)->bool{
+    !s.is_empty()&&s.len()<=96&&s.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'_'|b'-'|b'.'))
+}
+fn valid_suit_key(s:&str)->bool{
+    s.split_once(':').is_some_and(|(edid,id)|valid_suit_edid(edid)&&edid==edid.to_ascii_lowercase()
+        &&id.len()==6&&id.bytes().all(|c|c.is_ascii_hexdigit()))
+}
+#[derive(Clone,Debug,Default)]
+pub struct ArmorProfiles(std::collections::BTreeMap<String,ArmorProfile>);
+impl ArmorProfiles{
+    pub fn get(&self,key:&str)->Option<ArmorProfile>{self.0.get(key).copied()}
+    pub fn put(&mut self,key:String,p:ArmorProfile)->bool{
+        if !valid_suit_key(&key)||!p.valid()||(!self.0.contains_key(&key)&&self.0.len()>=128){return false}
+        self.0.insert(key,p);true
+    }
+    pub fn remove(&mut self,key:&str)->bool{self.0.remove(key).is_some()}
+    pub fn encode(&self)->String{
+        let mut s=String::from("WU-PA1");
+        for (key,p) in &self.0{s.push_str(&format!("|{key},{},{},{},{}",p.pace,p.ap,p.follow,p.inertia));}
+        s
+    }
+    pub fn decode(s:&str)->Option<Self>{
+        if s.len()>32768{return None}
+        let mut parts=s.split('|');
+        if parts.next()!=Some("WU-PA1"){return None}
+        let mut result=Self::default();
+        for row in parts{
+            let mut fields=row.split(',');
+            let key=fields.next()?.to_string();
+            let p=ArmorProfile{pace:fields.next()?.parse().ok()?,ap:fields.next()?.parse().ok()?,
+                follow:fields.next()?.parse().ok()?,inertia:fields.next()?.parse().ok()?};
+            if fields.next().is_some()||result.get(&key).is_some()||!result.put(key,p){return None}
+        }
+        Some(result)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,6 +124,21 @@ mod tests {
         assert_eq!(armor_inertia(true,200.0,0.5),1.5);
         assert_eq!(armor_inertia(true,f32::NAN,0.5),1.0);
         assert_eq!(armor_inertia(true,50.0,f32::NAN),1.0);
+    }
+    #[test] fn suit_profiles_are_stable_bounded_and_roundtrip(){
+        let a=suit_key(0x03001234,"ArmorT51b").unwrap();
+        assert_eq!(a,suit_key(0x07001234,"armort51b").unwrap());
+        assert_ne!(a,suit_key(0x03001235,"ArmorT51b").unwrap());
+        assert!(suit_key(1,"bad|key").is_none());
+        let p=ArmorProfile{pace:0.91,ap:0.72,follow:0.83,inertia:0.46};
+        let mut bank=ArmorProfiles::default();
+        assert!(bank.put(a.clone(),p));
+        assert_eq!(ArmorProfiles::decode(&bank.encode()).unwrap().get(&a),Some(p));
+        assert!(!bank.put(a.clone(),ArmorProfile{pace:f32::NAN,..p}));
+        assert_eq!(bank.get(&a),Some(p));
+        assert!(ArmorProfiles::decode("WU-PA1|bad,0.9,0.8,0.8,0.5").is_none());
+        assert!(ArmorProfiles::decode("WU-PA1|armort51b:001234,NaN,0.8,0.8,0.5").is_none());
+        assert!(bank.remove(&a));assert!(bank.get(&a).is_none());
     }
     #[test] fn load_is_bounded_and_opt_in() {
         assert_eq!(load_ratio(50.0,100.0),0.5);
