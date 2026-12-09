@@ -16,6 +16,8 @@ pub struct WuMovement {
     pub injury: bool,
     pub lean_enabled: bool,
     pub traversal_enabled: bool,
+    pub prone_enabled: bool,
+    pub crawl_pace: f32,
     pub noise_enabled: bool,
     pub crouch_noise: f32,
     pub sprint_noise: f32,
@@ -28,7 +30,7 @@ pub struct WuMovement {
 impl Default for WuMovement {
     fn default() -> Self {
         Self { crouch: true, crouch_spread: 0.75, crouch_recoil: 0.8,
-            weight: false, load_ratio: 0.0, max_slowdown: 0.3, max_extra_ap: 0.5, injury: true, lean_enabled: false, traversal_enabled: false, noise_enabled: false, crouch_noise: 0.65, sprint_noise: 1.4, armor_movement: false, armor_id: None, armor_pace: 0.90, armor_ap: 0.80, armor_follow: 0.80 }
+            weight: false, load_ratio: 0.0, max_slowdown: 0.3, max_extra_ap: 0.5, injury: true, lean_enabled: false, traversal_enabled: false, prone_enabled: false, crawl_pace: 0.45, noise_enabled: false, crouch_noise: 0.65, sprint_noise: 1.4, armor_movement: false, armor_id: None, armor_pace: 0.90, armor_ap: 0.80, armor_follow: 0.80 }
     }
 }
 impl WuMovement {
@@ -80,6 +82,8 @@ pub fn register(app: &mut App) {
     slider!("wu-armor-ap","Power armor servo AP","Sprint AP multiplier while wearing a power armor suit.",armor_ap,0.2_f32,1.0_f32);
     slider!("wu-armor-follow","Power armor camera follow","Bodycam follow strength multiplier in power armor.",armor_follow,0.2_f32,1.0_f32);
     toggle!("wu-lean","Lean (experimental)","Hold Num 4 or Num 6 while stationary, weapon at hip. Requires Bodycam and Directional Shooting. Off by default.",lean_enabled);
+    toggle!("wu-prone","Prone crawl (experimental)","Num 2 in third person with weapon holstered. Requires five locally staged compatible KF clips. Off by default.",prone_enabled);
+    slider!("wu-crawl-pace","Prone crawl pace","Additional speed multiplier on the native walking/sneaking gait.",crawl_pace,0.1_f32,1.0_f32);
     toggle!("wu-traversal","Vault and climb (experimental)","Num 8 with weapon holstered in first person. Requires local compatible KF assets. Off by default.",traversal_enabled);
     toggle!("wu-movement-noise","Movement noise (experimental)","Modify only the movement contribution to native AI hearing; does not change gunshots. Off by default.",noise_enabled);
     slider!("wu-crouch-noise","Crouch movement noise","Native movement noise multiplier while crouched.",crouch_noise,0.1_f32,1.0_f32);

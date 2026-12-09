@@ -4,7 +4,7 @@ use bevy::window::{CursorOptions,PrimaryWindow};
 use fnv_collide::{Iso,Shape};
 use fnv_phys::Filter;
 use crate::{PlaySet, PlayState, bindings::{ControlInput,Control,GAME_CONTROLS}, control::{PlayerControl, ControlLocks}, player::{MoveIntent, ViewDriven, NoClip, PlayerToddler, Player,BodySet}, phys::PhysState, furniture::PlayerSeat};
-use crate::wu_stance_core::{Controller, Context, Action, Route, Traversal, Tick};
+use crate::wu_stance_core::{Controller, Context, Action, Route, Traversal, Tick, Stance as WuStance};
 use fnv_phys::{Character, CharacterStep, PhysWorld, Owner};
 use crate::wu_movement::WuMovement;
 
@@ -17,6 +17,8 @@ pub struct NativeStance {
     pub body_height: Option<f32>,
     pub traversal_ready: [f32;2],
     pub traversal_view_ok: bool,
+    pub prone_view_ok: bool,
+    prone_return_sneak: bool,
     pub traversal_pose: Option<(Action,f32)>,
     route: Option<(Route,Owner,f32,f32)>,
 }
@@ -149,7 +151,7 @@ fn observe(
     state: Option<Res<State<PlayState>>>,
     mut phys: Option<ResMut<PhysState>>,
     player: Option<Res<Player>>,
-    control: Option<Res<PlayerControl>>,
+    mut control: Option<ResMut<PlayerControl>>,
     intent: Option<Res<MoveIntent>>,
     locks: Option<Res<ControlLocks>>,
     (seat,driven,noclip,toddler,wu): (Option<Res<PlayerSeat>>,Option<Res<ViewDriven>>,Option<Res<NoClip>>,Option<Res<PlayerToddler>>,Option<Res<WuMovement>>),
@@ -157,7 +159,7 @@ fn observe(
     cursor:Query<&CursorOptions,With<PrimaryWindow>>,
     time:Res<Time>,
 ) {
-    let (Some(p),Some(c))=(phys.as_deref_mut(),control.as_deref()) else {
+    let (Some(p),Some(c))=(phys.as_deref_mut(),control.as_deref_mut()) else {
         *native=NativeStance::default(); return
     };
     if native.travel_serial!=Some(p.travel_serial) {
@@ -165,7 +167,55 @@ fn observe(
         native.controller.reset();
         native.traversal_ready=[0.0;2];
         native.traversal_view_ok=false;
+        native.prone_view_ok=false;
         native.travel_serial=Some(p.travel_serial);
+    }
+    // The collider is authoritative. Even when a setting is turned off, an
+    // obstructed player stays prone until actual standing clearance is available.
+    let prone=p.player.as_ref().is_some_and(PhysWorld::wu_is_prone);
+    let prone_toggle=key(&input,KeyCode::Numpad2)&&input.keys.just_pressed(KeyCode::Numpad2)
+        && !input.suppressed()&&!input.controller()&&crate::player::look_input_on(&cursor,false);
+    let prone_allowed=wu.as_deref().is_some_and(|w|w.prone_enabled&&w.armor_id.is_none())
+        &&state.as_deref().is_some_and(|s|*s.get()==PlayState::Playing)
+        &&native.prone_view_ok&&c.own_third_person()&&!c.cinematic&&!c.scene_cam&&!c.wheel
+        &&!c.weapon_out&&!c.aiming&&!c.sprint_held&&!c.trigger&&!c.reload&&c.talk_camera==0.0
+        &&!locks.as_deref().is_some_and(|l|l.any())
+        &&!seat.as_deref().is_some_and(|s|s.hold.is_some())
+        &&!driven.as_deref().is_some_and(|d|d.0)&&!noclip.as_deref().is_some_and(|n|n.0)
+        &&!toddler.as_deref().is_some_and(|t|t.active)
+        &&p.player.as_ref().is_some_and(|ch|ch.grounded&&!ch.swimming);
+    if prone {
+        if prone_toggle||!prone_allowed {
+            if let Some(ch)=p.player.as_mut() {
+                if p.world.wu_set_prone(ch,None) {
+                    c.sneak=native.prone_return_sneak;
+                    native.controller.reset();
+                    info!("WU prone: restored upright collision");
+                } else if prone_toggle {
+                    info!("WU prone: cannot rise, clearance blocked");
+                }
+            }
+        }
+        if p.player.as_ref().is_some_and(PhysWorld::wu_is_prone) {
+            c.sneak=true;
+            native.cancel_traversal();
+            native.controller.stance=WuStance::Prone;
+            native.context=Context::default();
+            native.body_height=p.player.as_ref().map(|ch|ch.params.height);
+            return
+        }
+    } else if prone_toggle&&prone_allowed&&!native.traversing() {
+        if let (Some(pl),Some(ch))=(player.as_deref(),p.player.as_mut()) {
+            if p.world.wu_set_prone(ch,Some(pl.heading)) {
+                native.prone_return_sneak=c.sneak;
+                c.sneak=true;
+                native.controller.reset();
+                native.controller.stance=WuStance::Prone;
+                native.body_height=Some(ch.params.height);
+                info!("WU prone: horizontal collider accepted");
+                return
+            }
+        }
     }
     let ch=p.player.as_ref();
     native.body_height=ch.map(|ch|ch.params.height);

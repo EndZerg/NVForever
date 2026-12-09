@@ -36,3 +36,5 @@ Local animation staging is available in `tools/wu/stage_movement_assets.py` (inp
 A limited experimental first-person, weapon-holstered low mantle/climb source path has been added. Do not mark full traversal done: third-person body motion, sprint, thin-obstacle traversal, control and actual runtime checks remain outstanding. Prone samples lack Camera1st. No ready marker or release build created.
 
 Prone native horizontal collider primitive and a blocked-rise regression test are now in the source patch. The primitive is deliberately not yet activated by player input, and the physics test has not run. Preflight anchor checks cannot validate the native Rust integration. Remaining scope is unchanged.
+
+Third-person holstered prone prototype has now been wired to the native collision API and actual staged crawl animation loops. Do not mark the full acceptance gate complete: first-person weapon/ADS poses, bespoke transitions, scripted/travel edge cases and integrated compile/gameplay tests remain outstanding.
