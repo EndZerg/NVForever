@@ -1,0 +1,28 @@
+name: WU Camera Movement preflight (no release build)
+on:
+  workflow_dispatch:
+  push:
+    branches: [wu-dev]
+    paths:
+      - tools/wu/**
+      - .github/workflows/wu-movement-preflight.yml
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - name: Apply source integration and verify exact anchors
+        run: python tools/wu/apply_camera_movement.py
+      - name: Test standalone movement math
+        run: |
+          rustc --edition=2021 --test tools/wu/wu_movement_math.rs -o wu-movement-tests
+          ./wu-movement-tests
+      - name: Test preserved Bodycam core
+        run: |
+          rustc --edition=2021 --test engine/nvforever/src/tactical_bodycam.rs -o wu-bodycam-tests
+          ./wu-bodycam-tests

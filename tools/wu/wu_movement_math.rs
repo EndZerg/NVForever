@@ -1,0 +1,37 @@
+//! Pure WU movement tuning. Values are game-design placeholders, not real-world data.
+pub fn crouch_factor(enabled: bool, grounded: bool, swimming: bool, sneaking: bool, factor: f32) -> f32 {
+    if enabled && grounded && !swimming && sneaking { finite(factor, 0.1, 1.0, 1.0) } else { 1.0 }
+}
+fn finite(value: f32, low: f32, high: f32, fallback: f32) -> f32 {
+    if value.is_finite() { value.clamp(low, high) } else { fallback }
+}
+pub fn load_ratio(weight: f64, capacity: f64) -> f32 {
+    if !weight.is_finite() || !capacity.is_finite() || capacity <= 0.0 { return 0.0; }
+    (weight / capacity).clamp(0.0, 1.0) as f32
+}
+pub fn load_factors(enabled: bool, ratio: f32, max_slowdown: f32, max_extra_ap: f32) -> (f32, f32) {
+    if !enabled { return (1.0, 1.0); }
+    let r = finite(ratio, 0.0, 1.0, 0.0);
+    (1.0 - r * finite(max_slowdown, 0.0, 0.6, 0.0), 1.0 + r * finite(max_extra_ap, 0.0, 2.0, 0.0))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn crouch_is_contextual() {
+        assert_eq!(crouch_factor(true,true,false,true,0.75),0.75);
+        for (on,ground,swim,sneak) in [(false,true,false,true),(true,false,false,true),(true,true,true,true),(true,true,false,false)] {
+            assert_eq!(crouch_factor(on,ground,swim,sneak,0.75),1.0);
+        }
+        assert_eq!(crouch_factor(true,true,false,true,f32::NAN),1.0);
+    }
+    #[test] fn load_is_bounded_and_opt_in() {
+        assert_eq!(load_ratio(50.0,100.0),0.5);
+        assert_eq!(load_ratio(200.0,100.0),1.0);
+        assert_eq!(load_ratio(10.0,0.0),0.0);
+        assert_eq!(load_ratio(f64::NAN,100.0),0.0);
+        assert_eq!(load_factors(false,1.0,0.3,0.5),(1.0,1.0));
+        assert_eq!(load_factors(true,0.0,0.3,0.5),(1.0,1.0));
+        assert_eq!(load_factors(true,1.0,0.3,0.5),(0.7,1.5));
+        assert_eq!(load_factors(true,f32::NAN,0.3,0.5),(1.0,1.0));
+    }
+}

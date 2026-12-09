@@ -1,0 +1,152 @@
+[
+  [
+    "engine/nvf-play/src/lib.rs",
+    "pub mod stance;\n",
+    "pub mod stance;\npub mod wu_movement;\n",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "        app.add_plugins(crate::stance::StancePlugin);",
+    "        app.add_plugins(crate::stance::StancePlugin);\n        crate::wu_movement::register(app);",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "grab: Option<Res<crate::grab::GrabState>>) {\n    let Some(mut sim) = sim else { return };",
+    "grab: Option<Res<crate::grab::GrabState>>, mut wu: Option<ResMut<crate::wu_movement::WuMovement>>) {\n    let Some(mut sim) = sim else { if let Some(w)=wu.as_deref_mut(){w.set_load(0.0,0.0);} return };",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "        let over = e.as_ref().is_some_and(|e| e.over) && !crate::combat::god_mode();",
+    "        if let Some(w)=wu.as_deref_mut() {\n            if let Some(e)=e.as_ref(){ w.set_load(e.weight,e.capacity); } else { w.set_load(0.0,0.0); }\n        }\n        let over = e.as_ref().is_some_and(|e| e.over) && !crate::combat::god_mode();",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "type StepSettings<'w> = (Option<Res<'w, crate::tweaks::TweakSettings>>, Option<ResMut<'w, PlayerControl>>, Option<Res<'w, crate::coop_hold::CoopHold>>);",
+    "type StepSettings<'w> = (Option<Res<'w, crate::tweaks::TweakSettings>>, Option<ResMut<'w, PlayerControl>>, Option<Res<'w, crate::coop_hold::CoopHold>>, Option<Res<'w, crate::wu_movement::WuMovement>>);",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "    (tweaks, mut control, hold): StepSettings,",
+    "    (tweaks, mut control, hold, wu): StepSettings,",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "let k = limbs.as_deref().map_or(1.0, crate::combat::PlayerLimbs::speed_mult);",
+    "let k = if wu.as_deref().is_none_or(|w|w.injury) { limbs.as_deref().map_or(1.0, crate::combat::PlayerLimbs::speed_mult) } else {1.0};",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "            let k = k * stat_pace.as_deref().map_or(1.0, |p| p.0);",
+    "            let k = k * stat_pace.as_deref().map_or(1.0, |p| p.0);\n            let k = k * if crate::combat::god_mode() {1.0} else {wu.as_deref().map_or(1.0, |w|w.load().0)};",
+    1
+  ],
+  [
+    "engine/nvf-play/src/player.rs",
+    "let legs = limbs.as_deref().map_or(0, |l| i32::from(l.crippled(29)) + i32::from(l.crippled(30)));",
+    "let legs = if wu.as_deref().is_none_or(|w|w.injury) {limbs.as_deref().map_or(0, |l| i32::from(l.crippled(29)) + i32::from(l.crippled(30)))} else {0};",
+    1
+  ],
+  [
+    "engine/nvf-play/src/sprint.rs",
+    "    mut sim: Option<ResMut<crate::sim::SimState>>,\n) {\n    let on = inertia",
+    "    mut sim: Option<ResMut<crate::sim::SimState>>,\n    wu: Option<Res<crate::wu_movement::WuMovement>>,\n) {\n    let on = inertia",
+    1
+  ],
+  [
+    "engine/nvf-play/src/sprint.rs",
+    "        ap_per_second: tuning.ap_per_second,",
+    "        ap_per_second: tuning.ap_per_second * if god {1.0} else {wu.as_deref().map_or(1.0,|w|w.load().1)},",
+    1
+  ],
+  [
+    "engine/nvf-play/src/combat.rs",
+    "MessageWriter<ScaledSound>, Option<Res<crate::tweaks::TweakSettings>>),\n) {\n    let keep_chosen",
+    "MessageWriter<ScaledSound>, Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::wu_movement::WuMovement>>),\n) {\n    let keep_chosen",
+    1
+  ],
+  [
+    "engine/nvf-play/src/combat.rs",
+    "lens_sway, inertia, mut scaled, tweaks):",
+    "lens_sway, inertia, mut scaled, tweaks, wu):",
+    1
+  ],
+  [
+    "engine/nvf-play/src/combat.rs",
+    "    let keep_chosen = tweaks.as_deref().is_some_and(|t| t.keep_chosen_ammo);",
+    "    let keep_chosen = tweaks.as_deref().is_some_and(|t| t.keep_chosen_ammo);\n    let (wu_spread,wu_recoil) = wu.as_deref().zip(phys.player.as_ref()).map_or((1.0,1.0), |(w,ch)| w.stance(ch.grounded,ch.swimming,control.sneak));",
+    1
+  ],
+  [
+    "engine/nvf-play/src/combat.rs",
+    "spread::actor_spread(&c.rules, &c.tuning, &w, &stance) * wobble(script.as_deref(), FormId::PLAYER_REF);",
+    "spread::actor_spread(&c.rules, &c.tuning, &w, &stance) * wobble(script.as_deref(), FormId::PLAYER_REF) * wu_spread;",
+    2
+  ],
+  [
+    "engine/nvf-play/src/combat.rs",
+    "[kick.pitch_deg.to_radians(), kick.yaw_deg.to_radians()], kick_seconds, dt)",
+    "[kick.pitch_deg.to_radians()*wu_recoil, kick.yaw_deg.to_radians()*wu_recoil], kick_seconds, dt)",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    bodycam_config: crate::tactical_bodycam::Config,",
+    "    pub(crate) bodycam_config: crate::tactical_bodycam::Config,",
+    1
+  ],
+  [
+    "engine/nvforever/src/settings.rs",
+    "        nvf_play::settings::set_older_key(app, \"camera-motion\", \"head-bob\");",
+    "        add_setting(app, Setting {\n            key: \"wu-directional\", group: GROUP_PICTURE, label: \"Directional Shooting\",\n            note: \"Use the animated weapon direction in supported hip-fire poses.\", switches: \"\",\n            get: |w| w.resource::<PlayerBody>().bodycam_config.directional,\n            set: |w,on| w.resource_mut::<PlayerBody>().bodycam_config.directional=on, slider: None,\n        });\n        add_setting(app, Setting {\n            key: \"wu-yaw\", group: GROUP_PICTURE, label: \"Horizontal camera movement\", note: \"Live WU Bodycam setting.\", switches: \"\",\n            get: |_| false, set: |_,_| {}, slider: Some(Slider {\n                get: |w| (w.resource::<PlayerBody>().bodycam_config.yaw.to_degrees()/20_f32).clamp(0_f32/20_f32,1.0),\n                set: |w,v| w.resource_mut::<PlayerBody>().bodycam_config.yaw=(v*20_f32).clamp(0_f32,20_f32).to_radians(),\n                min: 0_f32/20_f32, step: 0.01, shown: Some(|v| format!(\"{:.1} deg\",v*20_f32)),\n            }),\n        });\n        add_setting(app, Setting {\n            key: \"wu-pitch\", group: GROUP_PICTURE, label: \"Vertical camera movement\", note: \"Live WU Bodycam setting.\", switches: \"\",\n            get: |_| false, set: |_,_| {}, slider: Some(Slider {\n                get: |w| (w.resource::<PlayerBody>().bodycam_config.pitch.to_degrees()/5_f32).clamp(0_f32/5_f32,1.0),\n                set: |w,v| w.resource_mut::<PlayerBody>().bodycam_config.pitch=(v*5_f32).clamp(0_f32,5_f32).to_radians(),\n                min: 0_f32/5_f32, step: 0.01, shown: Some(|v| format!(\"{:.1} deg\",v*5_f32)),\n            }),\n        });\n        add_setting(app, Setting {\n            key: \"wu-roll\", group: GROUP_PICTURE, label: \"Camera roll\", note: \"Live WU Bodycam setting.\", switches: \"\",\n            get: |_| false, set: |_,_| {}, slider: Some(Slider {\n                get: |w| (w.resource::<PlayerBody>().bodycam_config.roll.to_degrees()/8_f32).clamp(0_f32/8_f32,1.0),\n                set: |w,v| w.resource_mut::<PlayerBody>().bodycam_config.roll=(v*8_f32).clamp(0_f32,8_f32).to_radians(),\n                min: 0_f32/8_f32, step: 0.01, shown: Some(|v| format!(\"{:.1} deg\",v*8_f32)),\n            }),\n        });\n        add_setting(app, Setting {\n            key: \"wu-follow\", group: GROUP_PICTURE, label: \"Follow strength\", note: \"Live WU Bodycam setting.\", switches: \"\",\n            get: |_| false, set: |_,_| {}, slider: Some(Slider {\n                get: |w| (w.resource::<PlayerBody>().bodycam_config.follow/2_f32).clamp(0.1_f32/2_f32,1.0),\n                set: |w,v| w.resource_mut::<PlayerBody>().bodycam_config.follow=(v*2_f32).clamp(0.1_f32,2_f32),\n                min: 0.1_f32/2_f32, step: 0.01, shown: Some(|v| format!(\"{:.0}%\",v*2_f32*100.0)),\n            }),\n        });\n        add_setting(app, Setting {\n            key: \"wu-return\", group: GROUP_PICTURE, label: \"Return strength\", note: \"Live WU Bodycam setting.\", switches: \"\",\n            get: |_| false, set: |_,_| {}, slider: Some(Slider {\n                get: |w| (w.resource::<PlayerBody>().bodycam_config.return_scale/3_f32).clamp(0.1_f32/3_f32,1.0),\n                set: |w,v| w.resource_mut::<PlayerBody>().bodycam_config.return_scale=(v*3_f32).clamp(0.1_f32,3_f32),\n                min: 0.1_f32/3_f32, step: 0.01, shown: Some(|v| format!(\"{:.0}%\",v*3_f32*100.0)),\n            }),\n        });\n        add_setting(app, Setting {\n            key: \"wu-ads-enter\", group: GROUP_PICTURE, label: \"ADS enter time\", note: \"Live WU Bodycam setting.\", switches: \"\",\n            get: |_| false, set: |_,_| {}, slider: Some(Slider {\n                get: |w| (w.resource::<PlayerBody>().bodycam_config.ads_enter/1.5_f32).clamp(0.05_f32/1.5_f32,1.0),\n                set: |w,v| w.resource_mut::<PlayerBody>().bodycam_config.ads_enter=(v*1.5_f32).clamp(0.05_f32,1.5_f32),\n                min: 0.05_f32/1.5_f32, step: 0.01, shown: Some(|v| format!(\"{:.0} ms\",v*1.5_f32*1000.0)),\n            }),\n        });\n        add_setting(app, Setting {\n            key: \"wu-ads-exit\", group: GROUP_PICTURE, label: \"ADS exit time\", note: \"Live WU Bodycam setting.\", switches: \"\",\n            get: |_| false, set: |_,_| {}, slider: Some(Slider {\n                get: |w| (w.resource::<PlayerBody>().bodycam_config.ads_exit/1.5_f32).clamp(0.05_f32/1.5_f32,1.0),\n                set: |w,v| w.resource_mut::<PlayerBody>().bodycam_config.ads_exit=(v*1.5_f32).clamp(0.05_f32,1.5_f32),\n                min: 0.05_f32/1.5_f32, step: 0.01, shown: Some(|v| format!(\"{:.0} ms\",v*1.5_f32*1000.0)),\n            }),\n        });\n        nvf_play::settings::set_older_key(app, \"camera-motion\", \"head-bob\");",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "pub const NVF_FEATURES_KEYS: [&str; 20]",
+    "pub const NVF_FEATURES_KEYS: [&str; 35]",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "    \"tactical-bodycam\",\n    \"grass-fire\",",
+    "    \"tactical-bodycam\",\n    \"wu-directional\",\n    \"wu-yaw\",\n    \"wu-pitch\",\n    \"wu-roll\",\n    \"wu-follow\",\n    \"wu-return\",\n    \"wu-ads-enter\",\n    \"wu-ads-exit\",\n    \"wu-crouch\",\n    \"wu-crouch-spread\",\n    \"wu-crouch-recoil\",\n    \"wu-load\",\n    \"wu-load-slow\",\n    \"wu-load-ap\",\n    \"wu-injury\",\n    \"grass-fire\",",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "&[\"weapon-inertia\", \"animation-smoothing\", \"camera-motion\", \"tactical-bodycam\"]",
+    "&[\"weapon-inertia\", \"animation-smoothing\", \"camera-motion\"]",
+    1
+  ],
+  [
+    "crates/nvf-settings-layout/src/lib.rs",
+    "    section(NVF_FEATURES_TAB, Some(\"World Interaction\"),",
+    "    section(NVF_FEATURES_TAB, Some(\"Wasteland Unfiltered\"), &[\"tactical-bodycam\", \"wu-directional\", \"wu-yaw\", \"wu-pitch\", \"wu-roll\", \"wu-follow\", \"wu-return\", \"wu-ads-enter\", \"wu-ads-exit\", \"wu-crouch\", \"wu-crouch-spread\", \"wu-crouch-recoil\", \"wu-load\", \"wu-load-slow\", \"wu-load-ap\", \"wu-injury\"]),\n    section(NVF_FEATURES_TAB, Some(\"World Interaction\"),",
+    1
+  ],
+  [
+    "engine/nvf-play/src/settings_layout.rs",
+    "        (\"tactical-bodycam\", \"Display\"),",
+    "        (\"tactical-bodycam\", \"Display\"),\n        (\"wu-directional\", \"Display\"),\n        (\"wu-yaw\", \"Display\"),\n        (\"wu-pitch\", \"Display\"),\n        (\"wu-roll\", \"Display\"),\n        (\"wu-follow\", \"Display\"),\n        (\"wu-return\", \"Display\"),\n        (\"wu-ads-enter\", \"Display\"),\n        (\"wu-ads-exit\", \"Display\"),\n        (\"wu-crouch\", \"Gameplay\"),\n        (\"wu-crouch-spread\", \"Gameplay\"),\n        (\"wu-crouch-recoil\", \"Gameplay\"),\n        (\"wu-load\", \"Gameplay\"),\n        (\"wu-load-slow\", \"Gameplay\"),\n        (\"wu-load-ap\", \"Gameplay\"),\n        (\"wu-injury\", \"Gameplay\"),",
+    1
+  ],
+  [
+    "engine/nvf-play/src/settings_layout.rs",
+    "\"camera-motion\", \"tactical-bodycam\", \"\", \"[World Interaction]\"",
+    "\"camera-motion\", \"\", \"[Wasteland Unfiltered]\", \"tactical-bodycam\", \"wu-directional\", \"wu-yaw\", \"wu-pitch\", \"wu-roll\", \"wu-follow\", \"wu-return\", \"wu-ads-enter\", \"wu-ads-exit\", \"wu-crouch\", \"wu-crouch-spread\", \"wu-crouch-recoil\", \"wu-load\", \"wu-load-slow\", \"wu-load-ap\", \"wu-injury\", \"\", \"[World Interaction]\"",
+    2
+  ],
+  [
+    "docs/settings-reference.md",
+    "## NVF Features › World Interaction",
+    "## NVF Features › Wasteland Unfiltered\n\n### `tactical-bodycam`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-directional`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-yaw`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-pitch`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-roll`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-follow`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-return`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-ads-enter`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-ads-exit`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-crouch`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-crouch-spread`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-crouch-recoil`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-load`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-load-slow`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-load-ap`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-injury`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n## NVF Features › World Interaction",
+    1
+  ]
+]
