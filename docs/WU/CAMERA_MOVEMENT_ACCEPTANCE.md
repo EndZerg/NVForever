@@ -1,0 +1,27 @@
+# WU Package 01 — Camera & Movement acceptance
+
+This is a release gate for the native NVForever fork, not a declaration that the package is finished.
+
+## Baseline and constraints
+- Work on `wu-dev`. Preserve the accepted recoil system and Bodycam baseline.
+- Existing native sprint, ADS, swim, jump and scripted camera behavior must not regress.
+- The package is delivered as one combined Windows test build, not separate releases for each feature.
+- No third-party KF files, NVSE scripts or DLLs are redistributed without permission. Asset availability and rig compatibility must be established before enabling an animation-dependent action.
+- Provisional weights, Power Armor factors and crouch modifiers are not final balance decisions.
+
+## Implementation and verification gate
+- [x] Identify original integrated check failure (private `player::Status` in the scheduling signature).
+- [x] Commit visibility fix (`1ff627d`) and expand CI path triggers (`146c810`).
+- [ ] Integrated Windows cargo check passes on the full package source.
+- [ ] Verify first-person and third-person lean composition, including weapon muzzle, cancellation, wall/door clearance and input conflicts. Current implementation is stationary hip-fire only and opt-in.
+- [ ] Verify available prone clips in both rigs; route idle, transitions, movement, weapon pose, ADS and reload appropriately. Safe lower/rise must use actual clearance and collision; a short upright capsule alone is insufficient.
+- [ ] Implement native vault/climb detection, path sweep, landing validation and synchronized pose playback. Preserve normal jump when traversal is refused. No teleport fallback.
+- [ ] Validate crouch stability, leg injury handling, equipment/load movement, noise and Power Armor behavior. Resolve remaining original equipment-weight rules before final balance.
+- [ ] Validate Bodycam settings and preset roundtrip, restore-default and restart persistence.
+- [ ] Verify input suppression and cancellation in menu, furniture, swimming, airborne, travel, free camera and script-locked states; verify save/load.
+- [ ] Run source preflight and integrated Windows check after final code changes.
+- [ ] Create one combined test build only after all implementation gates are satisfied.
+- [ ] User validates the combined package in game before marking it complete.
+
+## Recovery
+See `tools/wu/CAMERA_MOVEMENT_PROGRESS.md` and `tools/wu/WU_STANCE_INTEGRATION.md` for the earlier technical history. The five original mod archives remain separate dependencies/reference material. As of the recovery session the file library lists the archives, but raw-byte retrieval is unavailable. The current native source and diagnostic catalogue are preserved in Git. Do not mark pose playback, prone, vault or climb complete based on standalone controller tests.
