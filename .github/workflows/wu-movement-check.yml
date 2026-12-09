@@ -5,6 +5,11 @@ on:
     branches: [wu-dev]
     paths:
       - .github/workflows/wu-movement-check.yml
+      - 'tools/wu/**'
+      - 'engine/nvf-play/**'
+      - 'engine/nvforever/**'
+      - 'crates/fnv-phys/**'
+      - 'crates/fnv-actor/**'
 permissions:
   contents: read
 jobs:
