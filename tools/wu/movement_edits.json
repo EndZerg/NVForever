@@ -79,8 +79,8 @@
   ],
   [
     "engine/nvf-play/src/combat.rs",
-    "    let keep_chosen = tweaks.as_deref().is_some_and(|t| t.keep_chosen_ammo);",
-    "    let keep_chosen = tweaks.as_deref().is_some_and(|t| t.keep_chosen_ammo);\n    let (wu_spread,wu_recoil) = wu.as_deref().zip(phys.player.as_ref()).map_or((1.0,1.0), |(w,ch)| w.stance(ch.grounded,ch.swimming,control.sneak));",
+    "    let keep_chosen = tweaks.as_deref().is_some_and(|t| t.keep_chosen_ammo);\n    let dt = time.delta_secs();",
+    "    let keep_chosen = tweaks.as_deref().is_some_and(|t| t.keep_chosen_ammo);\n    let (wu_spread,wu_recoil) = wu.as_deref().zip(phys.player.as_ref()).map_or((1.0,1.0), |(w,ch)| w.stance(ch.grounded,ch.swimming,control.sneak));\n    let dt = time.delta_secs();",
     1
   ],
   [
