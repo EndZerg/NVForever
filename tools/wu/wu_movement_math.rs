@@ -2,6 +2,13 @@
 pub fn crouch_factor(enabled: bool, grounded: bool, swimming: bool, sneaking: bool, factor: f32) -> f32 {
     if enabled && grounded && !swimming && sneaking { finite(factor, 0.1, 1.0, 1.0) } else { 1.0 }
 }
+/// Additional prone stability, on top of the selected native crouch factor.
+/// Disabled or non-grounded prone leaves the base (accepted) stance unchanged.
+pub fn prone_factor(base:f32,enabled:bool,grounded:bool,swimming:bool,prone:bool,factor:f32)->f32{
+    if enabled&&grounded&&!swimming&&prone {
+        base*finite(factor,0.1,1.0,1.0)
+    }else{base}
+}
 fn finite(value: f32, low: f32, high: f32, fallback: f32) -> f32 {
     if value.is_finite() { value.clamp(low, high) } else { fallback }
 }
@@ -41,6 +48,13 @@ mod tests {
             assert_eq!(crouch_factor(on,ground,swim,sneak,0.75),1.0);
         }
         assert_eq!(crouch_factor(true,true,false,true,f32::NAN),1.0);
+    }
+    #[test] fn prone_stability_never_changes_other_stances(){
+        assert!((prone_factor(0.75,true,true,false,true,0.7)-0.525).abs()<1e-6);
+        for (on,g,sw,p) in [(false,true,false,true),(true,false,false,true),(true,true,true,true),(true,true,false,false)]{
+            assert_eq!(prone_factor(0.75,on,g,sw,p,0.7),0.75);
+        }
+        assert_eq!(prone_factor(0.75,true,true,false,true,f32::NAN),0.75);
     }
     #[test] fn noise_is_opt_in_contextual_and_bounded() {
         let factor = |on, ground, swim, sneak, share| movement_noise(on,ground,swim,sneak,share,0.65,1.4);

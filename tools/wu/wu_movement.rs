@@ -18,6 +18,8 @@ pub struct WuMovement {
     pub traversal_enabled: bool,
     pub prone_enabled: bool,
     pub crawl_pace: f32,
+    pub prone_spread:f32,
+    pub prone_recoil:f32,
     pub noise_enabled: bool,
     pub crouch_noise: f32,
     pub sprint_noise: f32,
@@ -32,13 +34,15 @@ pub struct WuMovement {
 impl Default for WuMovement {
     fn default() -> Self {
         Self { crouch: true, crouch_spread: 0.75, crouch_recoil: 0.8,
-            weight: false, load_ratio: 0.0, max_slowdown: 0.3, max_extra_ap: 0.5, injury: true, lean_enabled: false, traversal_enabled: false, prone_enabled: false, crawl_pace: 0.45, noise_enabled: false, crouch_noise: 0.65, sprint_noise: 1.4, armor_movement: false, armor_id: None, armor_weight:0.0, armor_inertia:0.5, armor_pace: 0.90, armor_ap: 0.80, armor_follow: 0.80 }
+            weight: false, load_ratio: 0.0, max_slowdown: 0.3, max_extra_ap: 0.5, injury: true, lean_enabled: false, traversal_enabled: false, prone_enabled: false, crawl_pace: 0.45, prone_spread:0.7, prone_recoil:0.75, noise_enabled: false, crouch_noise: 0.65, sprint_noise: 1.4, armor_movement: false, armor_id: None, armor_weight:0.0, armor_inertia:0.5, armor_pace: 0.90, armor_ap: 0.80, armor_follow: 0.80 }
     }
 }
 impl WuMovement {
-    pub fn stance(&self, grounded: bool, swimming: bool, sneaking: bool) -> (f32,f32) {
-        (math::crouch_factor(self.crouch,grounded,swimming,sneaking,self.crouch_spread),
-         math::crouch_factor(self.crouch,grounded,swimming,sneaking,self.crouch_recoil))
+    pub fn stance(&self, grounded: bool, swimming: bool, sneaking: bool, prone:bool) -> (f32,f32) {
+        let spread=math::crouch_factor(self.crouch,grounded,swimming,sneaking,self.crouch_spread);
+        let recoil=math::crouch_factor(self.crouch,grounded,swimming,sneaking,self.crouch_recoil);
+        (math::prone_factor(spread,self.prone_enabled,grounded,swimming,prone,self.prone_spread),
+         math::prone_factor(recoil,self.prone_enabled,grounded,swimming,prone,self.prone_recoil))
     }
     pub fn set_load(&mut self, weight: f64, capacity: f64) { self.load_ratio = math::load_ratio(weight,capacity); }
     pub fn load(&self) -> (f32,f32) { math::load_factors(self.weight,self.load_ratio,self.max_slowdown,self.max_extra_ap) }
@@ -85,12 +89,36 @@ pub fn register(app: &mut App) {
     slider!("wu-armor-ap","Power armor servo AP","Sprint AP multiplier while wearing a power armor suit.",armor_ap,0.2_f32,1.0_f32);
     slider!("wu-armor-inertia","Power armor inertia","Extra acceleration and braking time, scaled by the actual suit weight up to 100 game weight units.",armor_inertia,0.0_f32,1.0_f32);
     slider!("wu-armor-follow","Power armor camera follow","Bodycam follow strength multiplier in power armor.",armor_follow,0.2_f32,1.0_f32);
-    toggle!("wu-lean","Lean (experimental)","Hold Num 4 or Num 6 while stationary, weapon at hip. Requires Bodycam and Directional Shooting. Off by default.",lean_enabled);
+    toggle!("wu-lean","Lean (experimental)","Hold Num 4 or Num 6 while stationary or walking/crouched, including aiming. Requires Bodycam and Directional Shooting. Off by default.",lean_enabled);
     toggle!("wu-prone","Prone crawl (experimental)","Num 2 to enter holstered, either view. Compatible pistols and rifles may draw after the native KF set is validated. Off by default.",prone_enabled);
     slider!("wu-crawl-pace","Prone crawl pace","Additional speed multiplier on the native walking/sneaking gait.",crawl_pace,0.1_f32,1.0_f32);
+    slider!("wu-prone-spread","Prone spread","Additional multiplier on grounded prone stability, after the crouch factor.",prone_spread,0.1_f32,1.0_f32);
+    slider!("wu-prone-recoil","Prone recoil","Additional multiplier on grounded prone view kick, after the crouch factor.",prone_recoil,0.1_f32,1.0_f32);
     toggle!("wu-traversal","Vault and climb (experimental)","Num 8 with weapon holstered in first person. Requires local compatible KF assets. Off by default.",traversal_enabled);
     toggle!("wu-movement-noise","Movement noise (experimental)","Modify only the movement contribution to native AI hearing; does not change gunshots. Off by default.",noise_enabled);
     slider!("wu-crouch-noise","Crouch movement noise","Native movement noise multiplier while crouched.",crouch_noise,0.1_f32,1.0_f32);
     slider!("wu-sprint-noise","Sprint movement noise","Native movement noise multiplier at full sprint.",sprint_noise,1.0_f32,3.0_f32);
+    // Restore through the native row APIs so each affected row is owned and
+    // stored in the user's INI, rather than silently replacing runtime state.
+    crate::settings::add_choice_list(app,
+        Setting{key:"wu-movement-defaults",group,label:"Restore WU movement defaults",
+            note:"Reset WU movement tuning to its original defaults. Bodycam presets are retained.",switches:"",
+            get:|_|false,set:|_,_|{},slider:None},
+        crate::settings::ChoiceList{
+            names:|_|vec!["Manage movement".into(),"Restore defaults".into()],
+            chosen:|_|"Manage movement".into(),
+            pick:|world,name|{
+                if name!="Restore defaults"{return false}
+                let rows=[("wu-crouch",1.0),("wu-crouch-spread",0.75),("wu-crouch-recoil",0.8),
+                    ("wu-load",0.0),("wu-load-slow",0.3/0.6),("wu-load-ap",0.5/2.0),("wu-injury",1.0),
+                    ("wu-armor",0.0),("wu-armor-pace",0.9),("wu-armor-ap",0.8),("wu-armor-inertia",0.5),("wu-armor-follow",0.8),
+                    ("wu-lean",0.0),("wu-prone",0.0),("wu-crawl-pace",0.45),("wu-prone-spread",0.7),("wu-prone-recoil",0.75),
+                    ("wu-traversal",0.0),("wu-movement-noise",0.0),("wu-crouch-noise",0.65),("wu-sprint-noise",1.4/3.0)];
+                let indices:Vec<_>=rows.into_iter().filter_map(|(k,v)|
+                    world.resource::<crate::settings::Settings>().index(k).map(|i|(i,v))).collect();
+                for (i,v) in indices{crate::settings::restore(world,i,v);}
+                true
+            },
+            save:|_|"Manage movement".into(),load:|_,text|text=="Manage movement",ask_keep:false});
     crate::wu_native_bridge::register(app);
 }

@@ -21,6 +21,7 @@ pub struct NativeStance {
     pub prone_weapon_ready: Option<u32>,
     pub prone_holstered: bool,
     pub prone_exit_requested: bool,
+    pub prone_settle:f32,
     prone_return_sneak: bool,
     pub traversal_pose: Option<(Action,f32)>,
     route: Option<(Route,Owner,f32,f32)>,
@@ -173,7 +174,7 @@ fn side_clear(p:&mut PhysState,feet:Vec3,heading:f32,height:f32,sign:f32)->f32{
     let turn=Quat::from_axis_angle(forward,angle);
     let queries=p.world.queries_no_hitvol();
     let mut limit=1.0_f32;
-    for (z,ahead,radius) in [(0.48,0.0,12.0),(0.72,0.0,14.0),(0.94,0.0,10.0),(0.68,25.0,10.0)]{
+    for (z,ahead,radius) in [(0.22,0.0,12.0),(0.48,0.0,12.0),(0.72,0.0,14.0),(0.94,0.0,10.0),(0.68,25.0,10.0)]{
         let local=Vec3::Z*(height*z)+forward*ahead;
         let origin=feet+local;
         let delta=turn*local-local;
@@ -227,11 +228,13 @@ fn observe(
         native.prone_weapon_ready=None;
         native.prone_holstered=false;
         native.prone_exit_requested=false;
+        native.prone_settle=0.0;
         native.travel_serial=Some(p.travel_serial);
     }
     // The collider is authoritative. Even when a setting is turned off, an
     // obstructed player stays prone until actual standing clearance is available.
     let prone=p.player.as_ref().is_some_and(PhysWorld::wu_is_prone);
+    native.prone_settle=(native.prone_settle-time.delta_secs().clamp(0.0,0.25)).max(0.0);
     let prone_toggle=key(&input,KeyCode::Numpad2)&&input.keys.just_pressed(KeyCode::Numpad2)
         && !input.suppressed()&&!input.controller()&&crate::player::look_input_on(&cursor,false);
     let prone_allowed=wu.as_deref().is_some_and(|w|w.prone_enabled&&w.armor_id.is_none())
@@ -254,6 +257,7 @@ fn observe(
                         c.sneak=native.prone_return_sneak;
                         native.controller.reset();
                         native.prone_exit_requested=false;
+                        native.prone_settle=0.0;
                         native.prone_weapon_ready=None;
                         info!("WU prone: restored upright collision");
                     } else if prone_allowed {
@@ -276,6 +280,7 @@ fn observe(
             if p.world.wu_set_prone(ch,Some(pl.heading)) {
                 native.prone_return_sneak=c.sneak;
                 native.prone_exit_requested=false;
+                native.prone_settle=0.25;
                 native.prone_weapon_ready=None;
                 c.sneak=true;
                 native.controller.reset();
@@ -297,14 +302,14 @@ fn observe(
         || toddler.as_deref().is_some_and(|t|t.active) || c.cinematic || c.scene_cam || c.wheel;
     let live=state.as_deref().is_some_and(|s|*s.get()==PlayState::Playing) && ch.is_some();
     let crouched=intent.as_deref().is_some_and(|i|i.sneak)||c.sneak;
-    let still=intent.as_deref().is_none_or(|i|i.forward.abs()+i.right.abs()<0.05 && !i.jump);
+    let slow=intent.as_deref().is_none_or(|i|!i.jump&&(i.forward.abs()+i.right.abs()<0.05||i.walk||crouched));
     let enabled=wu.as_deref().is_some_and(|w|w.lean_enabled);
     let armored=wu.as_deref().is_some_and(|w|w.armor_id.is_some());
     native.context=Context {
         live,grounded,swimming,locked,
         power_armor:armored,
         prone_space:false, rise_space:false, prone_animation:false,
-        lean_animation:enabled&&!armored&&still&&!c.aiming&&!c.sprint_held&&!c.third_person_view()
+        lean_animation:enabled&&!armored&&slow&&!c.sprint_held&&!c.third_person_view()
             &&c.talk_camera==0.0&&!input.suppressed()&&!input.controller()&&!input.held(Control::Use)
             &&crate::player::look_input_on(&cursor,false),
     };
@@ -318,8 +323,19 @@ fn observe(
             // When the native sneak collider is not shortened, use its visual height.
             let h=if crouched {h.min(fnv_phys::character::HEIGHT*fnv_phys::character::CROUCH_HEIGHT_SCALE)}else{h};
             let old=native.controller.lean();
-            if requested<0.0||old<0.0 {left=side_clear(p,Vec3::from_array(pl.feet),pl.heading,h,-1.0);}
-            if requested>0.0||old>0.0 {right=side_clear(p,Vec3::from_array(pl.feet),pl.heading,h,1.0);}
+            let at=Vec3::from_array(pl.feet);
+            let v=p.player.as_ref().map_or([0.0;2],|c|c.velocity);
+            let predict=at+Vec3::new(v[0],v[1],0.0)*time.delta_secs().clamp(0.0,0.1);
+            // Revalidate at the actual current feet and the next short movement
+            // segment. The render is clamped immediately if either side closes.
+            if requested<0.0||old<0.0 {
+                left=side_clear(p,at,pl.heading,h,-1.0);
+                if predict.distance(at)>0.1{left=left.min(side_clear(p,predict,pl.heading,h,-1.0));}
+            }
+            if requested>0.0||old>0.0 {
+                right=side_clear(p,at,pl.heading,h,1.0);
+                if predict.distance(at)>0.1{right=right.min(side_clear(p,predict,pl.heading,h,1.0));}
+            }
         }
     }
     native.controller.update_lean(requested,left,right,ctx,time.delta_secs());

@@ -44,3 +44,5 @@ Both-view holstered prone now uses the real full-body animated head as the first
 Low vault over a short obstacle with a separate landing footprint has now been added in source; original mantle-on-top remains fallback. Source-only test does not validate traversal collision or animation alignment in game. First-person holstered constraints remain.
 
 An experimental armed prone path is now source-wired for actual supported pistol/rifle KF sets, native ClipInfo timing, and real full-body muzzle/ADS. This is intentionally capability-gated per weapon, and not a claim that every FNV or mod weapon, round reload, scope or transition is valid. The prior fbf71fa integrated Windows type-check and blocked-rise test passed; this new revision still needs its own native check. Do not release until the current revision is verified.
+
+Prone-specific stability and a short settling guard, walking/ADS lean, and movement defaults restore have been source-integrated. Numerical factors are provisional. All runtime gates remain, particularly actual view/muzzle alignment, exact equipment balance, and advanced third-person/sprint traversal. No release produced.
