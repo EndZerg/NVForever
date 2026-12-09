@@ -238,5 +238,23 @@
     "## NVF Features › World Interaction",
     "### `wu-armor`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-armor-pace`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-armor-ap`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-armor-follow`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n### `wu-presets`: WU setting\n\n- Registered by the WU Camera & Movement integration.\n\n## NVF Features › World Interaction",
     1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    (mut driven, parents, mut toddler, play_state, free_cam, wu_movement): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Option<ResMut<nvf_play::player::PlayerToddler>>, Option<Res<State<nvf_play::PlayState>>>, Option<Res<nvf_play::free_cam::FreeCam>>, Option<Res<nvf_play::wu_movement::WuMovement>>),",
+    "    (mut driven, parents, mut toddler, play_state, free_cam, wu_movement, mut wu_assets_probed): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Option<ResMut<nvf_play::player::PlayerToddler>>, Option<Res<State<nvf_play::PlayState>>>, Option<Res<nvf_play::free_cam::FreeCam>>, Option<Res<nvf_play::wu_movement::WuMovement>>, Local<bool>),",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "    let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };\n\n",
+    "    let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };\n    // WU diagnostic: decode selected external KF assets through the native VFS/cache\n    // and report matched tracks in both real rigs. This never changes the active pose.\n    if !*wu_assets_probed && body.first.is_some() {\n        *wu_assets_probed = true;\n        for (kind,path) in crate::wu_animation_catalog::candidates() {\n            if !ctx.models.data.vfs.exists(&path) {\n                info!(\"WU asset {kind}: missing {path}\");\n                continue;\n            }\n            if let Some(clip)=ctx.clip(&path) {\n                let (third,total)=crate::wu_animation_catalog::coverage(\n                    clip.tracks.iter().map(|(n,_)|n.as_str()),|n|body.third.animator.skel.by_name.contains_key(n));\n                let first=body.first.as_ref().map_or(0,|f|crate::wu_animation_catalog::coverage(\n                    clip.tracks.iter().map(|(n,_)|n.as_str()),|n|f.animator.skel.by_name.contains_key(n)).0);\n                info!(\"WU asset {kind}: decoded {path}; length={:.3} first={first}/{total} third={third}/{total}\",clip.length());\n            } else {\n                warn!(\"WU asset {kind}: cannot decode {path}\");\n            }\n        }\n    }\n\n",
+    1
+  ],
+  [
+    "engine/nvforever/src/main.rs",
+    "mod wu_preset_ui;\n",
+    "mod wu_preset_ui;\nmod wu_animation_catalog;\n",
+    1
   ]
 ]

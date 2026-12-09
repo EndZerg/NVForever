@@ -35,6 +35,10 @@ jobs:
           printf 'mod tactical_bodycam;\nmod wu_preset_core;\n' > engine/nvforever/src/wu_preset_test.rs
           rustc --edition=2021 --test engine/nvforever/src/wu_preset_test.rs -o wu-preset-tests
           ./wu-preset-tests
+      - name: Test external animation path catalogue
+        run: |
+          rustc --edition=2021 --test tools/wu/wu_animation_catalog.rs -o wu-animation-tests
+          ./wu-animation-tests
       - name: Test preserved Bodycam core
         run: |
           rustc --edition=2021 --test engine/nvforever/src/tactical_bodycam.rs -o wu-bodycam-tests
