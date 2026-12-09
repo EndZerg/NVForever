@@ -374,7 +374,7 @@
   [
     "engine/nvf-play/src/player.rs",
     "    // The world goes on behind this player's own menu in a co-op game while another player",
-    "    if let Some(n)=wu_native.as_deref_mut(){\n        n.begin_frame();\n        let allowed=*state.get()==PlayState::Playing && wu.as_deref().is_some_and(|w|w.traversal_enabled && w.armor_id.is_none())\n            && control.as_deref().is_some_and(|c|!c.weapon_out&&!c.sneak&&!c.third_person_view()&&!c.aiming&&!c.sprint_held&&!c.trigger&&!c.reload&&!c.wheel&&!c.cinematic&&!c.scene_cam&&c.talk_camera==0.0)\n            && wu_locks.as_deref().is_none_or(|l|!l.movement&&!l.fighting&&!l.looking&&!l.sneaking&&!l.pov)\n            && n.travel_serial==Some(phys.travel_serial) && n.traversal_view_ok\n            && seat.hold.is_none()&&!noclip.0&&d.auto_walk==0.0\n            && !toddler.as_deref().is_some_and(|t|t.active)\n            && !intent.jump;\n        if !allowed{n.cancel_traversal();}\n        if n.traversing(){\n            intent.forward=0.0;intent.right=0.0;intent.jump=false;\n            inertia.reset();player.placed=None;\n        }\n    }\n    // The world goes on behind this player's own menu in a co-op game while another player",
+    "    if let Some(n)=wu_native.as_deref_mut(){\n        n.begin_frame();\n        let allowed=*state.get()==PlayState::Playing && wu.as_deref().is_some_and(|w|w.traversal_enabled && w.armor_id.is_none())\n            && control.as_deref().is_some_and(|c|!c.weapon_out&&!c.sneak&&!c.third_person_view()&&!c.aiming&&!c.sprint_held&&!c.trigger&&!c.reload&&!c.wheel&&!c.cinematic&&!c.scene_cam&&c.talk_camera==0.0)\n            && wu_locks.as_deref().is_none_or(|l|!l.movement&&!l.fighting&&!l.looking&&!l.sneaking&&!l.pov)\n            && n.travel_serial==Some(phys.travel_serial) && n.traversal_view_ok\n            && seat.hold.is_none()&&!noclip.0&&d.auto_walk==0.0\n            && !toddler.as_deref().is_some_and(|t|t.active)\n            && !intent.jump && lunge.knock.is_none() && !lunge.carrying\n            && (!n.traversing() || player.placed.is_none());\n        if !allowed{n.cancel_traversal();}\n        if n.traversing(){\n            intent.forward=0.0;intent.right=0.0;intent.jump=false;\n            inertia.reset();player.placed=None;\n        }\n    }\n    // The world goes on behind this player's own menu in a co-op game while another player",
     1
   ],
   [
@@ -429,6 +429,48 @@
     "engine/nvforever/src/player_body.rs",
     "    let sway = crate::view_sway::rescale(sway, sway_share * if live { GLANCE_SWAY } else { 1.0 });",
     "    let sway = if wu_traversal_pose.is_some(){SwayPose::NONE}else{crate::view_sway::rescale(sway, sway_share * if live { GLANCE_SWAY } else { 1.0 })};",
+    1
+  ],
+  [
+    "crates/fnv-phys/src/character.rs",
+    "    pub(crate) shape: SharedShape,\n    /// Feet position",
+    "    pub(crate) shape: SharedShape,\n    // None on all ordinary characters. Experimental WU horizontal collider state.\n    wu_prone: Option<WuProneShape>,\n    /// Feet position",
+    1
+  ],
+  [
+    "crates/fnv-phys/src/character.rs",
+    "/// A character held where it got stuck",
+    "/// Saved upright dimensions for the experimental WU horizontal collider.\n#[derive(Debug, Clone, Copy)]\nstruct WuProneShape {\n    height: f32,\n    step_height: f32,\n    jump_height: f32,\n    heading: f32,\n}\n\n/// A character held where it got stuck",
+    1
+  ],
+  [
+    "crates/fnv-phys/src/character.rs",
+    "            shape,\n            feet,",
+    "            shape,\n            wu_prone: None,\n            feet,",
+    1
+  ],
+  [
+    "crates/fnv-phys/src/character.rs",
+    "    pub fn set_character_height(&mut self, c: &mut Character, height: f32) -> bool {\n",
+    "    pub fn set_character_height(&mut self, c: &mut Character, height: f32) -> bool {\n        // WU's stance adapter must explicitly restore a prone collider; a native\n        // crouch toggle cannot replace the horizontal shape under an obstruction.\n        if c.wu_prone.is_some() { return false; }\n",
+    1
+  ],
+  [
+    "crates/fnv-phys/src/character.rs",
+    "    /// Move a character teleport-style (no sweep), e.g. on a door transition.",
+    "    /// Experimental horizontal capsule. Its long axis lies in the ground plane,\n    /// embedded in the shape itself, so existing native sweeps use the real volume.\n    /// The caller must own matching animation, input and save/travel behavior.\n    /// This primitive alone does not activate the WU prone stance.\n    pub fn wu_is_prone(c: &Character) -> bool { c.wu_prone.is_some() }\n\n    fn wu_prone_capsule(c: &Character, length: f32, heading: f32, k: f32) -> SharedShape {\n        let half = (length * 0.5 - c.params.radius).max(0.0) * k;\n        let axis = Vector::new(heading.sin(), heading.cos(), 0.0) * half;\n        SharedShape::capsule(-axis, axis, c.params.radius * k)\n    }\n\n    /// Check all solid bodies (even light dynamic clutter) and other character\n    /// capsules. A small lift avoids incidental support contact in the probe.\n    fn wu_shape_clear(&mut self, c: &Character, shape: &SharedShape, height: f32) -> bool {\n        let k = self.k;\n        self.update_queries_for(crate::world::QueryConsumer::Controller);\n        let solid = solid_for(c.ignore_layers, false);\n        let filter = QueryFilter::default().exclude_sensors().exclude_rigid_body(c.body).predicate(&solid);\n        let q = self.w.query_pipeline_with_filter(filter);\n        let at = Pose::from_translation((vec3(c.feet) + Vector::Z * (height * 0.5 + 0.05)) * k);\n        q.intersect_shape(at, shape.as_ref()).next().is_none()\n    }\n\n    fn wu_replace_shape(&mut self, c: &mut Character, shape: SharedShape, height: f32) {\n        c.params.height = height;\n        c.shape = shape;\n        c.held = None;\n        c.perch_base = None;\n        let colliders: Vec<ColliderHandle> = self.w.bodies[c.body].colliders().to_vec();\n        for col in colliders {\n            self.w.colliders[col].set_shape(c.shape.clone());\n        }\n        let center = c.center(self.k);\n        self.w.bodies[c.body].set_translation(center, true);\n        self.body_placed(c.body);\n        self.mark_dirty(crate::world::DirtyBy::Bodies);\n    }\n\n    /// Enter, turn, or leave the horizontal collider. Entry/exit use a deliberately\n    /// conservative full-height envelope; turns require clearance for the entire\n    /// horizontal rotation. A blocked change leaves the previous state intact.\n    /// Dimensions are provisional until fitted to the actual Enhanced Movement rig.\n    pub fn wu_set_prone(&mut self, c: &mut Character, heading: Option<f32>) -> bool {\n        if let Some(h) = heading {\n            if !h.is_finite() || !c.grounded || c.swimming { return false; }\n            let old = c.wu_prone;\n            if old.is_some_and(|s| (s.heading-h).sin().abs()<1e-4 && (s.heading-h).cos()>0.9999) {\n                return true;\n            }\n            let height = old.map_or(c.params.height, |s| s.height);\n            let diameter = c.params.radius * 2.0;\n            if !height.is_finite() || !diameter.is_finite() || diameter<=0.0 || height<=diameter {return false;}\n            let k = self.k;\n            let half = height * 0.5;\n            let envelope_height = if old.is_some() { diameter } else { height };\n            let envelope = SharedShape::cuboid(half*k, half*k, envelope_height*0.5*k);\n            if !self.wu_shape_clear(c, &envelope, envelope_height) { return false; }\n            let shape = Self::wu_prone_capsule(c, height, h, k);\n            if !self.wu_shape_clear(c, &shape, diameter) { return false; }\n            let saved = old.unwrap_or(WuProneShape {height,step_height:c.params.step_height,jump_height:c.params.jump_height,heading:h});\n            c.wu_prone=Some(WuProneShape{heading:h,..saved});\n            c.params.step_height=0.0;\n            c.params.jump_height=0.0;\n            self.wu_replace_shape(c,shape,diameter);\n            true\n        } else {\n            let Some(saved)=c.wu_prone else {return true};\n            let k=self.k;\n            let half=saved.height*0.5;\n            let envelope=SharedShape::cuboid(half*k,half*k,half*k);\n            if !self.wu_shape_clear(c,&envelope,saved.height){return false;}\n            let mut params=c.params;\n            params.height=saved.height;\n            params.step_height=saved.step_height;\n            params.jump_height=saved.jump_height;\n            let shape=capsule(&params,k);\n            if !self.wu_shape_clear(c,&shape,params.height){return false;}\n            c.params=params;\n            c.wu_prone=None;\n            self.wu_replace_shape(c,shape,params.height);\n            true\n        }\n    }\n\n    /// Move a character teleport-style (no sweep), e.g. on a door transition.",
+    1
+  ],
+  [
+    "crates/fnv-phys/src/character.rs",
+    "    #[test]\n    fn crouch_height_passes_low_opening_and_blocks_standup_under_lintel() {",
+    "    #[test]\n    fn wu_horizontal_collider_refuses_to_rise_under_low_ceiling() {\n        use crate::world::{PhysParams, PhysWorld, RefPose};\n        use fnv_collide::{CollisionObject, Iso, Motion, Shape};\n        let object = |half_extents| CollisionObject {\n            node:None,node_block:0,node_transform:Iso::IDENTITY,body_transform:Iso::IDENTITY,\n            motion:Motion::Static,layer:1,mass:0.0,friction:0.5,restitution:0.0,\n            shape:Shape::Box{half_extents}.into(),shell:0.0,material:None,wind:false,\n        };\n        let pose=|id,position|RefPose{form_id:id,position,rotation:[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0],scale:1.0};\n        let mut world=PhysWorld::new(PhysParams::default());\n        world.add_ref(&pose(1,[0.0,0.0,-10.0]),&[object([500.0,500.0,10.0])]);\n        world.step();\n        let mut c=world.add_character(10,CharacterParams::default(),[0.0,0.0,2.0]);\n        for _ in 0..10 {world.move_character(&mut c,CharacterInput::default());world.step();}\n        assert!(c.grounded);\n        assert!(world.wu_set_prone(&mut c,Some(0.0)));\n        assert!(PhysWorld::wu_is_prone(&c));\n        assert_eq!(c.params.height,c.params.radius*2.0);\n        assert_eq!(c.params.jump_height,0.0);\n        assert!(!world.set_character_height(&mut c,HEIGHT));\n        world.add_ref(&pose(2,[0.0,0.0,95.0]),&[object([100.0,100.0,20.0])]);\n        world.step();\n        assert!(!world.wu_set_prone(&mut c,None));\n        assert!(PhysWorld::wu_is_prone(&c));\n        world.remove_ref(2);\n        world.step();\n        assert!(world.wu_set_prone(&mut c,None));\n        assert!(!PhysWorld::wu_is_prone(&c));\n        assert_eq!(c.params.height,HEIGHT);\n        assert_eq!(c.params.jump_height,CharacterParams::default().jump_height);\n    }\n\n    #[test]\n    fn crouch_height_passes_low_opening_and_blocks_standup_under_lintel() {",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "            m.idle_view = Some(v);\n        }\n        // The idle is over",
+    "            // The traversal clip owns only the visual camera for this action.\n            // Never feed its ending view back into gameplay heading/pitch.\n            if wu_traversal_pose.is_none(){m.idle_view=Some(v);}else{m.idle_view=None;}\n        }\n        // The idle is over",
     1
   ]
 ]

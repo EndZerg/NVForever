@@ -34,3 +34,5 @@ Original recovered package scope: [CAMERA_MOVEMENT_SCOPE.md](../../tools/wu/CAME
 Local animation staging is available in `tools/wu/stage_movement_assets.py` (input: extracted source mod directories; output: new local MO2 mod directory outside Git). This does not replace KF decoding/rig validation. The integrated check is explicitly gated by `tools/wu/PACKAGE_READY` or manual dispatch; do not create the marker for partial work. No per-feature release builds.
 
 A limited experimental first-person, weapon-holstered low mantle/climb source path has been added. Do not mark full traversal done: third-person body motion, sprint, thin-obstacle traversal, control and actual runtime checks remain outstanding. Prone samples lack Camera1st. No ready marker or release build created.
+
+Prone native horizontal collider primitive and a blocked-rise regression test are now in the source patch. The primitive is deliberately not yet activated by player input, and the physics test has not run. Preflight anchor checks cannot validate the native Rust integration. Remaining scope is unchanged.
