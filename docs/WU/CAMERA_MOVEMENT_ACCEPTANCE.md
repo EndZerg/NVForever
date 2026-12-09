@@ -28,3 +28,5 @@ See `tools/wu/CAMERA_MOVEMENT_PROGRESS.md` and `tools/wu/WU_STANCE_INTEGRATION.m
 
 ## Batch-only delivery
 Movement-noise source and conservative actor-aware lean clearance have been added to the combined source. They are not yet runtime-validated. Do not cut separate release binaries for these individual changes. A successful old check is not evidence that the final combined revision compiles.
+
+Original recovered package scope: [CAMERA_MOVEMENT_SCOPE.md](../../tools/wu/CAMERA_MOVEMENT_SCOPE.md). Native AP, current ADS/sprint/swim/free-aim behavior and immutable Bodycam v0.2 are mandatory. Named presets with import/export are now source-integrated, but not yet validated. No release build until the entire original package's acceptance gates are met.
