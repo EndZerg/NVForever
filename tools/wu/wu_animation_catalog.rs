@@ -14,6 +14,22 @@ pub fn prone_path(clip:&str, locomotion:bool)->Option<String>{
         clip.contains("..") || !clip.to_ascii_lowercase().starts_with("sneak") {return None}
     Some(format!(r"{}\{}",if locomotion{PRONE_MOVE_ROOT}else{PRONE_ROOT},clip))
 }
+/// Resolve only a verified, user-local prone namespace. No standing/crouch
+/// fallback for body or weapon actions. Locomotion and action clips differ.
+pub fn prone_candidates(clip:&str,moving:bool,armed:bool)->Vec<String>{
+    let Some(main)=prone_path(clip,false)else{return Vec::new()};
+    if !moving{return vec![staged_path(&main)]}
+    if armed{
+        // EM_Prone includes directional weapon motion; the alternative
+        // weapon 360 set is also present in the inspected source archive.
+        vec![staged_path(&main),staged_path(&format!(r"meshes\AnimGroupOverride\EM_Prone_Move360Weap\_male\{}",clip))]
+    }else{
+        vec![staged_path(&prone_path(clip,true).unwrap()),staged_path(&main)]
+    }
+}
+pub fn supported_prone_weapon(prefix:&str)->bool{
+    matches!(prefix,"1hp"|"2hr"|"2ha")
+}
 pub fn staged_path(original:&str)->String{
     match original.strip_prefix("meshes\\"){
         Some(tail)=>format!(r"meshes\wu\movement\{}",tail),
@@ -45,6 +61,16 @@ mod tests{
         assert_eq!(candidates().len(),14);
         assert_eq!(staged_path(MANTLE_LOW),r"meshes\wu\movement\characters\_male\idleanims\Mantle\Low Obstacle\SpecialIdle_ClimbUp.kf");
         for bad in ["../sneakmtidle.kf","sneak\\file.kf","sneak..kf","mtidle.kf","sneak.txt"]{assert!(prone_path(bad,false).is_none());}
+    }
+    #[test] fn weapon_paths_never_fall_back_to_standing(){
+        assert_eq!(prone_candidates("sneak1hpaimis.kf",false,true),
+            vec![staged_path(&prone_path("sneak1hpaimis.kf",false).unwrap())]);
+        assert!(prone_candidates("1hpaim.kf",false,true).is_empty());
+        let p=prone_candidates("sneak2hrforward.kf",true,true);
+        assert_eq!(p.len(),2);
+        assert!(p[1].contains("EM_Prone_Move360Weap"));
+        assert!(supported_prone_weapon("1hp"));
+        assert!(!supported_prone_weapon("2hh"));
     }
     #[test] fn coverage_counts_actual_tracks(){
         assert_eq!(coverage(["Camera1st","Bip01 Pelvis","missing"],|t|t!="missing"),(2,3));

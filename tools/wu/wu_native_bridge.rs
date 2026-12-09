@@ -18,6 +18,9 @@ pub struct NativeStance {
     pub traversal_ready: [f32;2],
     pub traversal_view_ok: bool,
     pub prone_view_ok: bool,
+    pub prone_weapon_ready: Option<u32>,
+    pub prone_holstered: bool,
+    pub prone_exit_requested: bool,
     prone_return_sneak: bool,
     pub traversal_pose: Option<(Action,f32)>,
     route: Option<(Route,Owner,f32,f32)>,
@@ -221,6 +224,9 @@ fn observe(
         native.traversal_ready=[0.0;2];
         native.traversal_view_ok=false;
         native.prone_view_ok=false;
+        native.prone_weapon_ready=None;
+        native.prone_holstered=false;
+        native.prone_exit_requested=false;
         native.travel_serial=Some(p.travel_serial);
     }
     // The collider is authoritative. Even when a setting is turned off, an
@@ -231,21 +237,29 @@ fn observe(
     let prone_allowed=wu.as_deref().is_some_and(|w|w.prone_enabled&&w.armor_id.is_none())
         &&state.as_deref().is_some_and(|s|*s.get()==PlayState::Playing)
         &&native.prone_view_ok&&!c.cinematic&&!c.scene_cam&&!c.wheel
-        &&!c.weapon_out&&!c.aiming&&!c.sprint_held&&!c.trigger&&!c.reload&&c.talk_camera==0.0
+        &&!c.sprint_held&&c.talk_camera==0.0
         &&!locks.as_deref().is_some_and(|l|l.any())
         &&!seat.as_deref().is_some_and(|s|s.hold.is_some())
         &&!driven.as_deref().is_some_and(|d|d.0)&&!noclip.as_deref().is_some_and(|n|n.0)
         &&!toddler.as_deref().is_some_and(|t|t.active)
         &&p.player.as_ref().is_some_and(|ch|ch.grounded&&!ch.swimming);
     if prone {
-        if prone_toggle||!prone_allowed {
-            if let Some(ch)=p.player.as_mut() {
-                if p.world.wu_set_prone(ch,None) {
-                    c.sneak=native.prone_return_sneak;
-                    native.controller.reset();
-                    info!("WU prone: restored upright collision");
-                } else if prone_toggle {
-                    info!("WU prone: cannot rise, clearance blocked");
+        if prone_toggle||!prone_allowed {native.prone_exit_requested=true;}
+        if native.prone_exit_requested{
+            // Finish holstering before switching to upright animation/collision.
+            c.weapon_out=false;c.aiming=false;c.trigger=false;c.reload=false;
+            if native.prone_holstered {
+                if let Some(ch)=p.player.as_mut() {
+                    if p.world.wu_set_prone(ch,None) {
+                        c.sneak=native.prone_return_sneak;
+                        native.controller.reset();
+                        native.prone_exit_requested=false;
+                        native.prone_weapon_ready=None;
+                        info!("WU prone: restored upright collision");
+                    } else if prone_allowed {
+                        native.prone_exit_requested=false;
+                        info!("WU prone: cannot rise, clearance blocked");
+                    }
                 }
             }
         }
@@ -257,10 +271,12 @@ fn observe(
             native.body_height=p.player.as_ref().map(|ch|ch.params.height);
             return
         }
-    } else if prone_toggle&&prone_allowed&&!native.traversing() {
+    } else if prone_toggle&&prone_allowed&&!native.traversing() && native.prone_holstered && !c.weapon_out && !c.aiming && !c.trigger && !c.reload {
         if let (Some(pl),Some(ch))=(player.as_deref(),p.player.as_mut()) {
             if p.world.wu_set_prone(ch,Some(pl.heading)) {
                 native.prone_return_sneak=c.sneak;
+                native.prone_exit_requested=false;
+                native.prone_weapon_ready=None;
                 c.sneak=true;
                 native.controller.reset();
                 native.controller.stance=WuStance::Prone;
