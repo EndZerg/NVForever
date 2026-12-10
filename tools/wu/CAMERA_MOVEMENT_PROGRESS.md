@@ -90,3 +90,6 @@ New explicit path catalogue and one-time diagnostic in drive_body decode 14 sele
 
 ## Combined candidate feedback: lean gait gate
 - Removed the normal-movement rejection from lean admission after the user's report. Ordinary grounded gait no longer resets the lean state solely because movement input is nonzero and walk is false. Existing swept clearance at present and predicted feet, dedicated sprint/jump restrictions and pose composition preserved. Added standalone state regression and updated settings description. Not yet Windows-compiled or game-tested; batch with approved keyboard changes.
+
+## Prone runtime diagnostic revision
+- User log confirms correct local asset installation and decode for all five basic prone clips (54/54 idle, 25/25 each crawl). No successful collider entry logged. Added request-edge diagnostic and pose-validation mask; explicit native collider refusal. This is diagnostic instrumentation, not a confirmed gameplay fix. No separate build requested.

@@ -18,6 +18,9 @@ pub struct NativeStance {
     pub traversal_ready: [f32;2],
     pub traversal_view_ok: bool,
     pub prone_view_ok: bool,
+    // One bit per validated holstered pose (idle, forward, backward, left, right).
+    pub prone_clip_mask: u8,
+    pub prone_pose_context_ok: bool,
     pub prone_weapon_ready: Option<u32>,
     pub prone_holstered: bool,
     pub prone_exit_requested: bool,
@@ -225,6 +228,8 @@ fn observe(
         native.traversal_ready=[0.0;2];
         native.traversal_view_ok=false;
         native.prone_view_ok=false;
+        native.prone_clip_mask=0;
+        native.prone_pose_context_ok=false;
         native.prone_weapon_ready=None;
         native.prone_holstered=false;
         native.prone_exit_requested=false;
@@ -246,6 +251,18 @@ fn observe(
         &&!driven.as_deref().is_some_and(|d|d.0)&&!noclip.as_deref().is_some_and(|n|n.0)
         &&!toddler.as_deref().is_some_and(|t|t.active)
         &&p.player.as_ref().is_some_and(|ch|ch.grounded&&!ch.swimming);
+    // Report only a deliberate key edge, never every frame. This separates
+    // input admission, animation readiness, control state and physical clearance.
+    if input.keys.just_pressed(KeyCode::Numpad2) {
+        info!("WU prone request: admitted_input={} allowed={} active={} clips={:05b} pose_context={} holstered={} weapon_out={} aiming={} trigger={} reload={} enabled={} armor={} playing={} grounded={} swimming={} locks={} suppressed={} controller={} key_conflict={}",
+            prone_toggle,prone_allowed,prone,native.prone_clip_mask,native.prone_pose_context_ok,
+            native.prone_holstered,c.weapon_out,c.aiming,c.trigger,c.reload,
+            wu.as_deref().is_some_and(|w|w.prone_enabled),wu.as_deref().is_some_and(|w|w.armor_id.is_some()),
+            state.as_deref().is_some_and(|s|*s.get()==PlayState::Playing),
+            p.player.as_ref().is_some_and(|ch|ch.grounded),p.player.as_ref().is_some_and(|ch|ch.swimming),
+            locks.as_deref().is_some_and(|l|l.any()),input.suppressed(),input.controller(),
+            GAME_CONTROLS.iter().any(|(ctl,_,_)|input.bindings.get(*ctl).key==Some(KeyCode::Numpad2)));
+    }
     if prone {
         if prone_toggle||!prone_allowed {native.prone_exit_requested=true;}
         if native.prone_exit_requested{
@@ -288,6 +305,8 @@ fn observe(
                 native.body_height=Some(ch.params.height);
                 info!("WU prone: horizontal collider accepted");
                 return
+            } else {
+                info!("WU prone: entry refused by native horizontal collider clearance or dimensions");
             }
         }
     }
