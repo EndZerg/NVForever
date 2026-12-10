@@ -229,10 +229,14 @@ fn visual(app: &mut App, form_id: u32, at: [f32; 3]) -> Entity {
 }
 
 fn press_activate(app: &mut App) {
-    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyF);
+    press_scene_key(app, KeyCode::KeyF);
+}
+
+fn press_scene_key(app: &mut App, key: KeyCode) {
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
     app.update();
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-    keys.release(KeyCode::KeyF);
+    keys.release(key);
     keys.clear();
 }
 
@@ -466,10 +470,9 @@ fn activating_furniture_asks_to_use_it_and_says_nothing() {
     assert!(drain::<OpenContainer>(&mut app).is_empty());
 }
 
-/// The playtest's "cannot open containers" (2026-10-11): E opens a container, and E also
-/// closes the container menu; the press that opens it must not close it in the same frame.
+/// The gameplay binding opens the container and the menu keeps its own close key.
 #[test]
-fn e_on_a_chest_opens_the_container_menu_and_it_stays_open() {
+fn activation_opens_the_container_and_the_menu_close_key_closes_it() {
     let mut app = scene(&[(CHEST_REF, 100.0)]);
     // `scene` runs targeting and activation; here the menus follow them, as in play.
     app.world_mut().resource_mut::<Schedules>().remove(Update);
@@ -484,7 +487,7 @@ fn e_on_a_chest_opens_the_container_menu_and_it_stays_open() {
     assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Menu);
     assert!(open(&app).is_some(), "the menu stays open after the press that opened it");
     // The next press of E closes it.
-    press_activate(&mut app);
+    press_scene_key(&mut app, KeyCode::KeyE);
     app.update();
     assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Playing);
 }
