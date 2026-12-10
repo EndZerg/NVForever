@@ -24,4 +24,5 @@ if s.count(anchor) != 1:
 lib.write_text(s.replace(anchor, anchor + "pub mod wu_stance_core;\npub mod wu_native_bridge;\n"), encoding="utf-8")
 for file in ("wu_preset_core.rs","wu_preset_ui.rs","wu_animation_catalog.rs"):
     (root / "engine/nvforever/src" / file).write_bytes((root / "tools/wu" / file).read_bytes())
-print("WU movement integration, native stance observation, armor and preset drafts applied; animation adapter pending.")
+(root / "crates/fnv-combat/src/wu_ammo_core.rs").write_bytes((root / "tools/wu/wu_ammo_core.rs").read_bytes())
+print("WU movement integration and inactive ammunition damage core applied.")
