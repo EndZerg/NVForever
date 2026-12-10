@@ -1310,6 +1310,8 @@ const AIM_REACH: f32 = 100_000.0;
 #[derive(Resource)]
 pub struct Combat {
     pub forms: CombatForms,
+    // Immutable for the entire Combat resource lifetime; keyed by actual fired AMMO.
+    wu_rounds: Option<std::collections::BTreeMap<FormId, damage::wu_ammo::AmmoProfile>>,
     pub rules: Rules,
     pub tuning: CombatTuning,
     /// The weapon in use: the equipped one, else the Fists.
@@ -1484,6 +1486,7 @@ impl Combat {
         let fists = forms.by_edid("Fists");
         Combat {
             forms,
+            wu_rounds: None,
             rules,
             tuning: CombatTuning {
                 grenade_restitution,
@@ -3003,6 +3006,40 @@ fn sync_player_anim_events(
     });
 }
 
+// Read once per world initialization. AMMO identity and pellet count already
+// travel with Flying/Pending, so weapon swaps cannot change this lookup.
+fn load_wu_rounds(forms: &CombatForms, path: &std::ffi::OsStr)
+    -> Option<std::collections::BTreeMap<FormId, damage::wu_ammo::AmmoProfile>> {
+    let source = match std::fs::read_to_string(std::path::Path::new(path)) {
+        Ok(v) => v, Err(e) => { warn!("WU ammo disabled: {e}"); return None; }
+    };
+    let table = match damage::wu_ammo::AmmoTable::parse(&source) {
+        Ok(v) => v, Err(e) => { warn!("WU ammo disabled: {e:?}"); return None; }
+    };
+    let mut result = std::collections::BTreeMap::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut missing = Vec::new();
+    for (&id, ammo) in &forms.ammo {
+        let Some(edid) = ammo.edid.as_deref() else {
+            missing.push(format!("{id:?}: missing EDID")); continue;
+        };
+        if !seen.insert(edid.to_ascii_lowercase()) {
+            missing.push(format!("{edid}: ambiguous EDID")); continue;
+        }
+        match table.get(edid) {
+            Some(profile) => { result.insert(id, profile); }
+            None => missing.push(edid.to_string()),
+        }
+    }
+    if !missing.is_empty() || result.is_empty() {
+        missing.sort();
+        warn!("WU ammo disabled: incomplete coverage: {}", missing.join(", "));
+        return None;
+    }
+    info!("WU experimental ammo policy: {} loaded records", result.len());
+    Some(result)
+}
+
 /// Production ECS entry point exposed for authored headless integration fixtures.
 #[doc(hidden)]
 pub fn init_combat(mut commands: Commands, d: Res<PlayWorld>) {
@@ -3011,6 +3048,9 @@ pub fn init_combat(mut commands: Commands, d: Res<PlayWorld>) {
     let forms = CombatForms::build(d.lo, d.schema);
     info!("combat: {} weapons, {} ammo, {} projectiles, {} explosions read in {:.0} ms", forms.weapons.len(), forms.ammo.len(), forms.projectiles.len(), forms.explosions.len(), t.elapsed().as_secs_f64() * 1000.0);
     let mut combat = Combat::from_forms(forms);
+    if let Some(path) = std::env::var_os("WU_AMMO_TABLE") {
+        combat.wu_rounds = load_wu_rounds(&combat.forms, &path);
+    }
     combat.no_spread = std::env::var_os("NVF_PLAY_TEST_NO_SPREAD").is_some_and(|v| v != "0");
     combat.tracer_hold = tracer_hold;
     commands.insert_resource(combat);
@@ -7202,6 +7242,22 @@ fn fly(
         let whole = shooter != FormId::PLAYER_REF && script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.npc_weapons_whole);
         let h = HitInput { weapon: &w, projectiles: p.projectiles, condition: if whole { 1.0 } else { item_condition(&sim, shooter, id) }, ammo_effects: &ammo_effects, part, power: 1.0 };
         let roll = c.rng.next_f32();
+        let wu_round = c.wu_rounds.as_ref().and_then(|table| {
+            let profile = *table.get(&p.by.ammo?)?;
+            damage::wu_ammo::ResolvedRound::new(profile, p.projectiles).ok()
+        });
+        let calculate = |c: &Combat, target: &Target, ap: &dyn damage::PerkHooks, tp: &dyn damage::PerkHooks| {
+            if let Some(round) = wu_round {
+                return damage::wu_ammo::native_hit(round, target, &h.part, c.rules.max_armor_rating)
+                    .unwrap_or_else(|_| damage::Damage {
+                        kind: damage::AttackKind::Gun, base: 0.0, modified: 0.0,
+                        sneak_mult: 1.0, part_mult: 1.0, crit_chance: 0.0,
+                        critical: false, crit_bonus: 0.0, raw: 0.0, dt: 0.0,
+                        dr: 0.0, dealt: 0.0, armour_penetrated: false, miss: true,
+                    });
+            }
+            damage::hit(&c.rules, &c.tuning, &h, &a, target, ap, tp, roll)
+        };
         let Some(actor) = p.actor else {
             stats.world_hits += 1;
             debug!("combat: shot lands at ({:.0}, {:.0}, {:.0}) on {}", p.point[0], p.point[1], p.point[2], p.object.map_or("no object".to_string(), |o| format!("{:08X}", o as u32)));
@@ -7216,7 +7272,7 @@ fn fly(
                 if shooter == FormId::PLAYER_REF && !r.is_dynamic() {
                     if let Some(out) = stats.relay.as_mut() {
                         let (ap, _) = hit_perks(script.as_deref_mut(), &mut sim, shooter, id, None);
-                        let d = damage::hit(&c.rules, &c.tuning, &h, &a, &Target::default(), &ap, &NoPerks, roll);
+                        let d = calculate(&c, &Target::default(), &ap, &NoPerks);
                         out.push(RelayedHit { target: r, dealt: d.dealt, weapon: Some(id), location: OBJECT_LOCATION, critical: false, limb: None });
                         let impulse = vec::scale(p.dir, p.force * OBJECT_PUSH * phys.world.params.units_per_metre);
                         phys.world.push_ref(obj as u32, p.point, impulse, OBJECT_PUSH_MAX_SPEED);
@@ -7233,7 +7289,7 @@ fn fly(
                 let ran = ran | script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.magic_effect_hits(r, &items, Some(shooter))));
                 // A destructible object takes the hit's damage (no armour) (step C7).
                 let (ap, _) = hit_perks(script.as_deref_mut(), &mut sim, shooter, id, None);
-                let d = damage::hit(&c.rules, &c.tuning, &h, &a, &Target::default(), &ap, &NoPerks, roll);
+                let d = calculate(&c, &Target::default(), &ap, &NoPerks);
                 damage_destructible(c, &mut sim, script.as_deref_mut(), r, d.dealt, Some(Cause::of(&p.by)));
                 // A loose object is knocked away.
                 let impulse = vec::scale(p.dir, p.force * OBJECT_PUSH * phys.world.params.units_per_metre);
@@ -7259,7 +7315,7 @@ fn fly(
         // A shot on the weapon the actor holds wears the weapon, not the actor (§17).
         let (ap, tp) = hit_perks(script.as_deref_mut(), &mut sim, shooter, id, Some(target));
         if p.part == Some(WEAPON_PART) {
-            let d = damage::hit(&c.rules, &c.tuning, &h, &a, &Target::default(), &ap, &NoPerks, roll);
+            let d = calculate(&c, &Target::default(), &ap, &NoPerks);
             strike_weapon(&c.forms, &mut sim, &mut stats, hud.as_deref_mut(), &mut effects.3, script.as_deref_mut(), &parts, target, d.raw, p.point);
             continue;
         }
@@ -7270,7 +7326,7 @@ fn fly(
         let (dt_v, dr) = target_armor_for_zone(c, script.as_deref_mut(), &mut sim, target, Some(Zone::of(bp.as_ref())));
         let resist = target_resist(script.as_deref_mut(), &mut sim, target, &w);
         let nerve = companion_nerve(script.as_deref_mut(), &mut sim, target);
-        let d = damage::hit(&c.rules, &c.tuning, &h, &a, &Target { dt: dt_v, dr, resist, nerve, ..Target::default() }, &ap, &tp, roll);
+        let d = calculate(&c, &Target { dt: dt_v, dr, resist, nerve, ..Target::default() }, &ap, &tp);
         log_hit_perks(shooter, Some(target), &ap, &tp, &d);
         // The ammo's Fatigue Mod (AMEF type 5: the bean bag's 250) takes that much fatigue,
         // once a hit [documented: GECK wiki GetAmmoEffectTraitNumeric effect types;
