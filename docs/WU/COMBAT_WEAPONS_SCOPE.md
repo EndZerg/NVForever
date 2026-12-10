@@ -4,7 +4,7 @@ Approved scope 2026-12-10. Combined delivery with the fixes to package 01. Prese
 ## Recovered user decisions (design constraints, not implementation claims)
 - Human / Pure Human / Revenant max HP 250; Ghoul and Cyborg may exceed through mutations or implants. No automatic level-based health growth, no difficulty-based enemy HP increases.
 - Deathclaw 1000 HP; Super Mutant/Nightkin 375–600; Behemoth 900–1300. Other creature and ordinary NPC tables are not fully recovered. Do not invent final values or hardcode missing race mapping.
-- Firearm damage determined by caliber/ammunition, not skill or shooter level. Same rules for player and NPC. DT can fully stop a hit; DR reduces residual damage. Ammo controls penetration. Preserve real equipment and conditional effects separately from base damage.
+- **Ammunition is the authoritative source of firearm base damage (user reaffirmed 2026-12-10).** Resolve the actually fired AMMO record and its type/caliber; do not derive base damage from the WEAP record or multiply a weapon's base damage by an ammo factor as a substitute. Same ammunition has the same nominal base damage in different guns; handling, rate, accuracy, range and reliability can differ. Do not silently substitute vanilla weapon damage for missing WU ammo data: report unresolved entries and keep the new policy disabled until coverage is verified. Ordinary weapon skill and shooter level do not increase base damage. Same policy for player and NPC. DT can fully stop a hit; DR reduces residual damage. Ammo controls penetration. Preserve explicitly approved conditional effects separately from ammunition base damage. Exact numeric table and any barrel-length modifier remain to be recovered and verified; no invented final values.
 - Projectile stops on solid terrain/objects; no terrain/object penetration or ricochet. At most three NPC penetrations. Do not confuse actor penetration with armor DT.
 - Grenade/dynamite damage target approximately 150; full solid cover or sufficient distance gives zero, partial cover reduces damage.
 - Bleeding is part of future Medical System. Define shared hit/injury event contract in Combat; don't implement a second independent medical system.
@@ -29,3 +29,9 @@ Approved scope 2026-12-10. Combined delivery with the fixes to package 01. Prese
 - [ ] Integrate manual Focus/Bullet Time with native time ownership and no auto-target.
 - [ ] Complete package 01 fixes (Prone admission, Q/E/C native bindings and conflicts, moving Lean, low Vault).
 - [ ] Verify all together, one combined Windows test artifact, then user gameplay acceptance.
+
+## Ammunition implementation acceptance
+- [ ] Every supported firearm resolves actual loaded ammo at firing, including NPCs, alternate ammo, pellet count and ammo changes. Carry that ammo's damage definition through projectile lifetime; switching weapons or ammunition cannot alter a shot already in flight.
+- [ ] Identical ammo in distinct weapons yields identical nominal damage, regardless of WEAP damage and ordinary skill. Ammo changes may change damage/penetration. Recoil and handling remain weapon-specific.
+- [ ] No weapon damage fallback disguised as WU ammo damage. Unknown mod ammo needs an explicit mapping/diagnostic and an approved compatibility policy before activating WU damage rules.
+- [ ] Distinguish melee/unarmed, explosive payloads and energy ammunition from ordinary firearm calculation. Do not apply a firearm rule to these without their approved definitions.
