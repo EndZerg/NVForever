@@ -1213,6 +1213,11 @@ fn wu_ballistic(weapon: &WeaponStats, chain: &fnv_combat::ShotChain) -> Option<b
     }
 }
 
+fn wu_actor_passed(damage: &damage::Damage, hit: Option<&HitResult>) -> bool {
+    damage.armour_penetrated && damage.dealt > 0.0
+        && hit.is_some_and(|hit| !hit.immune && !hit.corpse && hit.dealt > 0.0)
+}
+
 #[derive(Clone)]
 struct Flying {
     damage: ShotDamage,
@@ -4414,7 +4419,7 @@ pub(crate) fn fire(
         let shooter = attacker(script.as_deref_mut(), &mut sim, &c.rules, FormId::PLAYER_REF, &w, false);
         let sp = spread_perks(&mut c.spread_perks_logged, script.as_deref_mut(), &mut sim, id);
         let stance = player_stance(&control, &phys, &limbs, shooter.skill, shooter.strength, sp);
-        let actor_spread = spread::actor_spread(&c.rules, &c.tuning, &w, &stance) * wobble(script.as_deref(), FormId::PLAYER_REF);
+        let actor_spread = player_weapon_spread(&c.rules, &c.tuning, &w, &stance, script.as_deref(), id);
         let (actor_spread, _) = player_weapon_perk(script.as_deref_mut(), &mut sim, fnv_game::perks::CALCULATE_GUN_SPREAD, id, actor_spread);
         let cone = spread::cone_deg(actor_spread.max(0.0), c.kick.bloom, &w, &effects);
         c.crosshair_cone = Some(if c.no_spread { 0.0 } else { cone });
@@ -4523,7 +4528,7 @@ pub(crate) fn fire(
                 let stance = player_stance(&control, &phys, &limbs, shooter.skill, shooter.strength, sp);
                 // The Calculate Gun Spread perks change the actor spread, not the weapon's
                 // minimum (docs/spec-notes/perk-entry-points.md §2).
-                let formula = spread::actor_spread(&c.rules, &c.tuning, &w, &stance) * wobble(script.as_deref(), FormId::PLAYER_REF);
+                let formula = player_weapon_spread(&c.rules, &c.tuning, &w, &stance, script.as_deref(), id);
                 let (actor_spread, by) = player_weapon_perk(script.as_deref_mut(), &mut sim, fnv_game::perks::CALCULATE_GUN_SPREAD, id, formula);
                 let actor_spread = actor_spread.max(0.0);
                 if !by.is_empty() {
@@ -6369,6 +6374,15 @@ pub fn wobble(script: Option<&ScriptState>, actor: FormId) -> f32 {
     }
 }
 
+fn player_weapon_spread(
+    rules: &Rules, tuning: &CombatTuning, weapon: &WeaponStats, stance: &Stance, script: Option<&ScriptState>, id: FormId,
+) -> f32 {
+    let player = FormId::PLAYER_REF;
+    let spread = spread::actor_spread(rules, tuning, weapon, stance) * wobble(script, player);
+    script.and_then(|s| s.rt.as_ref())
+        .map_or(spread, |rt| rt.game.wu_specialized_spread(player, id, spread))
+}
+
 /// The shot `FireWeapon` asks of `from` (`fnv_game::functions` fighting): from the
 /// reference's centre straight ahead along its rotation, with no spread [documented:
 /// GECK wiki FireWeapon, "from the center of the reference … straight out"]. The centre
@@ -7543,9 +7557,7 @@ fn fly(
         if r.as_ref().is_none_or(|r| !r.immune) {
             wear_armor(c, &mut sim, &mut stats, target, Zone::of(bp.as_ref()), d.raw);
         }
-        if let Some(mut f) = p.resume.filter(|_| d.armour_penetrated && d.dealt > 0.0
-            && r.as_ref().is_some_and(|hit| !hit.immune && !hit.corpse && hit.dealt > 0.0))
-        {
+        if let Some(mut f) = p.resume.filter(|_| wu_actor_passed(&d, r.as_ref())) {
             f.p.age = f.p.age.max(c.time - p.since);
             if f.p.resume_after_actor(actor) && p.rref.is_none_or(|rref| {
                 script.as_deref_mut().and_then(|s| s.rt.as_mut())
@@ -7888,6 +7900,23 @@ mod tests {
         assert_eq!(resolve_wu_rounds(&forms, &table).unwrap().keys().copied().collect::<Vec<_>>(), [normal, alternate]);
         forms.ammo.insert(FormId(9), AmmoStats { edid: Some("testALTERNATE".into()), ..Default::default() });
         assert_eq!(resolve_wu_rounds(&forms, &table).unwrap_err(), ["TestAlternate: ambiguous EDID"]);
+    }
+
+    #[test]
+    fn wu_penetration_requires_passed_armor_and_an_applied_actor_hit() {
+        use super::*;
+        let round = damage::wu_ammo::ResolvedRound::new(
+            damage::wu_ammo::AmmoProfile { round_damage: 40.0, dt_reduction: 0.0 }, 1
+        ).unwrap();
+        let part = HitPart::default();
+        let stopped = damage::wu_ammo::native_hit(round, &Target { dt: 40.0, ..Default::default() }, &part, 85.0).unwrap();
+        let passed = damage::wu_ammo::native_hit(round, &Target { dt: 10.0, ..Default::default() }, &part, 85.0).unwrap();
+        let applied = HitResult { dealt: f64::from(passed.dealt), ..Default::default() };
+        assert!(!wu_actor_passed(&stopped, Some(&applied)));
+        assert!(!wu_actor_passed(&passed, None));
+        assert!(!wu_actor_passed(&passed, Some(&HitResult { dealt: 0.0, ..applied.clone() })));
+        assert!(!wu_actor_passed(&passed, Some(&HitResult { immune: true, ..applied.clone() })));
+        assert!(wu_actor_passed(&passed, Some(&applied)));
     }
 
     #[test]

@@ -62,6 +62,7 @@ pub mod combat;
 pub mod combat_group;
 pub mod combat_lines;
 pub mod combat_style;
+mod wu_handling;
 mod combat_style_session;
 #[cfg(test)]
 mod combat_style_session_tests;

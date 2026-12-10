@@ -85,8 +85,8 @@
   ],
   [
     "engine/nvf-play/src/combat.rs",
-    "spread::actor_spread(&c.rules, &c.tuning, &w, &stance) * wobble(script.as_deref(), FormId::PLAYER_REF);",
-    "spread::actor_spread(&c.rules, &c.tuning, &w, &stance) * wobble(script.as_deref(), FormId::PLAYER_REF) * wu_spread;",
+    "player_weapon_spread(&c.rules, &c.tuning, &w, &stance, script.as_deref(), id);",
+    "player_weapon_spread(&c.rules, &c.tuning, &w, &stance, script.as_deref(), id) * wu_spread;",
     2
   ],
   [
@@ -849,18 +849,6 @@
     "docs/settings-reference.md",
     "## NVF Features › World Interaction",
     "### `wu-armor-profile`: Power armor suit profiles\n\n- Save the generic pace/AP/inertia/Bodycam-follow sliders for the worn suit, keyed by its editor ID and local record number; remove that suit's override to return to generic tuning. Saved profiles remain inactive when Power Armor Movement is off. No hardcoded final suit balance.\n\n## NVF Features › World Interaction",
-    1
-  ],
-  [
-    "crates/fnv-combat/src/lib.rs",
-    "pub mod damage;\n",
-    "pub mod damage;\npub mod wu_ammo_core;\n",
-    1
-  ],
-  [
-    "crates/fnv-combat/src/damage.rs",
-    "/// The documented skill bonus: `fDamageSkillBase + fDamageSkillMult × skill / 100`.",
-    "/// WU's ammo-owned damage adapter. The caller must pass the round resolved and\n/// copied at launch, not the current equipped weapon/ammo. No ordinary weapon\n/// damage, condition, perk, skill, critical or sneak multiplier is read here.\n/// This is intentionally not called by vanilla hit paths yet.\npub fn wu_ammo_hit(round:crate::wu_ammo_core::ResolvedRound, target:&Target, part:HitPart, max_resist:f32)\n    ->Result<Damage,crate::wu_ammo_core::Refusal>{\n    let d=round.impact(target.dt,target.dr,target.resist,part.damage_mult,max_resist,target.child)?;\n    Ok(Damage{kind:AttackKind::Gun,base:d.raw,modified:d.raw,sneak_mult:1.0,\n        part_mult:part.damage_mult,crit_chance:0.0,critical:false,crit_bonus:0.0,raw:d.raw,\n        dt:d.dt,dr:d.dr,dealt:d.dealt,armour_penetrated:d.penetrated,miss:d.raw<=0.0})\n}\n\n/// The documented skill bonus: `fDamageSkillBase + fDamageSkillMult × skill / 100`.",
     1
   ]
 ]

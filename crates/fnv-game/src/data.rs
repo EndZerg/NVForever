@@ -1059,6 +1059,7 @@ pub struct GameData {
     pub edid_of: HashMap<FormId, String>,
     /// Optional WU profiles resolved against this world's loaded forms.
     pub(crate) wu_health_profiles: std::sync::OnceLock<Option<crate::combat::WuHealthProfiles>>,
+    pub(crate) wu_specializations: std::sync::OnceLock<Option<crate::wu_handling::Specializations>>,
     /// Record header flags of the winning records that have any (GetFlagsLow/High).
     pub form_flags: HashMap<FormId, u32>,
     /// Where each inventory item form was first defined: (plugin, place among its records),
@@ -2108,6 +2109,7 @@ impl GameData {
             edids: HashMap::new(),
             edid_of: HashMap::new(),
             wu_health_profiles: std::sync::OnceLock::new(),
+            wu_specializations: std::sync::OnceLock::new(),
             item_order,
             actor_order,
             object_bounds,

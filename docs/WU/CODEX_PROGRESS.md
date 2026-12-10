@@ -48,3 +48,10 @@
 
 - Both launch paths refuse a projectile whose live WU classification or ammo profile cannot be resolved. This also keeps an unresolved projectile from reaching native on-impact effects.
 - At the preceding engine revision, 20 native WU tests executed and passed. At the latest root combat revision, 810 unit tests passed with one ignored, 65 combat-rule tests passed, and five settings-layout tests passed. The source integration and 30 standalone WU checks also passed. The final integrated Linux check includes the latest launch refusal and movement fixtures.
+- Launch-refusal checkpoint: `4df5cc015`. Linux `cargo check --locked -p nvforever` passed again at this revision.
+- Workflow checkpoint: `4587680de`. The branch's 10 workflows pass the action-pin and permissions check, and all 14 release-tool tests passed.
+
+## 2026-12-10 · handling specialization
+
+- Added optional exact actor/weapon pairs that scale only native spread. Player shots and the player crosshair share the same calculation, and the NPC firing loop uses the same profile. No progression, rewards or numerical defaults are assigned. The canonical native ammo implementation is now the sole implementation in the combined engine build.
+- Targeted `cargo test --locked -p fnv-game --lib wu_` passed four tests. Combined engine verification for this checkpoint is pending.

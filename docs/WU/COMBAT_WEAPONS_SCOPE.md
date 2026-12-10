@@ -87,3 +87,13 @@ Native hit results carry the actual health loss and condition points lost
 alongside the attacker, weapon, projectile and body part. The engine includes
 applied blast limb damage in this outcome. The result is available to future
 medical code through the same hit path for players and NPCs.
+
+## Provisional weapon specialization
+
+`WU_SPECIALIZATION_TABLE` takes TSV rows with an exact actor base editor ID,
+an exact weapon editor ID, and a spread factor greater than zero and at
+most one. A matched pair scales the actor's contribution to its regular
+shot cone. The player crosshair uses the same contribution. The weapon's
+minimum spread, the accepted recoil system and all damage calculations keep
+their native inputs. No specialization awards, progression or balance data
+are assigned by the engine.
