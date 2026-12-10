@@ -1,0 +1,37 @@
+name: WU Combat integration check
+on:
+  push:
+    branches: [wu-dev]
+    paths:
+      - '.github/workflows/wu-combat-check.yml'
+      - 'crates/fnv-combat/**'
+      - 'engine/nvf-play/src/combat.rs'
+      - 'tools/wu/**'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - name: Standalone ammunition tests
+        run: |
+          rustc --edition=2021 --test tools/wu/wu_ammo_core.rs -o wu-ammo-tests
+          ./wu-ammo-tests
+      - name: Native combat regression tests
+        run: cargo test --locked -p fnv-combat --lib wu_ammo
+  combined:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - run: python tools/wu/apply_camera_movement.py
+      - name: Combined engine type check
+        working-directory: engine
+        run: cargo check --release --locked -p nvforever
