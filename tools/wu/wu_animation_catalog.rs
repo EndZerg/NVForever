@@ -2,10 +2,7 @@
 //! These are diagnostic candidates; finding a clip does not authorize or enable a pose.
 pub const PRONE_ROOT:&str=r"meshes\AnimGroupOverride\EM_Prone\_male";
 pub const PRONE_MOVE_ROOT:&str=r"meshes\AnimGroupOverride\EM_Prone_Move\_male";
-pub const MANTLE_BASE:&str=r"meshes\characters\_male\idleanims\Mantle\Base\SpecialIdle_ClimbUp.kf";
 pub const MANTLE_LOW:&str=r"meshes\characters\_male\idleanims\Mantle\Low Obstacle\SpecialIdle_ClimbUp.kf";
-pub const MANTLE_SPRINT:&str=r"meshes\characters\_male\idleanims\Mantle\Sprint\SpecialIdle_ClimbUp.kf";
-pub const CLIMB_ALT:&str=r"meshes\characters\_male\idleanims\Climbing\SpecialIdle_ClimbUp.kf";
 
 pub fn prone_path(clip:&str, locomotion:bool)->Option<String>{
     // Only a single leaf file, not a path, may come from the native clip selector.
@@ -38,8 +35,7 @@ pub fn staged_path(original:&str)->String{
 }
 pub fn candidates()->Vec<(&'static str,String)>{
     let mut v=vec![
-        ("vault",MANTLE_LOW.to_string()),("climb",MANTLE_BASE.to_string()),
-        ("sprint-vault",MANTLE_SPRINT.to_string()),("climb-alt",CLIMB_ALT.to_string())];
+        ("vault",MANTLE_LOW.to_string())];
     for clip in ["sneakmtidle.kf","sneak1hpaim.kf","sneak2haaim.kf","sneak2hraim.kf","sneak1hpattackright.kf","sneak1hpreloada.kf"]{
         v.push(("prone",prone_path(clip,false).unwrap()));
     }
@@ -58,7 +54,7 @@ mod tests{
     use super::*;
     #[test] fn exact_paths_and_safe_leaf(){
         assert_eq!(prone_path("sneakmtidle.kf",false).unwrap(),r"meshes\AnimGroupOverride\EM_Prone\_male\sneakmtidle.kf");
-        assert_eq!(candidates().len(),14);
+        assert_eq!(candidates().len(),11);
         assert_eq!(staged_path(MANTLE_LOW),r"meshes\wu\movement\characters\_male\idleanims\Mantle\Low Obstacle\SpecialIdle_ClimbUp.kf");
         for bad in ["../sneakmtidle.kf","sneak\\file.kf","sneak..kf","mtidle.kf","sneak.txt"]{assert!(prone_path(bad,false).is_none());}
     }

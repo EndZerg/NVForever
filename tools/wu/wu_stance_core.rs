@@ -4,7 +4,7 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Stance { #[default] Stand, Crouch, Prone }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action { Lower, Rise, Vault, Climb }
+pub enum Action { Lower, Rise, Vault }
 /// Lean remains available for every ordinary grounded gait. Do not treat
 /// always-run, strafe, backpedal or diagonal input as a special action.
 /// The native adapter separately checks grounded state and swept clearance.
@@ -122,23 +122,19 @@ pub struct Traversal {
     // All values are dimensionless fractions of standing collider height, not world units.
     pub height: f32,
     pub vault_max: f32,
-    pub climb_max: f32,
     pub duration: f32,
     pub stable_support: bool,
     pub landing_clear: bool,
     pub swept_path_clear: bool,
     pub vault_animation: bool,
-    pub climb_animation: bool,
 }
 impl Traversal {
     pub fn classify(self)->Result<Action,Refusal> {
-        if ![self.height,self.vault_max,self.climb_max,self.duration].iter().all(|v|v.is_finite())
-            || self.height<=0.0 || self.vault_max<=0.0 || self.climb_max<=self.vault_max
-            || self.height>self.climb_max || !(0.1..=8.0).contains(&self.duration) {return Err(Refusal::Invalid)}
+        if ![self.height,self.vault_max,self.duration].iter().all(|v|v.is_finite())
+            || self.height<=0.0 || self.vault_max<=0.0
+            || self.height>self.vault_max || !(0.1..=8.0).contains(&self.duration) {return Err(Refusal::Invalid)}
         if !self.stable_support || !self.landing_clear || !self.swept_path_clear {return Err(Refusal::Blocked)}
-        if self.height<=self.vault_max {
-            if self.vault_animation {Ok(Action::Vault)}else{Err(Refusal::MissingAnimation)}
-        } else if self.climb_animation {Ok(Action::Climb)}else{Err(Refusal::MissingAnimation)}
+        if self.vault_animation {Ok(Action::Vault)}else{Err(Refusal::MissingAnimation)}
     }
 }
 /// Bounded three-leg mantle route in game units. Native physics must sweep the
@@ -158,7 +154,7 @@ impl Route {
         if !start.iter().chain(landing.iter()).all(|n|n.is_finite())
             || !duration.is_finite() || !(0.3..=4.0).contains(&duration)
             || !clearance.is_finite() || !(2.0..=12.0).contains(&clearance)
-            || !matches!(action,Action::Vault|Action::Climb)
+            || !matches!(action,Action::Vault)
             || landing[2]<=start[2]
             || (landing[0]-start[0]).hypot(landing[1]-start[1])<1.0 {
             return None;
@@ -192,7 +188,7 @@ impl Route {
 mod tests {
     use super::*;
     fn context()->Context {Context{live:true,grounded:true,prone_space:true,rise_space:true,prone_animation:true,lean_animation:true,..Default::default()}}
-    fn candidate()->Traversal {Traversal{height:0.6,vault_max:0.7,climb_max:1.4,duration:1.0,stable_support:true,landing_clear:true,swept_path_clear:true,vault_animation:true,climb_animation:true}}
+    fn candidate()->Traversal {Traversal{height:0.6,vault_max:0.7,duration:1.0,stable_support:true,landing_clear:true,swept_path_clear:true,vault_animation:true}}
     #[test] fn no_pose_commit_no_stance_change(){
         let mut c=Controller::default();
         c.request_stance(Stance::Prone,context(),0.5).unwrap();
@@ -218,7 +214,7 @@ mod tests {
     #[test] fn traversal_requires_path_support_and_animation(){
         let mut c=Controller::default();
         assert_eq!(candidate().classify(),Ok(Action::Vault));
-        assert_eq!(Traversal{height:1.0,..candidate()}.classify(),Ok(Action::Climb));
+        assert_eq!(Traversal{height:1.0,..candidate()}.classify(),Err(Refusal::Invalid));
         assert_eq!(Traversal{height:1.8,..candidate()}.classify(),Err(Refusal::Invalid));
         assert_eq!(Traversal{swept_path_clear:false,..candidate()}.classify(),Err(Refusal::Blocked));
         assert_eq!(Traversal{stable_support:false,..candidate()}.classify(),Err(Refusal::Blocked));

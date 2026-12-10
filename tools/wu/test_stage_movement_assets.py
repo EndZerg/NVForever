@@ -10,11 +10,13 @@ class StagingTest(unittest.TestCase):
         self.assertIsNone(destination("Data/NVSE/Plugins/test.dll"))
         self.assertIsNone(destination("meshes/../test.kf"))
         self.assertIsNone(destination("meshes/characters/_male/mtidle.kf"))
+        self.assertIsNone(destination("meshes/characters/_male/idleanims/Mantle/Base/SpecialIdle_ClimbUp.kf"))
+        self.assertIsNone(destination("meshes/characters/_male/idleanims/Climbing/SpecialIdle_ClimbUp.kf"))
 
     def test_copy_and_conflict(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            rel = Path("meshes/characters/_male/idleanims/Mantle/Base/SpecialIdle_ClimbUp.kf")
+            rel = Path("meshes/characters/_male/idleanims/Mantle/Low Obstacle/SpecialIdle_ClimbUp.kf")
             a, b = root / "a", root / "b"
             for source in (a, b):
                 (source / rel).parent.mkdir(parents=True)

@@ -115,8 +115,8 @@ fn plan_over(p:&mut PhysState,heading:f32,ready:[f32;2])->Option<(Route,Owner,f3
         let Some(route)=Route::over(start.to_array(),landing,crest,ready[0],6.0)else{continue};
         let c=p.player.as_ref()?;
         if route.points().windows(2).any(|s|!p.world.wu_character_path_clear(c,s[0],s[1])){continue}
-        return Some((route,owner,z,Traversal{height:ratio,vault_max:0.35,climb_max:0.95,duration:ready[0],
-            stable_support:true,landing_clear:true,swept_path_clear:true,vault_animation:true,climb_animation:ready[1]>0.0}))
+        return Some((route,owner,z,Traversal{height:ratio,vault_max:0.35,duration:ready[0],
+            stable_support:true,landing_clear:true,swept_path_clear:true,vault_animation:true}))
     }
     None
 }
@@ -141,22 +141,22 @@ fn plan_route(p:&mut PhysState,heading:f32,ready:[f32;2])->Option<(Route,Owner,f
     let rise=top.point[2]-start.z;
     let fraction=rise/h;
     // 0.35: low-obstacle boundary observed in Mantle; maximum is provisional.
-    if rise<=c.params.step_height+2.0 || fraction>0.95{return None}
+    if rise<=c.params.step_height+2.0 || fraction>0.35{return None}
     for v in [fwd,-fwd,right,-right]{
         let at=Vec3::new(target.x,target.y,top.point[2]+12.0)+v*radius*0.65;
         let s=q.ray(at.to_array(),[0.0,0.0,-1.0],20.0,&filter)?;
         if s.owner.key()!=top.owner.key() || s.normal[2]<0.9 || (s.point[2]-top.point[2]).abs()>2.0{return None}
     }
-    let kind=if fraction<=0.35{Action::Vault}else{Action::Climb};
-    let duration=ready[if kind==Action::Vault{0}else{1}];
+    let kind=Action::Vault;
+    let duration=ready[0];
     let landing=[target.x,target.y,top.point[2]+c.params.rest_gap(top.shell)+1.0];
     let route=Route::new(start.to_array(),landing,duration,kind,6.0)?;
     if !p.world.wu_fixed_owner(face.owner) || !p.world.wu_fixed_owner(top.owner) || !p.ready_at(landing){return None}
     let c=p.player.as_ref()?;
     if route.points().windows(2).any(|s|!p.world.wu_character_path_clear(c,s[0],s[1])){return None}
-    let candidate=Traversal{height:fraction,vault_max:0.35,climb_max:0.95,duration,
+    let candidate=Traversal{height:fraction,vault_max:0.35,duration,
         stable_support:true,landing_clear:true,swept_path_clear:true,
-        vault_animation:ready[0]>0.0,climb_animation:ready[1]>0.0};
+        vault_animation:ready[0]>0.0};
     Some((route,top.owner,top.point[2],candidate))
 }
 pub fn register(app: &mut App) {

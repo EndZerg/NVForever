@@ -93,3 +93,6 @@ New explicit path catalogue and one-time diagnostic in drive_body decode 14 sele
 
 ## Prone runtime diagnostic revision
 - User log confirms correct local asset installation and decode for all five basic prone clips (54/54 idle, 25/25 each crawl). No successful collider entry logged. Added request-edge diagnostic and pose-validation mask; explicit native collider refusal. This is diagnostic instrumentation, not a confirmed gameplay fix. No separate build requested.
+
+## Scope correction — remove Climbing
+- Removed high-ledge climbing admission, action variant, clip loading and staging dependency. Only low Vault (maximum 35% of standing collider height, provisional existing boundary) remains, including the low mantle-on-top fallback. Preserved setting key wu-traversal for existing INI compatibility. Regression tests reject high ledges and climb-only assets. Existing local staged files need not be removed; the engine no longer selects them. Source-only change, no release.

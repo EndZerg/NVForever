@@ -12,7 +12,7 @@ Baseline: Bodycam v0.2 (commit 1fa116dbae88843bb349fad6e44c0419f412626e), user-c
 | 11 | Prone | Actual stance, camera/weapon/body pose, collision clearance and locomotion, transitions, highest stance stability; prevent standing inside geometry. |
 | 12 | Lean | Left/right controls, physical pose and view, collision and existing Bodycam integration; no camera-only fake. |
 | 13 | Vault | Supported obstacles, clearance checks, animation, safe state transitions and matching camera motion. |
-| 14 | Climb | Supported ledges, safe landing and clearance, animation and matching camera motion. Ladders not yet required. |
+| 14 | Climb | Removed by user decision 2026-12-10; low Vault only. |
 | 15–18 | Jump, fall, swim, collision, freelook | Preserve native jump/fall and swimming if present; verify swimming. No separate freelook. Camera collision fixes only for observed problems. Vehicles/driving deferred. |
 | 19 | Power Armor movement | Mechanized sounds, model-specific motion/inertia, servo assistance and Bodycam profile. Avoid changing core armor mechanics prematurely. |
 | 20 | Equipment weight | Preserve prior Realistic Movement principle: weight affects mobility and sprint/AP consumption. Exact old weight thresholds not recovered; no invented final numbers. |

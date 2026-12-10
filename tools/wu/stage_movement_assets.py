@@ -18,10 +18,7 @@ PRONE_ROOTS = tuple(
     for name in ("em_prone", "em_prone_move", "em_prone_move360", "em_prone_move360weap")
 )
 EXACT = {
-    "meshes/characters/_male/idleanims/mantle/base/specialidle_climbup.kf",
     "meshes/characters/_male/idleanims/mantle/low obstacle/specialidle_climbup.kf",
-    "meshes/characters/_male/idleanims/mantle/sprint/specialidle_climbup.kf",
-    "meshes/characters/_male/idleanims/climbing/specialidle_climbup.kf",
 }
 
 def destination(relative):

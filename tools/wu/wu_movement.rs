@@ -141,7 +141,7 @@ pub fn register(app: &mut App) {
     slider!("wu-crawl-pace","Prone crawl pace","Additional speed multiplier on the native walking/sneaking gait.",crawl_pace,0.1_f32,1.0_f32);
     slider!("wu-prone-spread","Prone spread","Additional multiplier on grounded prone stability, after the crouch factor.",prone_spread,0.1_f32,1.0_f32);
     slider!("wu-prone-recoil","Prone recoil","Additional multiplier on grounded prone view kick, after the crouch factor.",prone_recoil,0.1_f32,1.0_f32);
-    toggle!("wu-traversal","Vault and climb (experimental)","Num 8 with weapon holstered in first person. Requires local compatible KF assets. Off by default.",traversal_enabled);
+    toggle!("wu-traversal","Vault (experimental)","Num 8 with weapon holstered in first person. Requires local compatible KF assets. Off by default.",traversal_enabled);
     toggle!("wu-movement-noise","Movement noise (experimental)","Modify only the movement contribution to native AI hearing; does not change gunshots. Off by default.",noise_enabled);
     slider!("wu-crouch-noise","Crouch movement noise","Native movement noise multiplier while crouched.",crouch_noise,0.1_f32,1.0_f32);
     slider!("wu-sprint-noise","Sprint movement noise","Native movement noise multiplier at full sprint.",sprint_noise,1.0_f32,3.0_f32);
