@@ -239,7 +239,9 @@ fn actual_parent_vats_off_physical_queue_accept_and_controller_trigger_south_rem
             f.app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(f.pad, GamepadButton::South, 1.0)));
         } else {
             f.app.world_mut().write_message(MouseButtonInput { window: f.window, button: MouseButton::Left, state: ButtonState::Released });
-            f.app.update(); raw_key(&mut f.app, f.window, KeyCode::KeyE, ButtonState::Pressed);
+            f.app.update();
+            let activate = f.app.world().resource::<Bindings>().get(Control::Activate).key.unwrap();
+            raw_key(&mut f.app, f.window, activate, ButtonState::Pressed);
         }
         f.app.update();
         assert!(f.app.world().resource::<nvf_play::vats_mode::VatsMode>().playing_back());

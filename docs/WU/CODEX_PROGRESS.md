@@ -62,3 +62,10 @@
 - The gated workflow now checks movement, ammo, health, projectile passage, cover and native WU engine regressions before the Windows release build. It stages a single Packages 01+02 test artifact with the executable, config, setup notes and source SHA. The trigger file has not changed and no package was generated.
 - The checkout has no licensed Fallout: New Vegas Data or locally staged animation inputs. Required in-game acceptance remains open. Approved production AMMO and actor/race mappings and final tuning are also outstanding. The advanced AI and companion work remains gated on a validated package as specified in `AGENTS.md`.
 - Package workflow checkpoint: `f8246a933`. The expanded Linux run at `4df5cc015` passed 24 WU tests, 24 bindings tests and 28 control tests. It exposed one container fixture that used the gameplay Activate key to close a menu. The fixture now checks F for opening and the existing E menu shortcut for closing. Revalidation is in progress.
+
+## Linux verification of the combined source
+
+- At `4b6e75a32`, the clean source export accepted the movement/Bodycam integration once and `cargo check --locked -p nvforever` passed. The native `nvf-play` binary passed 25 WU, 24 binding, 28 control, 48 activation, 56 VATS, 15 aim-assist, 14 settings-view, 21 Pip-Boy Glance, and two bullet-sound tests. These filters overlap.
+- The broader 3,252-test run found a lockpick help fixture that still expected F for Toggle POV. The corrected test passed with the middle mouse button. The parent VATS fixture now drives the configured Activate key. The full `nvf-play` rerun and `nvforever` parent VATS test are running.
+- `cargo build --locked -p fnvtool` produced version 0.9.2. The CLI's `esm inventory` command returned the expected schema and no errors for an authored ESM fixture.
+- The Windows package workflow remains gated. The next verification is the combined Windows CI check on the pushed `wu-dev` revision. In-game verification still needs the licensed Data directory and staged compatible KF assets.

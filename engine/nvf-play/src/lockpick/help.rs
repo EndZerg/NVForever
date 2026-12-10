@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(expand_keys("nvf aim &sUActnVats;", &b), "nvf aim V");
         assert_eq!(expand_keys("nvf low, &sUActnCrouch;.", &b), "nvf low, Left Ctrl.");
         assert_eq!(expand_keys("&-sUActnRdyitem;: nvf load", &b), "R: nvf load");
-        assert_eq!(expand_keys("&-sUActnMenumode;&-sUActnTogglepov;", &b), "TabF");
+        assert_eq!(expand_keys("&-sUActnMenumode;&-sUActnTogglepov;", &b), "TabMiddle Mouse");
         assert_eq!(expand_keys("&-sUActnUse;: nvf hit", &b), "Left Mouse: nvf hit");
         assert_eq!(expand_keys("&sMouseLeftButton;, &sDeviceMouse;", &b), "Left Mouse, Mouse");
         assert_eq!(key_label(KeyCode::Digit4), "4");
