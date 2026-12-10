@@ -398,25 +398,31 @@
   [
     "engine/nvforever/src/player_body.rs",
     "posed: Posed, ctx: &mut ActorCtx, (transforms, parents): (&mut Query<&mut Transform>, &Query<&ChildOf>)) -> Option<(Vec3, Option<Quat>)>",
-    "posed: Posed, ctx: &mut ActorCtx, (transforms, parents): (&mut Query<&mut Transform>, &Query<&ChildOf>), wu_traversal: Option<(&Arc<Clip>,f32)>, wu_prone: Option<&Arc<Clip>>) -> Option<(Vec3, Option<Quat>)>",
+    "posed: Posed, ctx: &mut ActorCtx, (transforms, parents): (&mut Query<&mut Transform>, &Query<&ChildOf>), wu_traversal: Option<(&Arc<Clip>, f32)>) -> Option<(Vec3, Option<Quat>)>",
     1
   ],
   [
     "engine/nvforever/src/player_body.rs",
     "    a.end();\n    // Movement clips play at the speed the character actually moves",
-    "    // Traversal motion has a single physics-driven clock; sample the real KF.\n    const WU_TRAVERSAL_TAG:u32=0x2000_0010;\n    if let Some((clip,phase))=wu_traversal.filter(|_|rig.view==View::First){\n        let i=a.want(clip,WU_TRAVERSAL_TAG,1.0,Mode::Once,0.0);\n        let l=&mut a.layers[i];\n        l.rate=0.0;l.time=clip.length()*phase.clamp(0.0,1.0);\n        l.sequence_priority=100;l.weight=1.0;l.ease=1.0;\n        view_driven=true;\n    }else{\n        a.layers.retain(|l|l.tag!=WU_TRAVERSAL_TAG);\n    }\n    // Prone body, aim, attack, reload and equip clips now run as native\n    // layers through Rig::clip, not under a competing full-body overlay.\n    let _=wu_prone;\n    a.end();\n    // Movement clips play at the speed the character actually moves",
+    "    // Traversal motion has a single physics-driven clock; sample the real KF.\n    const WU_TRAVERSAL_TAG:u32=0x2000_0010;\n    if let Some((clip,phase))=wu_traversal.filter(|_|rig.view==View::First){\n        let i=a.want(clip,WU_TRAVERSAL_TAG,1.0,Mode::Once,0.0);\n        let l=&mut a.layers[i];\n        l.rate=0.0;l.time=clip.length()*phase.clamp(0.0,1.0);\n        l.sequence_priority=100;l.weight=1.0;l.ease=1.0;\n        view_driven=true;\n    }else{\n        a.layers.retain(|l|l.tag!=WU_TRAVERSAL_TAG);\n    }\n    a.end();\n    // Movement clips play at the speed the character actually moves",
     1
   ],
   [
     "engine/nvforever/src/player_body.rs",
     "pose_rig(&mut body.third, &frame, &events, third, &mut ctx, (&mut transforms, &parents))",
-    "pose_rig(&mut body.third, &frame, &events, third, &mut ctx, (&mut transforms, &parents), None, wu_prone_pose.as_ref())",
+    "pose_rig(&mut body.third, &frame, &events, third, &mut ctx, (&mut transforms, &parents), None)",
     1
   ],
   [
     "engine/nvforever/src/player_body.rs",
     "pose_rig(f, &frame, &events, first, &mut ctx, (&mut transforms, &parents))",
-    "pose_rig(f, &frame, &events, first, &mut ctx, (&mut transforms, &parents), wu_traversal_pose.as_ref().map(|(clip,phase)|(clip,*phase)), None)",
+    "pose_rig(f, &frame, &events, first, &mut ctx, (&mut transforms, &parents), wu_traversal_pose.as_ref().map(|(clip, phase)| (clip, *phase)))",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body/sequence_consumer_tests.rs",
+    "            (&mut transforms, &parents),\n        );",
+    "            (&mut transforms, &parents),\n            None,\n        );",
     1
   ],
   [
@@ -668,8 +674,20 @@
   [
     "engine/nvforever/src/player_body.rs",
     "clips: HashMap::new(),",
-    "clips: HashMap::new(), wu_prone:false,",
+    "clips: HashMap::new(), wu_prone: false,",
     4
+  ],
+  [
+    "engine/nvforever/src/player_body.rs",
+    "            clips: [(ClipKey::PipBoy(false), Some(pip_clip))].into_iter().collect(),",
+    "            clips: [(ClipKey::PipBoy(false), Some(pip_clip))].into_iter().collect(),\n            wu_prone: false,",
+    1
+  ],
+  [
+    "engine/nvforever/src/player_body/sequence_consumer_tests.rs",
+    "        clips,\n        clip_info_by_path: HashMap::new(),",
+    "        clips,\n        wu_prone: false,\n        clip_info_by_path: HashMap::new(),",
+    1
   ],
   [
     "engine/nvforever/src/player_body.rs",
