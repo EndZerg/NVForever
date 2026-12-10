@@ -4479,6 +4479,10 @@ pub(crate) fn fire(
                     debug!("combat: {} fires no projectile", w.edid.as_deref().unwrap_or("?"));
                     continue;
                 };
+                let shot_damage = ShotDamage::at_launch(c.wu_rounds.as_ref(), &w, &chain, false);
+                if shot_damage == ShotDamage::Unresolved {
+                    continue;
+                }
                 // The equipped unit's mods; none for a weapon that is not the equipped
                 // one (the Fists) [design].
                 let mods = if c.equipped.flatten() == Some(id) { c.mods } else { 0 };
@@ -4623,7 +4627,6 @@ pub(crate) fn fire(
                 stats.projectiles += shots.len() as u32;
                 // ShowOff's SetProjectileTracerChanceOverride and SetForceDrawHitscanProjectiles.
                 let (tracer_over, draw_hitscan) = shot_switches(script.as_deref());
-                let shot_damage = ShotDamage::at_launch(c.wu_rounds.as_ref(), &w, &chain, false);
                 for mut p in shots {
                     if p.motion == Motion::Missile && matches!(shot_damage, ShotDamage::Ammo(_)) {
                         p.pass_small_transparent = false;
@@ -6110,6 +6113,13 @@ fn actor_attacks(
             grenade_probe.finish_request(probe_request, 0);
             continue;
         }
+        let shot_damage = w.map_or(ShotDamage::Legacy, |weapon| {
+            ShotDamage::at_launch(c.wu_rounds.as_ref(), weapon, &chain, s.harmless)
+        });
+        if shot_damage == ShotDamage::Unresolved {
+            grenade_probe.finish_request(probe_request, 0);
+            continue;
+        }
         stats.actor_shots += 1;
         let range = projectile.map_or(0.0, |p| p.range);
         let reach = if range > 0.0 { range } else { AIM_REACH };
@@ -6146,9 +6156,6 @@ fn actor_attacks(
             }
         }
         let (tracer_chance, force) = projectile.map_or((0.0, 0.0), |p| (p.tracer_chance, p.impact_force));
-        let shot_damage = w.map_or(ShotDamage::Legacy, |weapon| {
-            ShotDamage::at_launch(c.wu_rounds.as_ref(), weapon, &chain, s.harmless)
-        });
         let by = By { actor: s.shooter, weapon: s.weapon, ammo: chain.ammo, harmless: s.harmless, sure: s.sure, vats: false, sneaking: false };
         let rng = &mut c.rng;
         let mut rand = || rng.next_f32();

@@ -42,3 +42,9 @@
 
 - A prone request times out if the native holster never finishes. Added integrated ECS fixtures for pending entry, cancellation by a script lock, a stalled holster, and lean while moving with the Pip-Boy Glance input mode taking priority.
 - The fixtures supply pose readiness directly. Actual KF compatibility, visible shoulder and muzzle alignment, and live Vault remain playtest gates.
+- Movement checkpoint: `d3eacde17`.
+
+## 2026-12-10 · launch refusal and validation
+
+- Both launch paths refuse a projectile whose live WU classification or ammo profile cannot be resolved. This also keeps an unresolved projectile from reaching native on-impact effects.
+- At the preceding engine revision, 20 native WU tests executed and passed. At the latest root combat revision, 810 unit tests passed with one ignored, 65 combat-rule tests passed, and five settings-layout tests passed. The source integration and 30 standalone WU checks also passed. The final integrated Linux check includes the latest launch refusal and movement fixtures.
