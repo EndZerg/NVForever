@@ -6,7 +6,7 @@ use fnv_combat::attack::{ClipTiming, Cycle, Event, Input, Phase, RoundReload, Ti
 use fnv_combat::damage::{self, Attacker, HitInput, HitPart, NoPerks, Target};
 use fnv_combat::data::{AmmoEffect, ExplosionStats, ProjectileStats, WeaponStats};
 use fnv_combat::melee::NextAttack;
-use fnv_combat::projectile::{blast, swing, swing_reaching, ActorId, CombatWorld, ProjEvent, Projectile, WorldHit};
+use fnv_combat::projectile::{blast, swing, swing_reaching, wu_blast, ActorId, CombatWorld, ProjEvent, Projectile, WorldHit};
 use fnv_combat::shot::{self, Seen};
 use fnv_combat::spread::{self, Kick, Stance};
 use fnv_combat::vec::{self, V3};
@@ -1245,6 +1245,31 @@ fn a_blast_on_the_ground_sees_a_body_its_centre_sunk_in_it() {
     let world = |parts| Scorpion { body: Toy { actors: vec![(7, [100.0, 0.0, 20.0], 20.0)], fence: false, wall: None }, centre: [100.0, 0.0, -5.0], parts };
     assert!(blast(&world(false), &t, &e, [0.0, 0.0, 0.0], None).is_empty());
     assert_eq!(blast(&world(true), &t, &e, [0.0, 0.0, 0.0], None).len(), 1);
+}
+
+#[test]
+fn wu_blast_requires_solid_line_of_sight_and_scales_partial_exposure() {
+    let t = CombatTuning::default();
+    let e = ExplosionStats { flags: vec!["Ignore LOS Check".into()], ..surface_blast() };
+    let center = [0.0, 0.0, 0.0];
+    let scene = |bounds, parts, wall| Scorpion {
+        body: Toy { actors: vec![(7, [100.0, 0.0, 5.0], 20.0)], fence: false, wall },
+        centre: bounds,
+        parts,
+    };
+    let at = [100.0, 0.0, -5.0];
+    let partial = scene(at, true, None);
+    let open = scene([100.0, 0.0, 5.0], true, None);
+    let open_damage = wu_blast(&open, &t, &e, center, None)[0].damage;
+    assert!(close(wu_blast(&partial, &t, &e, center, None)[0].damage, open_damage / 2.0));
+    assert!(wu_blast(&scene(at, false, None), &t, &e, center, None).is_empty());
+    assert!(wu_blast(&scene(at, true, Some(50.0)), &t, &e, center, None).is_empty());
+    assert_eq!(blast(&scene(at, true, Some(50.0)), &t, &e, center, None).len(), 1);
+
+    let edge = |x| BlastSurfaces { actor: [x, 0.0, 0.0], impact_depth: 0.0, planes: vec![] };
+    assert!(close(wu_blast(&edge(0.0), &t, &e, center, None)[0].damage, 150.0));
+    assert!(wu_blast(&edge(e.radius), &t, &e, center, None).is_empty());
+    assert!(wu_blast(&edge(e.radius + 1.0), &t, &e, center, None).is_empty());
 }
 
 /// Synthetic solid half-spaces: a ray starting on or inside one reports a hit at

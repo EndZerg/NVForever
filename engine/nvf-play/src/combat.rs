@@ -117,7 +117,7 @@ use fnv_combat::condition::{self, Wear, Zone};
 use fnv_combat::damage::{self, Attacker, AttackKind, HitInput, HitPart, NoPerks, Target};
 use fnv_combat::melee::{Melee, MeleeEvent, MeleeInput, SwingTiming};
 use fnv_combat::data::AmmoEffect;
-use fnv_combat::projectile::{blast, ActorId, CombatWorld, Motion, ProjEvent, Projectile, WorldHit};
+use fnv_combat::projectile::{blast, wu_blast, ActorId, CombatWorld, Motion, ProjEvent, Projectile, WorldHit};
 use fnv_combat::rng::SplitMix;
 use fnv_combat::shot::Seen;
 use fnv_combat::spread::{self, Kick, Stance};
@@ -2805,6 +2805,21 @@ fn throw_hold_share(held: f32, wind_up: f32, holding: bool) -> f32 {
 fn is_grenade(forms: &fnv_combat::data::CombatForms, weapon: FormId) -> bool {
     forms.weapons.get(&weapon).is_some_and(|w| w.anim_type.as_deref() == Some("Grenade Throw (1 Hand)"))
         && forms.chain(weapon, None).and_then(|ch| ch.projectile).and_then(|p| forms.projectiles.get(&p)).and_then(|p| p.explodes()).and_then(|e| forms.explosions.get(&e)).is_some_and(|e| e.radius > 0.0)
+}
+
+fn wu_grenade_cover(forms: &CombatForms, cause: Option<Cause>) -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("WU_BLAST_COVER").is_some_and(|v| v == "1"))
+        && cause.is_some_and(|c| wu_grenade_record(forms, c.weapon))
+}
+
+fn wu_grenade_record(forms: &CombatForms, weapon: FormId) -> bool {
+    // Restrict the rule to the base-game frag and dynamite (docs/design/vats-mode.md).
+    // The animation type alone also matches several other grenade categories.
+    weapon.0 >> 24 == 0
+        && forms.weapons.get(&weapon).and_then(|w| w.edid.as_deref()).is_some_and(|edid| {
+            edid.eq_ignore_ascii_case("WeapGrenadeFrag") || edid.eq_ignore_ascii_case("WeapNVDynamite")
+        })
 }
 
 /// The default of `iDeathDropWeaponChance`, percent [observed: FalloutNV.esm, 100].
@@ -6981,7 +6996,11 @@ fn fly(
             .and_then(|rt| crate::script::with_world(rt, &mut sim, |rt| rt.game.explosion_placed(id, source_actor, at, x.radius)));
         let hits = {
             let world = view(&mut phys, script.as_deref(), Some(&sim));
-            blast(&world, &c.tuning, &x, at, normal)
+            if wu_grenade_cover(&c.forms, cause) {
+                wu_blast(&world, &c.tuning, &x, at, normal)
+            } else {
+                blast(&world, &c.tuning, &x, at, normal)
+            }
         };
         let always = x.flags.iter().any(|f| f == "Knock Down - Always");
         let by_formula = x.flags.iter().any(|f| f == "Knock Down - By Formula");
@@ -7695,6 +7714,7 @@ mod tests {
     #[test]
     fn wu_ammo_launch_uses_selected_record_and_preserves_other_projectiles() {
         use super::*;
+        use fnv_combat::data::AmmoStats;
         let (pistol, revolver, normal, alternate, list, projectile) =
             (FormId(1), FormId(2), FormId(3), FormId(4), FormId(5), FormId(6));
         let weapon = WeaponStats {
@@ -7727,6 +7747,24 @@ mod tests {
         assert_eq!(ShotDamage::at_launch(Some(&rounds), &energy, &chain, false), ShotDamage::Legacy);
         let explosive = fnv_combat::ShotChain { explosion: Some(FormId(7)), ..chain };
         assert_eq!(ShotDamage::at_launch(Some(&rounds), &weapon, &explosive, false), ShotDamage::Legacy);
+    }
+
+    #[test]
+    fn wu_grenade_scope_uses_only_base_frag_and_dynamite_records() {
+        use super::*;
+        let mut forms = CombatForms::default();
+        for (id, name) in [
+            (FormId(0x10), "WeapGrenadeFrag"),
+            (FormId(0x11), "WeapNVDynamite"),
+            (FormId(0x12), "WeapGrenadePlasma"),
+            (FormId(0x01000010), "WeapGrenadeFrag"),
+        ] {
+            forms.weapons.insert(id, WeaponStats { edid: Some(name.into()), ..Default::default() });
+        }
+        assert!(wu_grenade_record(&forms, FormId(0x10)));
+        assert!(wu_grenade_record(&forms, FormId(0x11)));
+        assert!(!wu_grenade_record(&forms, FormId(0x12)));
+        assert!(!wu_grenade_record(&forms, FormId(0x01000010)));
     }
 
     #[test]

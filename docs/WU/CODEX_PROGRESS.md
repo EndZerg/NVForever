@@ -13,3 +13,10 @@
 - Added native rebindable Q/E lean and C prone/rise rows. New profiles use F Activate, X Auto Move and middle mouse Toggle View. Older profiles migrate the original stock trio only when the replacement keys are free. Custom bindings take precedence over a conflicting WU action. Pip-Boy Glance keeps its independent Q/E controls.
 - An admissible prone request can wait for the real holster animation. Context changes and a second press cancel pending entry. The existing real collider and animation readiness checks still gate entry. The precise cause of the earlier in-game refusal remains unconfirmed.
 - Source preflight applied the existing integration to a clean exported branch. Eight stance tests, six movement math tests, two local staging tests, and the native test for blocked rise passed. The combined Linux engine and control test checks are in progress. Still pending are live view/body/muzzle alignment, crouch and vault regressions, and save/load, control-lock and collision validation with the player's assets.
+- Movement checkpoint: `18929dec7`.
+
+## 2026-12-10 · frag and dynamite cover
+
+- Added the opt-in `WU_BLAST_COVER=1` rule for those two base-game weapons. Actor blast damage uses 150 nominal HP, zero at the configured radius, and scales by exposed body points. Covered actors are excluded before the native damage event. Other explosion categories and damage to destructible objects follow their original paths.
+- `cargo test --locked -p fnv-combat -p nvf-settings-layout` passed 184 tests, including open, partial, fully blocked, radius edge and legacy ignore-LOS shots in a deterministic scene. Engine record-selection tests and the combined type check are pending.
+- Next, integrate a provisional manual Focus mode through native time-scale ownership. The projectile penetration loop, complete health and ammo record reconciliation, combined Windows build, and playtest are still open.

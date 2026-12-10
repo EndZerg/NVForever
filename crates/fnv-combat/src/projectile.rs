@@ -594,7 +594,20 @@ const BLAST_LIFT: f32 = 16.0;
 /// did it no harm: the centre of its bounds lay past the radius, or out of sight under
 /// the ground the line from the blast ran along (the owner, 2026-10-27) [design].
 pub fn blast(world: &dyn CombatWorld, t: &CombatTuning, e: &ExplosionStats, center: V3, contact_normal: Option<V3>) -> Vec<BlastHit> {
+    blast_hits(world, t, e, center, contact_normal, false)
+}
+
+/// WU's frag and dynamite blasts use the authored radius with linear falloff
+/// to zero. Solid cover attenuates damage by the exposed share of the body.
+pub fn wu_blast(world: &dyn CombatWorld, t: &CombatTuning, e: &ExplosionStats, center: V3, contact_normal: Option<V3>) -> Vec<BlastHit> {
+    blast_hits(world, t, e, center, contact_normal, true)
+}
+
+fn blast_hits(world: &dyn CombatWorld, t: &CombatTuning, e: &ExplosionStats, center: V3, contact_normal: Option<V3>, wu_cover: bool) -> Vec<BlastHit> {
     let los = !e.flags.iter().any(|f| f == "Ignore LOS Check");
+    if wu_cover && (!e.radius.is_finite() || e.radius <= 0.0) {
+        return Vec::new();
+    }
     // Clear only a known contact, by the same bounded distance as a bouncing shot.
     // The physical centre still controls radius, falloff and push [design: combat-rules.md section 11].
     let origin = contact_normal.filter(|n| n.iter().all(|v| v.is_finite())).and_then(|n| {
@@ -611,11 +624,18 @@ pub fn blast(world: &dyn CombatWorld, t: &CombatTuning, e: &ExplosionStats, cent
     let mut out = Vec::new();
     for (a, at) in world.blast_targets_near(center, e.radius) {
         let points: Vec<V3> = std::iter::once(at).chain(world.aim_points(a)).collect();
-        if los && !points.iter().any(|&p| origins.iter().any(|&o| seen(o, p))) {
+        let visible = |p| origins.iter().any(|&o| seen(o, p));
+        if !wu_cover && los && !points.iter().any(|&p| visible(p)) {
             continue;
         }
         let d = points.iter().map(|&p| vec::len(vec::sub(p, center))).fold(f32::INFINITY, f32::min).min(e.radius);
-        let damage = explosion_damage(t, e.damage, e.radius, d);
+        let damage = if wu_cover {
+            let exposed = points.iter().filter(|&&p| vec::len(vec::sub(p, center)) < e.radius && visible(p)).count();
+            let share = exposed as f32 / points.len() as f32;
+            150.0 * (1.0 - d / e.radius) * share
+        } else {
+            explosion_damage(t, e.damage, e.radius, d)
+        };
         if damage <= 0.0 {
             continue;
         }

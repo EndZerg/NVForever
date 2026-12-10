@@ -38,3 +38,13 @@ Approved scope 2026-12-10. Combined delivery with the fixes to package 01. Prese
 
 ## Implementation checkpoint — ammunition-owned core
 - Added a standalone pure game-damage module, immutable per-round snapshot type, explicit EDID-to-profile parser with duplicate/invalid checks, missing-record report, pellet split and zero-floor DT/DR math. Added native `Damage` adapter with no firearm weapon/skill/level/perk/critical/sneak/condition damage modifiers. Synthetic test fixtures are not balance values. The native engine already carries actual ammo identity in projectile `By.ammo`; the next integration must resolve the snapshot at launch and carry it to every hit path. No runtime switch or fallback to WEAP damage is introduced by this checkpoint. Exact HP table is not recovered (the caliber ratings were only 1–10), and numerical penetration mapping is provisional. No build/test execution yet.
+
+## Experimental frag and dynamite cover
+
+`WU_BLAST_COVER=1` selects the shared native cover calculation for actor hits from
+the base game's frag grenade and dynamite. The nominal damage at the center is
+150 HP. It falls to zero at the blast radius and scales by the share of body
+samples visible through solid cover. The normal script, armor, and limb handling
+still runs on reached actors. Use `WU_EQUAL_DAMAGE=1` when testing without the
+difficulty damage multipliers. This switch leaves other explosion records and
+damage to destructible objects on their existing paths.
