@@ -20,3 +20,10 @@
 - Added the opt-in `WU_BLAST_COVER=1` rule for those two base-game weapons. Actor blast damage uses 150 nominal HP, zero at the configured radius, and scales by exposed body points. Covered actors are excluded before the native damage event. Other explosion categories and damage to destructible objects follow their original paths.
 - `cargo test --locked -p fnv-combat -p nvf-settings-layout` passed 184 tests, including open, partial, fully blocked, radius edge and legacy ignore-LOS shots in a deterministic scene. Engine record-selection tests and the combined type check are pending.
 - Next, integrate a provisional manual Focus mode through native time-scale ownership. The projectile penetration loop, complete health and ammo record reconciliation, combined Windows build, and playtest are still open.
+- Blast checkpoint: `0c9820286`.
+
+## 2026-12-10 · manual Focus
+
+- Added opt-in `WU_FOCUS` with explicit world scale, active duration, and recovery duration. The VATS binding toggles a session Focus meter outside the targeting and AP-spending paths. Uses the native VATS time-scale hook and cancels on blocked input, pause, death or travel.
+- Two standalone Focus state tests passed. The combined Linux `cargo check --locked -p nvforever` passed with Focus integrated. The native test-target check exposed a missing combat fixture field and old activation helper references. Those corrections are being verified separately.
+- Remaining Focus verification includes native binding behavior and in-game operation. Exact costs, gameplay tuning and HUD acceptance remain open.

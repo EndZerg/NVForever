@@ -48,3 +48,13 @@ samples visible through solid cover. The normal script, armor, and limb handling
 still runs on reached actors. Use `WU_EQUAL_DAMAGE=1` when testing without the
 difficulty damage multipliers. This switch leaves other explosion records and
 damage to destructible objects on their existing paths.
+
+## Provisional manual Focus
+
+Set `WU_FOCUS` to three comma-separated numbers for an experimental playtest.
+They specify the world time scale (strictly between 0 and 1), real seconds
+of Bullet Time starting with full Focus, and real seconds to recharge from
+empty. The existing rebindable VATS control toggles Bullet Time without
+selecting targets or consuming AP. Focus recovers during ordinary gameplay.
+Menus, script locks, death and travel cancel the active effect. Focus is
+session state and its values require tuning and acceptance.

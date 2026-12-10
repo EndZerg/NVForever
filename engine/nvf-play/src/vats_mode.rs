@@ -381,6 +381,8 @@ pub struct VatsStats {
 #[derive(Resource, Default)]
 pub struct VatsMode {
     pub phase: Phase,
+    wu_focus: Option<wu_focus::Focus>,
+    wu_focus_input_allowed: bool,
     queue: MarkQueue,
     spots: Vec<Spot>,
     run: Option<Run>,
@@ -945,7 +947,7 @@ impl VatsMode {
             (Phase::Marking, _) if self.style == VatsStyle::Classic => self.classic.scale,
             (Phase::Marking, Some(t)) => time_scale_at((self.now - t) as f32),
             (Phase::Firing, _) => FIRE_SCALE,
-            _ => 1.0,
+            _ => self.wu_focus.as_ref().map_or(1.0, wu_focus::Focus::scale),
         }
     }
 
@@ -1207,8 +1209,13 @@ fn read_keys(
     mut tiles: Option<ResMut<crate::tiles::vats_menu::VatsTiles>>,
     menu_key: Option<ResMut<crate::flashlight::MenuKeyHold>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    (paused, seat): (Option<Res<crate::pause::Paused>>, Option<Res<crate::furniture::PlayerSeat>>),
 ) {
     let playing = *state.get() == PlayState::Playing && !input.suppressed();
+    vats.wu_focus_input_allowed = playing && !input.held(Control::Vats)
+        && !paused.as_deref().is_some_and(|p| p.0)
+        && !seat.as_deref().is_some_and(|s| s.hold.is_some())
+        && !control.cinematic && !control.scene_cam && !control.wheel && control.talk_camera == 0.0;
     SHIFT_HELD.store(input.keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]), std::sync::atomic::Ordering::Relaxed);
     if vats.phase == Phase::Off {
         vats.aimed_before = control.aiming;
@@ -1369,7 +1376,7 @@ fn read_keys(
     } else {
         vats.block_at = None;
     }
-    if vats.phase == Phase::Off && vats.keys.toggle && !control.weapon_out && !locks.fighting {
+    if vats.wu_focus.is_none() && vats.phase == Phase::Off && vats.keys.toggle && !control.weapon_out && !locks.fighting {
         control.weapon_out = true;
         vats.drew_weapon = true;
         vats.phase = Phase::Drawing;
@@ -1456,6 +1463,18 @@ fn update(
     // A conversation (a forced greeting too) or a script's menu, caught before the state
     // follows it (§11.8).
     let held = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.in_menu());
+    if let Some(focus) = v.wu_focus.as_mut() {
+        let pressed = std::mem::take(&mut keys.toggle);
+        let active = focus.active();
+        let allowed = playing && v.wu_focus_input_allowed && !dead && !held && !locks.any()
+            && script.as_deref().is_some_and(|s| s.rt.is_some()) && phys.player.is_some()
+            && !kill_cam.as_deref().is_some_and(|k| k.active());
+        focus.tick(real.delta_secs_f64(), pressed, allowed, phys.travel_serial);
+        if allowed && (pressed || active != focus.active()) {
+            let mode = if focus.active() { "Bullet Time" } else { "Focus" };
+            hud.show(format!("{mode} {:.0}%", focus.percent()));
+        }
+    }
     let Some(combat) = combat else { return };
     // Left without firing, the classic style gives the view back (vats-classic.md §5).
     // It turns back as it turned onto the target, in real time, while the field of view
@@ -3535,11 +3554,21 @@ pub struct VatsUpdate;
 
 pub struct VatsModePlugin;
 
+mod wu_focus;
+
 impl Plugin for VatsModePlugin {
     fn build(&self, app: &mut App) {
         classic::register(app);
         touch::install(app);
-        app.init_resource::<VatsMode>()
+        app.init_resource::<VatsMode>();
+        if let Some(config) = std::env::var_os("WU_FOCUS") {
+            let focus = config.to_str().and_then(wu_focus::Focus::parse);
+            if focus.is_none() {
+                warn!("WU_FOCUS: expected world scale (between 0 and 1), duration, and recovery seconds");
+            }
+            app.world_mut().resource_mut::<VatsMode>().wu_focus = focus;
+        }
+        app
             .add_systems(Startup, spawn_marks)
             .add_systems(Update, read_keys.after(PlaySet::Input).after(crate::control::enforce_locks).after(crate::player::encumbered_walks).before(PlaySet::Physics))
             .add_systems(Update, update.in_set(PlaySet::Activation).in_set(VatsUpdate).before(crate::combat::fire))
@@ -3567,6 +3596,26 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn wu_focus_keeps_the_vats_binding_from_drawing_or_selecting() {
+        use crate::{bindings::InputDevice, pad::device::tests::control_button};
+        let focus = wu_focus::Focus::parse("0.5,2,4").unwrap();
+        let device = InputDevice::KeyboardMouse;
+        let (mut app, pad) = menu_key_app(device, VatsMode { wu_focus: Some(focus), ..Default::default() });
+        control_button(&mut app, pad, device, Control::Vats, true);
+        app.update();
+        assert!(!app.world().resource::<PlayerControl>().weapon_out);
+        let mut mode = app.world_mut().resource_mut::<VatsMode>();
+        assert_eq!(mode.phase, Phase::Off);
+        assert!(mode.keys.toggle && mode.wu_focus_input_allowed);
+        assert_eq!(mode.time_scale(), 1.0);
+        mode.wu_focus.as_mut().unwrap().tick(0.1, true, true, 0);
+        assert_eq!(mode.time_scale(), 0.5);
+        assert!(!mode.holds_input());
+        assert!(mode.marked().is_empty());
+        assert_eq!(mode.reserved(), 0.0);
+    }
 
     #[test]
     fn the_head_is_the_part_with_perception_condition() {
