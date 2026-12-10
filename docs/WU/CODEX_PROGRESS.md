@@ -55,3 +55,9 @@
 
 - Added optional exact actor/weapon pairs that scale only native spread. Player shots and the player crosshair share the same calculation, and the NPC firing loop uses the same profile. No progression, rewards or numerical defaults are assigned. The canonical native ammo implementation is now the sole implementation in the combined engine build.
 - Targeted `cargo test --locked -p fnv-game --lib wu_` passed four tests. Combined engine verification for this checkpoint is pending.
+- Specialization checkpoint: `70de582ab`. The updated root suites passed 811 unit tests and 184 synthetic integration tests. One test was ignored in each run.
+
+## 2026-12-10 · combined Windows package workflow
+
+- The gated workflow now checks movement, ammo, health, projectile passage, cover and native WU engine regressions before the Windows release build. It stages a single Packages 01+02 test artifact with the executable, config, setup notes and source SHA. The trigger file has not changed and no package was generated.
+- The checkout has no licensed Fallout: New Vegas Data or locally staged animation inputs. Required in-game acceptance remains open. Approved production AMMO and actor/race mappings and final tuning are also outstanding. The advanced AI and companion work remains gated on a validated package as specified in `AGENTS.md`.

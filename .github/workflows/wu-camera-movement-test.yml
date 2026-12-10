@@ -1,4 +1,4 @@
-name: WU Camera and Movement - combined Windows test
+name: WU Packages 01 and 02 - combined Windows test
 on:
   push:
     branches: [wu-dev]
@@ -51,6 +51,11 @@ jobs:
           ./wu-bodycam-tests
       - name: Native prone collision regression
         run: cargo test --locked -p fnv-phys --lib wu_horizontal_collider_refuses_to_rise_under_low_ceiling
+      - name: Native WU combat and health regressions
+        run: |
+          cargo test --locked -p fnv-combat --lib wu_ammo
+          cargo test --locked -p fnv-combat --test rules wu_
+          cargo test --locked -p fnv-game --lib wu_
   build:
     needs: verify
     runs-on: windows-latest
@@ -68,6 +73,9 @@ jobs:
       - name: Type-check exact combined Windows source
         working-directory: engine
         run: cargo check --release --locked -p nvforever
+      - name: Test native WU engine paths
+        working-directory: engine
+        run: cargo test --release --locked -p nvf-play --lib --features test-support,report-test-support,test-fixtures,dev-aids wu_
       - name: Build combined Windows executable
         working-directory: engine
         run: cargo build --release --locked -p nvforever
@@ -79,12 +87,13 @@ jobs:
           Copy-Item LICENSE,LEGAL.md dist/engine/
           Copy-Item tools/wu/bodycam-v02.ini dist/module/Config/WastelandUnfiltered/bodycam.ini
           Copy-Item tools/wu/stage_movement_assets.py dist/Support/
+          Copy-Item docs/WU/COMBAT_WEAPONS_SCOPE.md dist/Support/
           Copy-Item tools/wu/CAMERA_MOVEMENT_TEST_README.md dist/README.md
           $env:GITHUB_SHA | Set-Content dist/SOURCE_COMMIT.txt
           Compress-Archive -Path dist/module/* -DestinationPath dist/WU-Camera-Movement-MO2.zip -Force
           Remove-Item dist/module -Recurse -Force
       - uses: actions/upload-artifact@v7
         with:
-          name: WU-Camera-Movement-Test-Windows
+          name: WU-Package-01-02-Test-Windows
           path: dist/
           if-no-files-found: error

@@ -1,4 +1,4 @@
-# Wasteland Unfiltered — Camera & Movement combined test candidate
+# Wasteland Unfiltered — Packages 01 and 02 combined Windows test candidate
 
 Not a stable release. Singleplayer first. Keep the known-good Bodycam v0.2 executable and MO2 module as a fallback; back up saves and use a separate test profile. The executable is built from the commit in SOURCE_COMMIT.txt.
 
@@ -13,6 +13,8 @@ Not a stable release. Singleplayer first. Keep the known-good Bodycam v0.2 execu
 
 4. In the native WU features section enable the experimental movement features individually. Defaults retain the accepted v0.2 camera settings. Use C for prone, hold Q/E for lean, and use Num8 for first-person holstered vaulting. Lean and prone are rebindable under Controls › Movement. C waits for the weapon to be holstered before entering prone. Activate defaults to F, Auto Move to X, and middle mouse toggles the view. Review bindings when testing with an existing INI.
 
+5. To test combat, set the requested WU environment variables before launching NVForever or MO2. The table formats and switches are in `Support/COMBAT_WEAPONS_SCOPE.md`. Use the approved tables for the test profile's load order. Each combat feature is experimental and opts in separately. The package does not supply final ammo, health or specialization tables.
+
 ## In-game acceptance checklist
 - Compare standing hipfire, free aim, recoil, ADS, scope, sprint, third person and default Bodycam behavior against v0.2 with experimental features off.
 - Enable crouch tuning and verify stability and movement noise.
@@ -21,6 +23,7 @@ Not a stable release. Singleplayer first. Keep the known-good Bodycam v0.2 execu
 - Vault in first person with holstered weapon: low supported obstacles; higher ledges must be refused, blocked landings, cancellation, animations, normal jump/fall/swim preserved.
 - Check equipment weight effects and native AP, leg injuries, Power Armor generic and per-suit profiles, preset management, reset/persistence, FPS and combined behavior.
 - Record logs and specific repro steps for failures.
+- Verify identical ammo in different guns, ammo changes and NPC fire, armor that stops shots, projectile passage across NPCs and solid cover, frag/dynamite cover and distance, protected and scripted health, and Focus cancellation without target selection or AP cost.
 
 ## Known limits
 The KF files must be staged locally. Weapon support is capability-gated per weapon and pose; true ADS needs valid sights and clearance. Not all weapons or scope models are supported. Climbing is removed; the low mantle clip is retained for Vault only. Traversal remains first-person holstered. Advanced sprint traversal is not enabled. Exact historical balance values could not be recovered; movement values are configurable provisional tuning. Automated checks do not prove animation appearance, in-game behavior or save compatibility. Do not treat this candidate as accepted until playtested.
