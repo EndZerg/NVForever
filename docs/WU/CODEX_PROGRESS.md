@@ -75,9 +75,10 @@
 ## Native input readiness
 
 - The application camera suite exposed a missing-input panic when registering the movement bridge in a camera-only scene. The bridge now resets its stance controller when native input is unavailable, as it does when the player or physics resources are unavailable. All six `player_body::movement_camera_tests::` tests passed with the correction.
-- The broader application debug run also exposed debug assertions in Bevy's rendering paths used by aerial fog, physical IBL and TAA. These rendering sources are unchanged from the starting branch. The repository's documented test profile is `--release`. The full application debug rerun and native `nvf-play` WU retest are in progress.
+- The broader application debug run reproduced six debug assertions in Bevy's rendering paths used by aerial fog, physical IBL and TAA. These rendering sources are unchanged from the starting branch. Stopped the debug rerun after isolating the assertions and started the documented release-profile test command, `cargo test --release --locked -p nvforever --lib`.
 
 ## Combined Windows candidate for gameplay verification
 
 - At `ea22747f8`, all 25 native `nvf-play` WU tests and all 57 parent player-body tests passed on Linux. Movement preflight and the Ubuntu combat job passed on GitHub Actions. The combined Windows check and the full Linux application suite in the release profile are running.
 - The user will perform gameplay acceptance after receiving the files. Requested one Packages 01+02 Windows test artifact through `tools/wu/PACKAGE_TEST_REQUEST`. The artifact workflow runs the automated gates on its exact source before building and uploading. Game files and third-party animation assets remain local to the player's installation. Production combat tables and balance acceptance are pending.
+- Candidate source `d86c7d1c4` passed the package workflow's Linux verification and combined Windows type check. The [candidate workflow](https://github.com/EndZerg/NVForever/actions/runs/48593643864) is running the native Windows WU tests before the executable build. The next verification is the uploaded ZIP, including the executable, module, instructions and source SHA.
