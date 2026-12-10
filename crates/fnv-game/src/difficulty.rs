@@ -118,6 +118,17 @@ impl Difficulty {
     }
 }
 
+// Explicit development opt-in; independent of ammo coverage. The legacy
+// difficulty and XP behavior is preserved when disabled.
+fn wu_equal_damage_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("WU_EQUAL_DAMAGE").ok().as_deref() == Some("1"))
+}
+
+fn wu_damage_multiplier(original: f64, enabled: bool) -> f64 {
+    if enabled { 1.0 } else { original }
+}
+
 impl Game<'_> {
     /// Level `d`'s three multipliers, whichever level is chosen: the damage the player deals
     /// (`fDiffMultHPByPC<level>`), takes (`fDiffMultHPToPC<level>`) and the kill XP
@@ -137,13 +148,13 @@ impl Game<'_> {
     /// `fDiffMultHPByPC<level>` (Custom: its own): the damage the player deals is
     /// multiplied by it.
     pub fn damage_by_player_mult(&self) -> f64 {
-        self.difficulty_multipliers(self.difficulty).dealt
+        wu_damage_multiplier(self.difficulty_multipliers(self.difficulty).dealt, wu_equal_damage_enabled())
     }
 
     /// `fDiffMultHPToPC<level>` (Custom: its own): the damage the player takes is
     /// multiplied by it.
     pub fn damage_to_player_mult(&self) -> f64 {
-        self.difficulty_multipliers(self.difficulty).taken
+        wu_damage_multiplier(self.difficulty_multipliers(self.difficulty).taken, wu_equal_damage_enabled())
     }
 
     /// `fDiffMultXP<level>` (Custom: its own): kill XP is multiplied by it.
@@ -195,6 +206,14 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wu_equal_damage_preserves_legacy_when_disabled() {
+        for original in BY_PC.into_iter().chain(TO_PC).chain([CUSTOM_MIN, CUSTOM_MAX]) {
+            assert_eq!(wu_damage_multiplier(original, true), 1.0);
+            assert_eq!(wu_damage_multiplier(original, false), original);
+        }
+    }
 
     #[test]
     fn levels_by_code_and_suffix() {
