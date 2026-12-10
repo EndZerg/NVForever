@@ -217,12 +217,13 @@ fn observe(
     intent: Option<Res<MoveIntent>>,
     locks: Option<Res<ControlLocks>>,
     (seat,driven,noclip,toddler,wu): (Option<Res<PlayerSeat>>,Option<Res<ViewDriven>>,Option<Res<NoClip>>,Option<Res<PlayerToddler>>,Option<Res<WuMovement>>),
-    input:ControlInput,
+    input: Option<ControlInput>,
     cursor:Query<&CursorOptions,With<PrimaryWindow>>,
     time:Res<Time>,
 ) {
-    let (Some(p),Some(c))=(phys.as_deref_mut(),control.as_deref_mut()) else {
-        *native=NativeStance::default(); return
+    let (Some(p), Some(c), Some(input)) = (phys.as_deref_mut(), control.as_deref_mut(), input) else {
+        *native = NativeStance::default();
+        return;
     };
     if native.travel_serial!=Some(p.travel_serial) {
         native.cancel_traversal();
