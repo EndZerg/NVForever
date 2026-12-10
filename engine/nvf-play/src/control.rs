@@ -1286,6 +1286,16 @@ mod tests {
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
     }
 
+    fn tap_pov(app: &mut App) {
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Middle);
+        app.update();
+        let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        buttons.clear();
+        buttons.release(MouseButton::Middle);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear();
+    }
+
     fn control(app: &App) -> PlayerControl {
         *app.world().resource::<PlayerControl>()
     }
@@ -1368,7 +1378,7 @@ mod tests {
         assert!(control(&app).sneak);
         tap(&mut app, KeyCode::CapsLock);
         assert!(!control(&app).always_run);
-        tap(&mut app, KeyCode::KeyQ);
+        tap(&mut app, KeyCode::KeyX);
         assert!(control(&app).auto_move);
         // Ready Item draws; a tap with the weapon out does not put it away.
         tap(&mut app, KeyCode::KeyR);
@@ -1376,7 +1386,7 @@ mod tests {
         tap(&mut app, KeyCode::KeyR);
         assert!(control(&app).weapon_out && control(&app).ready_held.is_none());
         // Toggle POV tapped without moving the mouse switches the view.
-        tap(&mut app, KeyCode::KeyF);
+        tap_pov(&mut app);
         assert_eq!(control(&app).pov, Pov::Third);
     }
 
@@ -1541,8 +1551,8 @@ mod tests {
         // DisablePlayerControls with no parameters: movement, Pip-Boy, fighting, POV.
         let mut app = locked_app(ControlLocks::from_flags([true, true, true, true, false, false, false]));
         tap(&mut app, KeyCode::KeyR);
-        tap(&mut app, KeyCode::KeyF);
-        tap(&mut app, KeyCode::KeyQ);
+        tap_pov(&mut app);
+        tap(&mut app, KeyCode::KeyX);
         let c = control(&app);
         assert!(!c.weapon_out && c.pov == Pov::First && !c.auto_move);
         // Sneaking is still the player's.
@@ -1568,7 +1578,7 @@ mod tests {
     fn a_lock_puts_the_weapon_away_and_the_view_inside() {
         let mut app = locked_app(ControlLocks::default());
         tap(&mut app, KeyCode::KeyR);
-        tap(&mut app, KeyCode::KeyF);
+        tap_pov(&mut app);
         assert!(control(&app).weapon_out && control(&app).pov == Pov::Third);
         *app.world_mut().resource_mut::<ControlLocks>() = ControlLocks { fighting: true, pov: true, ..Default::default() };
         app.update();

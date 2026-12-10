@@ -1132,6 +1132,10 @@ below cover them all.
   Shift whether Sprint is on or off; a key bound to Sprint that another control has is
   swapped as for any two controls (`sprint` under NVF Features › Gameplay below; #3000, the
   maintainer's decision on #3002).
+- WU movement adds Lean Left (Q), Lean Right (E), and Prone / Rise (C) under Movement.
+  Activate defaults to F, Auto Move to X, and Toggle View to middle mouse. Q and E
+  still page through Pip-Boy Glance. Existing custom assignments are retained and a
+  conflicting WU binding stays inactive until reassigned.
 
 ### A control (controller)
 
@@ -1948,7 +1952,7 @@ graphics preset leaves the switch off. Enhanced turns it on.
   is down again. The pointer, clicks, drags and the wheel are the pages'; the arrows, Enter,
   Backspace, F1 to F3, R and X are theirs too (Left and Right step the page's own tabs); Q and
   E change the page, STATS, ITEMS, DATA, round: the Controls tab's Glance Previous Page and Next Page, which act only while it is up, so they may share a key with
-  a game control (Q is Auto Move and E Activate by default, idle meanwhile); two glance
+  a game control (Q and E are WU lean by default, idle meanwhile); two glance
   controls cannot share one. It opens on the page last shown. Esc or the glance key puts
   it down; Tab makes it the full Pip-Boy (the game pauses). Fast travelling puts
   it down so the travel plays as it does outside the Pip-Boy; using an aid item, equipping,

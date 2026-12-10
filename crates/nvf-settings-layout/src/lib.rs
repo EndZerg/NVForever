@@ -222,6 +222,9 @@ pub const SECTIONS: &[Section] = &[
             "controls:bind:Auto Move",
             // NVForever's own, greyed while its NVF Features switch is off (#3000).
             "controls:bind:Sprint",
+            "controls:bind:WU Lean Left",
+            "controls:bind:WU Lean Right",
+            "controls:bind:WU Prone",
         ],
     ),
     // The controller's split holds (`controls:padbind:`, nvf-play `bindings::SPLITS`) stand

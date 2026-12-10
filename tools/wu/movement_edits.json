@@ -338,7 +338,7 @@
   [
     "docs/settings-reference.md",
     "## NVF Features › World Interaction",
-    "### `wu-lean`: Lean (experimental)\n\n- Hold Num 4 or Num 6 while stationary; off by default. Requires active Bodycam and Directional Shooting.\n\n## NVF Features › World Interaction",
+    "### `wu-lean`: Lean (experimental)\n\n- Hold the Lean Left or Lean Right control (Q or E by default); off by default. Requires active Bodycam and Directional Shooting.\n\n## NVF Features › World Interaction",
     1
   ],
   [
@@ -566,7 +566,7 @@
   [
     "docs/settings-reference.md",
     "## NVF Features › World Interaction",
-    "### `wu-prone`: Prone crawl (experimental)\n\n- Num 2 with weapon holstered; requires staged compatible full-body KF clips. Off by default.\n\n### `wu-crawl-pace`: Prone crawl pace\n\n- Provisional 45% of native sneaking/walking gait.\n\n### `wu-traversal`: Vault (experimental)\n\n- Num 8 with weapon holstered in first person. Broad fixed ledges only. Off by default.\n\n### `wu-movement-noise`: Movement noise (experimental)\n\n- Native detection movement contribution; off by default.\n\n### `wu-crouch-noise`: Crouch movement noise\n\n- Provisional 65% of native crouched movement noise.\n\n### `wu-sprint-noise`: Sprint movement noise\n\n- Provisional 140% of native full-sprint movement noise.\n\n## NVF Features › World Interaction",
+    "### `wu-prone`: Prone crawl (experimental)\n\n- Use Prone / Rise (C by default); entry waits for the weapon to be holstered and requires staged compatible full-body KF clips. Off by default.\n\n### `wu-crawl-pace`: Prone crawl pace\n\n- Provisional 45% of native sneaking/walking gait.\n\n### `wu-traversal`: Vault (experimental)\n\n- Num 8 with weapon holstered in first person. Broad fixed ledges only. Off by default.\n\n### `wu-movement-noise`: Movement noise (experimental)\n\n- Native detection movement contribution; off by default.\n\n### `wu-crouch-noise`: Crouch movement noise\n\n- Provisional 65% of native crouched movement noise.\n\n### `wu-sprint-noise`: Sprint movement noise\n\n- Provisional 140% of native full-sprint movement noise.\n\n## NVF Features › World Interaction",
     1
   ],
   [

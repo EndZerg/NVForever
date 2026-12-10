@@ -228,11 +228,11 @@ fn visual(app: &mut App, form_id: u32, at: [f32; 3]) -> Entity {
     app.world_mut().spawn((RefVisual(form_id), aabb, gt, InheritedVisibility::VISIBLE, Visibility::Inherited)).id()
 }
 
-fn press_e(app: &mut App) {
-    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
+fn press_activate(app: &mut App) {
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyF);
     app.update();
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-    keys.release(KeyCode::KeyE);
+    keys.release(KeyCode::KeyF);
     keys.clear();
 }
 
@@ -336,12 +336,12 @@ fn the_key_plays_the_unlock_sound() {
     let mut app = scene(&[(SAFE_REF, 50.0)]);
     app.world_mut().resource_mut::<SimState>().world.add_item(FormId::PLAYER_REF, FormId(KEY), 1).unwrap();
     app.update();
-    press_e(&mut app);
+    press_activate(&mut app);
     let sounds = drain::<crate::ui_sounds::UiSound>(&mut app);
     assert_eq!(sounds.iter().map(|s| (s.menu, s.event)).collect::<Vec<_>>(), vec![(crate::ui_sounds::UiMenu::Lockpick, crate::ui_sounds::UiEvent::Unlocked)]);
     assert_eq!(drain::<OpenContainer>(&mut app).iter().map(|m| m.container).collect::<Vec<_>>(), vec![SAFE_REF]);
     // Opened again, it is no longer locked: no sound.
-    press_e(&mut app);
+    press_activate(&mut app);
     assert!(drain::<crate::ui_sounds::UiSound>(&mut app).is_empty());
 }
 
@@ -354,7 +354,7 @@ fn take_an_item_by_its_bounds_then_open_the_chest_behind_it() {
     assert_eq!(target(&app), Some((STIM_REF, Source::Bounds)));
     let d = app.world().resource::<Target>().0.as_ref().unwrap().distance;
     assert!((d - 58.0).abs() < 1e-3, "{d}");
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(drain::<RefChanged>(&mut app).iter().map(|m| m.form_id).collect::<Vec<_>>(), vec![STIM_REF]);
     assert_eq!(app.world().get::<Visibility>(stim), Some(&Visibility::Hidden));
     let sim = app.world().resource::<SimState>();
@@ -363,7 +363,7 @@ fn take_an_item_by_its_bounds_then_open_the_chest_behind_it() {
     // Taken: the chest (by its collision, the player's capsule ignored) is next.
     app.update();
     assert_eq!(target(&app), Some((CHEST_REF, Source::Collision)));
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(drain::<OpenContainer>(&mut app).iter().map(|m| m.container).collect::<Vec<_>>(), vec![CHEST_REF]);
     // The stimpak's cell streams in again: its new render entity starts hidden.
     let again = visual(&mut app, STIM_REF, [60.0, 0.0, 100.0]);
@@ -392,7 +392,7 @@ fn a_door_sends_travel_and_a_locked_chest_to_the_lockpicking_menu() {
     let mut app = scene(&[(DOOR_REF, 50.0)]);
     app.update();
     assert_eq!(target(&app), Some((DOOR_REF, Source::Collision)));
-    press_e(&mut app);
+    press_activate(&mut app);
     let t: Vec<Travel> = drain::<TravelRequest>(&mut app).into_iter().map(|r| r.0).collect();
     assert_eq!(t.len(), 1);
     assert_eq!((t[0].interior, t[0].feet, t[0].heading_deg), (Some(CELL_INT), [10.0, 20.0, 30.0], 90.0));
@@ -400,7 +400,7 @@ fn a_door_sends_travel_and_a_locked_chest_to_the_lockpicking_menu() {
     assert_eq!((p.cell, p.pos), (Some(FormId(CELL_INT)), [10.0, 20.0, 30.0]));
 
     let mut app = scene(&[(SAFE_REF, 50.0)]);
-    press_e(&mut app);
+    press_activate(&mut app);
     assert!(drain::<OpenContainer>(&mut app).is_empty());
     // Without its key: the lockpicking menu is asked for (it opens or says why not).
     let asked: Vec<u32> = drain::<crate::lockpick::OpenLockpick>(&mut app).into_iter().map(|o| o.reference).collect();
@@ -410,7 +410,7 @@ fn a_door_sends_travel_and_a_locked_chest_to_the_lockpicking_menu() {
 #[test]
 fn no_target_no_activation() {
     let mut app = scene(&[]);
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(target(&app), None);
     assert!(drain::<RefChanged>(&mut app).is_empty());
     assert!(app.world().resource::<SimState>().world.peek(FormId::PLAYER_REF).is_none(), "nothing materialised");
@@ -439,7 +439,7 @@ fn a_dropped_item_is_targeted_by_its_collision_and_taken_back() {
     app.update();
     assert_eq!(target(&app), Some((dropped, Source::Collision)));
     assert_eq!(app.world().resource::<Target>().0.as_ref().unwrap().action, Action::Take { count: 2 });
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(drain::<RefChanged>(&mut app).iter().map(|m| m.form_id).collect::<Vec<_>>(), vec![dropped]);
     let d = play_data(index());
     let mut phys = app.world_mut().remove_resource::<PhysState>().unwrap();
@@ -458,7 +458,7 @@ fn activating_furniture_asks_to_use_it_and_says_nothing() {
     app.update();
     assert_eq!(target(&app), Some((CHAIR_REF, Source::Collision)));
     assert_eq!(describe(app.world().resource::<SimState>(), index(), CHAIR_REF), Some(("Chair".into(), Action::Activate)));
-    press_e(&mut app);
+    press_activate(&mut app);
     let asked = drain::<crate::furniture::UseFurniture>(&mut app);
     assert_eq!(asked.iter().map(|m| m.reference).collect::<Vec<_>>(), vec![CHAIR_REF]);
     // No "nothing happens" line, and nothing else was activated.
@@ -477,14 +477,14 @@ fn e_on_a_chest_opens_the_container_menu_and_it_stays_open() {
     crate::menu::add_open_and_keys(&mut app, (find_target, activate).chain());
     app.update();
     assert_eq!(target(&app), Some((CHEST_REF, Source::Collision)));
-    press_e(&mut app);
+    press_activate(&mut app);
     let open = |app: &App| app.world().resource::<crate::menu::ActiveMenu>().0.as_ref().map(|m| m.mode);
     assert_eq!(open(&app), Some(crate::menu::model::Mode::Container(FormId(CHEST_REF))));
     app.update();
     assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Menu);
     assert!(open(&app).is_some(), "the menu stays open after the press that opened it");
     // The next press of E closes it.
-    press_e(&mut app);
+    press_activate(&mut app);
     app.update();
     assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Playing);
 }
@@ -509,8 +509,8 @@ fn switching_cancels_a_holdable_activate_tap_before_it_can_take_the_item() {
         on: fnv_phys::GripOn::Ref(STIM_REF), at: [60.0, 0.0, 100.0], distance: 60.0,
     });
     let pad = app.world_mut().spawn(Gamepad::default()).id();
-    let e = KeyboardInput { key_code: KeyCode::KeyE, logical_key: Key::Character("e".into()), state: ButtonState::Pressed, text: None, repeat: false, window: Entity::PLACEHOLDER };
-    app.world_mut().write_message(e.clone());
+    let f = KeyboardInput { key_code: KeyCode::KeyF, logical_key: Key::Character("f".into()), state: ButtonState::Pressed, text: None, repeat: false, window: Entity::PLACEHOLDER };
+    app.world_mut().write_message(f.clone());
     app.update();
     assert!(app.world().resource::<GrabState>().tap.is_some());
     app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, GamepadButton::North, 1.0)));
@@ -520,9 +520,9 @@ fn switching_cancels_a_holdable_activate_tap_before_it_can_take_the_item() {
     assert_eq!(app.world().resource::<Bindings>().device, InputDevice::Controller);
     assert!(app.world().resource::<GrabState>().tap.is_none());
     assert!(drain::<RefChanged>(&mut app).is_empty());
-    app.world_mut().write_message(KeyboardInput { state: ButtonState::Released, ..e });
+    app.world_mut().write_message(KeyboardInput { state: ButtonState::Released, ..f });
     app.update();
-    assert!(app.world().resource::<ButtonInput<KeyCode>>().just_released(KeyCode::KeyE));
+    assert!(app.world().resource::<ButtonInput<KeyCode>>().just_released(KeyCode::KeyF));
     assert!(drain::<RefChanged>(&mut app).is_empty());
     assert_eq!(app.world().resource::<SimState>().world.peek(FormId::PLAYER_REF).and_then(|r| r.inventory.as_ref()).map_or(0, |i| i.count(FormId(STIMPAK))), 0);
 }

@@ -43,13 +43,14 @@ fn pov_frame(app: &mut App, millis: u64, dx: f32) {
 }
 
 #[test]
-fn toggle_pov_quick_f_and_middle_mouse_taps_with_motion_switch_both_ways() {
+fn toggle_pov_quick_key_and_middle_mouse_taps_with_motion_switch_both_ways() {
     let buttons: [fn(&mut App, bool); 2] = [
         |app, down| pov_button(app, KeyCode::KeyF, down),
         |app, down| pov_button(app, MouseButton::Middle, down),
     ];
     for button in buttons {
         let mut app = pov_app();
+        crate::bindings::rebind(app.world_mut(), Control::TogglePov, crate::bindings::Input::Key(KeyCode::KeyF));
         for (before, after) in [(Pov::First, Pov::Third), (Pov::Third, Pov::First)] {
             let heading = app.world().resource::<Player>().heading;
             button(&mut app, true);

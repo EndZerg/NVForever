@@ -23,6 +23,7 @@ pub struct NativeStance {
     pub prone_pose_context_ok: bool,
     pub prone_weapon_ready: Option<u32>,
     pub prone_holstered: bool,
+    prone_entry_requested: bool,
     pub prone_exit_requested: bool,
     pub prone_settle:f32,
     prone_return_sneak: bool,
@@ -232,6 +233,7 @@ fn observe(
         native.prone_pose_context_ok=false;
         native.prone_weapon_ready=None;
         native.prone_holstered=false;
+        native.prone_entry_requested=false;
         native.prone_exit_requested=false;
         native.prone_settle=0.0;
         native.travel_serial=Some(p.travel_serial);
@@ -240,8 +242,10 @@ fn observe(
     // obstructed player stays prone until actual standing clearance is available.
     let prone=p.player.as_ref().is_some_and(PhysWorld::wu_is_prone);
     native.prone_settle=(native.prone_settle-time.delta_secs().clamp(0.0,0.25)).max(0.0);
-    let prone_toggle=key(&input,KeyCode::Numpad2)&&input.keys.just_pressed(KeyCode::Numpad2)
-        && !input.suppressed()&&!input.controller()&&crate::player::look_input_on(&cursor,false);
+    let prone_pressed = input.just_pressed(Control::WuProne);
+    let prone_conflict = input.bindings.wu_binding_conflicts(Control::WuProne);
+    let prone_toggle = prone_pressed && !prone_conflict && !input.controller()
+        && crate::player::look_input_on(&cursor, false);
     let prone_allowed=wu.as_deref().is_some_and(|w|w.prone_enabled&&w.armor_id.is_none())
         &&state.as_deref().is_some_and(|s|*s.get()==PlayState::Playing)
         &&native.prone_view_ok&&!c.cinematic&&!c.scene_cam&&!c.wheel
@@ -251,9 +255,18 @@ fn observe(
         &&!driven.as_deref().is_some_and(|d|d.0)&&!noclip.as_deref().is_some_and(|n|n.0)
         &&!toddler.as_deref().is_some_and(|t|t.active)
         &&p.player.as_ref().is_some_and(|ch|ch.grounded&&!ch.swimming);
+    if prone || !prone_allowed || native.traversing() || input.suppressed()
+        || input.controller() || !crate::player::look_input_on(&cursor,false) {
+        native.prone_entry_requested = false;
+    } else if prone_toggle {
+        native.prone_entry_requested = !native.prone_entry_requested;
+        if native.prone_entry_requested && (c.weapon_out || !native.prone_holstered) {
+            info!("WU prone: waiting for the native holster animation");
+        }
+    }
     // Report only a deliberate key edge, never every frame. This separates
     // input admission, animation readiness, control state and physical clearance.
-    if input.keys.just_pressed(KeyCode::Numpad2) {
+    if prone_pressed {
         info!("WU prone request: admitted_input={} allowed={} active={} clips={:05b} pose_context={} holstered={} weapon_out={} aiming={} trigger={} reload={} enabled={} armor={} playing={} grounded={} swimming={} locks={} suppressed={} controller={} key_conflict={}",
             prone_toggle,prone_allowed,prone,native.prone_clip_mask,native.prone_pose_context_ok,
             native.prone_holstered,c.weapon_out,c.aiming,c.trigger,c.reload,
@@ -261,7 +274,7 @@ fn observe(
             state.as_deref().is_some_and(|s|*s.get()==PlayState::Playing),
             p.player.as_ref().is_some_and(|ch|ch.grounded),p.player.as_ref().is_some_and(|ch|ch.swimming),
             locks.as_deref().is_some_and(|l|l.any()),input.suppressed(),input.controller(),
-            GAME_CONTROLS.iter().any(|(ctl,_,_)|input.bindings.get(*ctl).key==Some(KeyCode::Numpad2)));
+            prone_conflict);
     }
     if prone {
         if prone_toggle||!prone_allowed {native.prone_exit_requested=true;}
@@ -292,8 +305,13 @@ fn observe(
             native.body_height=p.player.as_ref().map(|ch|ch.params.height);
             return
         }
-    } else if prone_toggle&&prone_allowed&&!native.traversing() && native.prone_holstered && !c.weapon_out && !c.aiming && !c.trigger && !c.reload {
-        if let (Some(pl),Some(ch))=(player.as_deref(),p.player.as_mut()) {
+    } else if native.prone_entry_requested {
+        c.weapon_out = false;
+        c.aiming = false;
+        c.trigger = false;
+        c.reload = false;
+        if let (true, Some(pl), Some(ch)) = (native.prone_holstered, player.as_deref(), p.player.as_mut()) {
+            native.prone_entry_requested = false;
             if p.world.wu_set_prone(ch,Some(pl.heading)) {
                 native.prone_return_sneak=c.sneak;
                 native.prone_exit_requested=false;
@@ -335,7 +353,8 @@ fn observe(
     if !live || swimming || locked {native.cancel_traversal();native.controller.reset();}
     native.controller.sync_native(crouched);
     let ctx=native.context;
-    let requested=(i32::from(key(&input,KeyCode::Numpad6))-i32::from(key(&input,KeyCode::Numpad4))) as f32;
+    let lean = |ctl| input.pressed(ctl) && !input.bindings.wu_binding_conflicts(ctl);
+    let requested = (i32::from(lean(Control::WuLeanRight)) - i32::from(lean(Control::WuLeanLeft))) as f32;
     let mut left=0.0;let mut right=0.0;
     if ctx.live&&ctx.grounded&&!ctx.swimming&&!ctx.locked&&ctx.lean_animation {
         if let Some(pl)=player.as_deref().filter(|_|h>0.0) {

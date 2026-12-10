@@ -108,6 +108,9 @@ pub enum Control {
     /// glance is up and are Q and E there, [`Control::in_glance`]).
     GlancePagePrev,
     GlancePageNext,
+    WuLeanLeft,
+    WuLeanRight,
+    WuProne,
     // The Tweaks tab's keys (`crate::tweaks`, docs/design/tweaks.md): none bound unless
     // the player binds them.
     /// Holster the weapon at once (Stewie's Tweaks iHolsterWeaponKey).
@@ -189,22 +192,22 @@ pub enum Control {
 /// maintainer's decision on #3002]; Photo Mode unbound, no key and no controller button,
 /// until the player binds it under Controls, Actions (the pause menu's Photo Mode entry
 /// opens it meanwhile) [design, #3634: the maintainer's decision].
-pub const GAME_CONTROLS: [(Control, &str, u32); 67] = [
+pub const GAME_CONTROLS: [(Control, &str, u32); 70] = [
 
     (Control::Forward, "Forward", 0x0011FF13),
     (Control::Back, "Back", 0x001FFF14),
     (Control::SlideLeft, "Slide Left", 0x001EFF17),
     (Control::SlideRight, "Slide Right", 0x0020FF16),
     (Control::Use, "Use", 0x00FF0011),
-    (Control::Activate, "Activate", 0x0012FF0A),
+    (Control::Activate, "Activate", 0x0021FF0A),
     (Control::Block, "Block", 0x00380110),
     (Control::ReadyItem, "Ready Item", 0x0013FF0C),
     (Control::CrouchSneak, "Crouch/Sneak", 0x001DFF08),
     (Control::Run, "Run", 0x002AFFFF),
     (Control::AlwaysRun, "Always Run", 0x003AFFFF),
-    (Control::AutoMove, "Auto Move", 0x0010FFFF),
+    (Control::AutoMove, "Auto Move", 0x002DFFFF),
     (Control::Jump, "Jump", 0x0039FF0D),
-    (Control::TogglePov, "Toggle POV", 0x0021020F),
+    (Control::TogglePov, "Toggle POV", 0x00FF020F),
     (Control::MenuMode, "Menu Mode", 0x000FFF0B),
     (Control::Rest, "Rest", 0x0014FF07),
     (Control::Vats, "Vats", 0x002FFF0E),
@@ -226,6 +229,9 @@ pub const GAME_CONTROLS: [(Control, &str, u32); 67] = [
     // Q and E, in the glance's input mode only (`Control::in_glance`).
     (Control::GlancePagePrev, "Glance Previous Page", 0x0010FFFF),
     (Control::GlancePageNext, "Glance Next Page", 0x0012FFFF),
+    (Control::WuLeanLeft, "WU Lean Left", 0x0010FFFF),
+    (Control::WuLeanRight, "WU Lean Right", 0x0012FFFF),
+    (Control::WuProne, "WU Prone", 0x002EFFFF),
     (Control::HolsterWeapon, "Holster Weapon", 0xFFFFFFFF),
     (Control::ToggleLight, "Toggle Light", 0xFFFFFFFF),
     (Control::ToggleCrosshair, "Toggle Crosshair", 0xFFFFFFFF),
@@ -266,7 +272,7 @@ pub const GAME_CONTROLS: [(Control, &str, u32); 67] = [
 /// Where the Tweaks tab's keys start in [`GAME_CONTROLS`]: none is bound unless the
 /// player binds it (`crate::tweaks`), but the console's and the screenshot's at the end
 /// ([`BOUND_EXTRA_CONTROLS`]), bound by default.
-pub const TWEAK_CONTROLS: usize = 34;
+pub const TWEAK_CONTROLS: usize = 37;
 
 /// The controls after the Tweaks tab's that are bound by default: the console and the
 /// screenshot ([`Control::Console`], [`Control::Screenshot`]).
@@ -349,6 +355,9 @@ pub const SPLITS: [(Control, &str, Option<Control>); 5] = [
 /// The split controls with no key of their own: controller rows only, never written to
 /// `[Controls]` (the keyboard keeps the built-in holds).
 pub const PAD_ONLY: [Control; 3] = [Control::OrbitCamera, Control::WeaponWheel, Control::ActivateGrab];
+
+/// The WU movement controls use keyboard and mouse bindings.
+pub const WU_MOVEMENT_CONTROLS: [Control; 3] = [Control::WuLeanLeft, Control::WuLeanRight, Control::WuProne];
 
 /// The split controls, whose controller row stands beside its original control on the
 /// Controls tab (`controls:padbind:` in the layout table) rather than with the Tweaks
@@ -740,6 +749,13 @@ impl Bindings {
         swapped
     }
 
+    pub(crate) fn wu_binding_conflicts(&self, control: Control) -> bool {
+        let w = self.get(control);
+        self.all().any(|(other, bind)| other != control && !other.in_glance()
+            && (w.key.is_some_and(|key| bind.key == Some(key))
+                || w.mouse.is_some_and(|mouse| bind.mouse == Some(mouse))))
+    }
+
     /// Every control's binding, in the INI's order.
     pub fn all(&self) -> impl Iterator<Item = (Control, Binding)> + '_ {
         GAME_CONTROLS.iter().map(|&(c, _, _)| (c, self.get(c)))
@@ -807,6 +823,9 @@ pub fn label(c: Control) -> &'static str {
         PhotoMode => "Photo Mode",
         GlancePagePrev => "Glance: Previous Page",
         GlancePageNext => "Glance: Next Page",
+        WuLeanLeft => "Lean Left",
+        WuLeanRight => "Lean Right",
+        WuProne => "Prone / Rise",
         HolsterWeapon => "Holster Weapon",
         ToggleLight => "Pip-Boy Light",
         ToggleCrosshair => "Show/Hide Crosshair",
@@ -1058,6 +1077,31 @@ pub fn read_controls(text: &str, b: &mut Bindings, bad: &mut Vec<String>) -> (us
             }
             Ok(_) => {}
             Err(e) => bad.push(format!("{name}={v} ({e})")),
+        }
+    }
+    // Older WU profiles stored the original defaults before these three rows existed.
+    // Move the original trio only if the entire trio still matches and the new keys
+    // are free. Hand-edited layouts keep all their existing keys.
+    let old_defaults = [
+        (Control::Activate, Binding::from_ini(0x0012FF0A)),
+        (Control::AutoMove, Binding::from_ini(0x0010FFFF)),
+        (Control::TogglePov, Binding::from_ini(0x0021020F)),
+    ];
+    let already_configured = WU_MOVEMENT_CONTROLS.iter().any(|&c| ini_get(text, SECTION, Bindings::name(c)).is_some());
+    if !already_configured && old_defaults.iter().all(|&(c, old)| b.get(c) == old)
+        && !b.all().any(|(c, bind)| !c.in_glance() && c != Control::TogglePov
+            && matches!(bind.key, Some(KeyCode::KeyF | KeyCode::KeyX)))
+    {
+        for (c, _) in old_defaults {
+            let code = GAME_CONTROLS.iter().find(|row| row.0 == c).expect("known control").2;
+            let new = Binding::from_ini(code);
+            changed.push(format!("{} {} -> {}", Bindings::name(c), b.get(c).text(), new.text()));
+            b.set(c, new);
+        }
+    }
+    for c in WU_MOVEMENT_CONTROLS {
+        if b.wu_binding_conflicts(c) {
+            bad.push(format!("{} conflicts with another gameplay binding", Bindings::name(c)));
         }
     }
     let switch = |section: &str, key: &str, at: &mut bool, found: &mut usize, changed: &mut Vec<String>, bad: &mut Vec<String>| {
@@ -2297,10 +2341,14 @@ mod tests {
         assert_eq!(b.get(Control::Forward), Binding { key: Some(KeyCode::KeyW), mouse: None });
         assert_eq!(b.get(Control::Use), Binding { key: None, mouse: Some(MouseButton::Left) });
         assert_eq!(b.get(Control::Block), Binding { key: Some(KeyCode::AltLeft), mouse: Some(MouseButton::Right) });
-        assert_eq!(b.get(Control::TogglePov), Binding { key: Some(KeyCode::KeyF), mouse: Some(MouseButton::Middle) });
+        assert_eq!(b.get(Control::TogglePov), Binding { key: None, mouse: Some(MouseButton::Middle) });
         assert_eq!(b.get(Control::CrouchSneak).key, Some(KeyCode::ControlLeft));
         assert_eq!(b.get(Control::AlwaysRun).key, Some(KeyCode::CapsLock));
-        assert_eq!(b.get(Control::AutoMove).key, Some(KeyCode::KeyQ));
+        assert_eq!(b.get(Control::AutoMove).key, Some(KeyCode::KeyX));
+        assert_eq!(b.get(Control::Activate).key, Some(KeyCode::KeyF));
+        assert_eq!(b.get(Control::WuLeanLeft).key, Some(KeyCode::KeyQ));
+        assert_eq!(b.get(Control::WuLeanRight).key, Some(KeyCode::KeyE));
+        assert_eq!(b.get(Control::WuProne).key, Some(KeyCode::KeyC));
         assert_eq!(b.get(Control::MenuMode).key, Some(KeyCode::Tab));
         assert_eq!(b.get(Control::AmmoSwap).key, Some(KeyCode::Digit2));
         assert_eq!(b.get(Control::QuickLoad).key, Some(KeyCode::F9));
@@ -2368,26 +2416,26 @@ mod tests {
         assert_eq!(b.get(Control::Activate).key, jump);
     }
 
-    /// The glance's tab keys are Q and E in its own input mode: the game controls on Q and E
-    /// (Auto Move, Activate) keep them, and rebinding one side never takes the other's.
+    /// Rebinding the glance's tab keys leaves the gameplay bindings alone.
     #[test]
     fn the_glance_controls_share_keys_with_the_game_but_not_with_each_other() {
         let mut b = Bindings::game_defaults();
         assert_eq!((b.get(Control::GlancePagePrev).key, b.get(Control::GlancePageNext).key), (Some(KeyCode::KeyQ), Some(KeyCode::KeyE)));
-        assert_eq!((b.get(Control::AutoMove).key, b.get(Control::Activate).key), (Some(KeyCode::KeyQ), Some(KeyCode::KeyE)), "the game keeps its keys");
+        assert_eq!((b.get(Control::WuLeanLeft).key, b.get(Control::WuLeanRight).key), (Some(KeyCode::KeyQ), Some(KeyCode::KeyE)));
+        assert!(!b.wu_binding_conflicts(Control::WuLeanLeft) && !b.wu_binding_conflicts(Control::WuLeanRight));
         assert!(Control::GlancePagePrev.in_glance() && !Control::Activate.in_glance());
         // A game control taking the glance's key leaves the glance's alone, and the other way.
-        assert_eq!(b.rebind(Control::Jump, Input::Key(KeyCode::KeyE)), [Control::Activate], "the game's own swap");
+        assert_eq!(b.rebind(Control::Jump, Input::Key(KeyCode::KeyE)), [Control::WuLeanRight], "the game's own swap");
         assert_eq!(b.get(Control::GlancePageNext).key, Some(KeyCode::KeyE));
         let mut b = Bindings::game_defaults();
         assert!(b.rebind(Control::GlancePageNext, Input::Key(KeyCode::KeyG)).is_empty());
-        assert_eq!((b.get(Control::GlancePageNext).key, b.get(Control::Activate).key), (Some(KeyCode::KeyG), Some(KeyCode::KeyE)));
+        assert_eq!((b.get(Control::GlancePageNext).key, b.get(Control::WuLeanRight).key), (Some(KeyCode::KeyG), Some(KeyCode::KeyE)));
         // Two glance controls never share: the Controls tab's swap, also with duplicates allowed.
         for dup in [false, true] {
             let mut b = Bindings::game_defaults();
             b.allow_duplicates = dup;
             assert_eq!(b.rebind(Control::GlancePagePrev, Input::Key(KeyCode::KeyE)), [Control::GlancePageNext], "duplicates {dup}");
-            assert_eq!((b.get(Control::GlancePagePrev).key, b.get(Control::GlancePageNext).key, b.get(Control::Activate).key), (Some(KeyCode::KeyE), Some(KeyCode::KeyQ), Some(KeyCode::KeyE)));
+            assert_eq!((b.get(Control::GlancePagePrev).key, b.get(Control::GlancePageNext).key, b.get(Control::WuLeanRight).key), (Some(KeyCode::KeyE), Some(KeyCode::KeyQ), Some(KeyCode::KeyE)));
         }
         assert_eq!(Bindings::by_name("Glance Previous Page"), Some(Control::GlancePagePrev));
         assert!(with_controls("", &b).contains("Glance Next Page="));
@@ -2397,6 +2445,27 @@ mod tests {
         b.set_pad(Control::Jump, Some(p));
         assert!(b.rebind_pad(Control::GlancePageNext, p).is_empty());
         assert_eq!(b.pad(Control::Jump), Some(p));
+    }
+
+    #[test]
+    fn wu_defaults_migrate_stock_controls_but_keep_custom_bindings() {
+        let old = "[Controls]\nActivate=E\nAuto Move=Q\nToggle POV=F, Middle Mouse\n";
+        let mut b = Bindings::game_defaults();
+        let mut bad = Vec::new();
+        read_controls(old, &mut b, &mut bad);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(b.get(Control::Activate).key, Some(KeyCode::KeyF));
+        assert_eq!(b.get(Control::AutoMove).key, Some(KeyCode::KeyX));
+        assert_eq!(b.get(Control::TogglePov).mouse, Some(MouseButton::Middle));
+
+        let mut b = Bindings::game_defaults();
+        let mut bad = Vec::new();
+        read_controls("[Controls]\nActivate=C\nAuto Move=K\nWU Lean Left=None\n", &mut b, &mut bad);
+        assert_eq!(b.get(Control::Activate).key, Some(KeyCode::KeyC));
+        assert_eq!(b.get(Control::AutoMove).key, Some(KeyCode::KeyK));
+        assert_eq!(b.get(Control::WuLeanLeft).key, None);
+        assert!(b.wu_binding_conflicts(Control::WuProne));
+        assert_eq!(bad, ["WU Prone conflicts with another gameplay binding"]);
     }
 
     #[test]
@@ -2477,11 +2546,11 @@ Rumble=1"), "{text}");
         assert_eq!(app.world().resource::<Bindings>().get(Control::Jump).key, Some(KeyCode::KeyJ));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("[Controls]\nJump=J\nForward=W\n") && text.contains("Path=F:\\FNV"), "{text}");
-        rebind(app.world_mut(), Control::Activate, Input::Key(KeyCode::KeyF));
+        rebind(app.world_mut(), Control::Activate, Input::Key(KeyCode::KeyE));
         let app = start();
         let b = app.world().resource::<Bindings>();
-        assert_eq!(b.get(Control::Activate).key, Some(KeyCode::KeyF));
-        assert_eq!(b.get(Control::TogglePov).key, Some(KeyCode::KeyE), "the swap is kept too");
+        assert_eq!(b.get(Control::Activate).key, Some(KeyCode::KeyE));
+        assert_eq!(b.get(Control::WuLeanRight).key, Some(KeyCode::KeyF), "the swap is kept too");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

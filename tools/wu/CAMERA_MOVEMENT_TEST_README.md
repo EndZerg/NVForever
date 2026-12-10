@@ -11,7 +11,7 @@ Not a stable release. Singleplayer first. Keep the known-good Bodycam v0.2 execu
 
    Substitute your actual directories. The output must not already exist. Enable WU Movement Assets in MO2. Do not enable the original NVSE DLLs, scripts or globally overriding animation folders for this test. No third-party KF bytes are distributed in this artifact.
 
-4. In the native WU features section enable the experimental movement features individually. Defaults retain the accepted v0.2 camera settings. Use Num2 for prone (enter holstered), Num4/Num6 for lean, Num8 for first-person holstered traversal; check the current binding descriptions in settings.
+4. In the native WU features section enable the experimental movement features individually. Defaults retain the accepted v0.2 camera settings. Use C for prone, hold Q/E for lean, and use Num8 for first-person holstered vaulting. Lean and prone are rebindable under Controls › Movement. C waits for the weapon to be holstered before entering prone. Activate defaults to F, Auto Move to X, and middle mouse toggles the view. Review bindings when testing with an existing INI.
 
 ## In-game acceptance checklist
 - Compare standing hipfire, free aim, recoil, ADS, scope, sprint, third person and default Bodycam behavior against v0.2 with experimental features off.

@@ -203,7 +203,10 @@ impl ControlRow {
 /// Control `c` has a row with `device`: every control, but the controller's split holds
 /// with no key (`crate::bindings::PAD_ONLY`) with the keyboard and mouse.
 fn has_row(c: Control, device: InputDevice) -> bool {
-    device == InputDevice::Controller || !crate::bindings::PAD_ONLY.contains(&c)
+    match device {
+        InputDevice::KeyboardMouse => !crate::bindings::PAD_ONLY.contains(&c),
+        InputDevice::Controller => !crate::bindings::WU_MOVEMENT_CONTROLS.contains(&c),
+    }
 }
 
 /// A line of the settings page the keys can choose: a registered setting, one of the
@@ -1154,7 +1157,7 @@ mod tests {
         let pad = c(InputDevice::Controller);
         assert_eq!(pad[..9], ["[Input]", "device", "button-style", "automatic-input", "rumble", "hold-time", "double-tap", "combo-window", ""]);
         assert!(pad.iter().any(|n| n == "padbind:Jump"));
-        assert_eq!(pad.iter().filter(|n| n.starts_with("padbind:")).count(), GAME_CONTROLS.len(), "every control once with a controller");
+        assert_eq!(pad.iter().filter(|n| n.starts_with("padbind:")).count(), GAME_CONTROLS.len() - crate::bindings::WU_MOVEMENT_CONTROLS.len(), "every controller action once");
         // The split holds stand beside their original controls with a controller.
         let at = |n: &str| pad.iter().position(|x| x == n).unwrap();
         assert!(at("padbind:Toggle Light") > at("padbind:Menu Mode") && at("padbind:Toggle Light") < at("[Hotkeys]"));
