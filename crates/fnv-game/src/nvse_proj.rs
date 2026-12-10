@@ -63,6 +63,12 @@ impl Game<'_> {
     /// A shot was fired: its temporary reference of the PROJ base `proj` at `at`, in the
     /// shooter's cell; `None` when none could be placed.
     pub fn projectile_fired(&mut self, proj: FormId, source: FormId, weapon: FormId, damage: f32, at: [f32; 3]) -> Option<FormId> {
+        let ammo = if crate::functions::items::equipped_weapon(self, source) == Some(weapon) { self.ammo_in_use(source) } else { None };
+        self.projectile_fired_with_ammo(proj, source, weapon, damage, at, ammo)
+    }
+
+    /// Register the actual AMMO chosen by the engine before notifying scripts.
+    pub fn projectile_fired_with_ammo(&mut self, proj: FormId, source: FormId, weapon: FormId, damage: f32, at: [f32; 3], ammo: Option<FormId>) -> Option<FormId> {
         let cell = self.cell_of(source).or_else(|| self.cell_of(FormId::PLAYER_REF));
         let r = self.world.place(proj, cell, at, [0.0; 3], 1).ok()?;
         // Not drawn or collided as a dropped item: the shot's flying model is the engine's
@@ -70,7 +76,6 @@ impl Game<'_> {
         if let Ok(st) = self.world.get(r) {
             st.shot = true;
         }
-        let ammo = if crate::functions::items::equipped_weapon(self, source) == Some(weapon) { self.ammo_in_use(source) } else { None };
         self.gaps.projs.shots.insert(r, Shot { source, weapon, damage, speed_mult: 1.0, age: 0.0, travelled: 0.0, left: None, impact: None, ammo });
         // NPC shots and scripted FireWeapon shots enter `fnv-game` here rather than
         // through `Game::weapon_fired`; same-frame deduplication prevents double-firing

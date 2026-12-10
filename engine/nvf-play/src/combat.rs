@@ -1153,7 +1153,58 @@ pub struct VatsBlast {
 /// that bounces and rolls beside its mark still counts as coming].
 pub const VATS_FLY_OFF: f32 = 384.0;
 
+/// The WU policy decision belongs to the projectile, even while a hitscan hit is pending.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ShotDamage {
+    Legacy,
+    Ammo(damage::wu_ammo::ResolvedRound),
+    Unresolved,
+}
+
+impl ShotDamage {
+    fn at_launch(
+        rounds: Option<&std::collections::BTreeMap<FormId, damage::wu_ammo::AmmoProfile>>,
+        weapon: &WeaponStats,
+        chain: &fnv_combat::ShotChain,
+        harmless: bool,
+    ) -> Self {
+        use fnv_game::actor_values::{BIG_GUNS, GUNS};
+        let Some(rounds) = rounds else { return Self::Legacy };
+        let skill = weapon.skill.as_deref().and_then(fnv_game::functions::av_by_name);
+        if harmless || chain.explosion.is_some() {
+            return Self::Legacy;
+        }
+        match skill {
+            Some(GUNS | BIG_GUNS) => {}
+            // The authored weapon skill separates other weapon categories.
+            Some(_) => return Self::Legacy,
+            None if chain.ammo.is_none() && weapon.ammo.is_none() => return Self::Legacy,
+            None => {
+                warn!("WU ammo: weapon {} has no supported skill classification", chain.weapon);
+                return Self::Unresolved;
+            }
+        }
+        if let Some(round) = chain.ammo.and_then(|id| rounds.get(&id))
+            .and_then(|profile| damage::wu_ammo::ResolvedRound::new(*profile, chain.projectiles_per_shot).ok())
+        {
+            Self::Ammo(round)
+        } else {
+            warn!("WU ammo: weapon {} fired without a valid profile for {:?}", chain.weapon, chain.ammo);
+            Self::Unresolved
+        }
+    }
+
+    fn base_for_script(self, legacy: impl FnOnce() -> f32) -> f32 {
+        match self {
+            Self::Legacy => legacy(),
+            Self::Ammo(round) => round.damage_per_projectile(),
+            Self::Unresolved => 0.0,
+        }
+    }
+}
+
 struct Flying {
+    damage: ShotDamage,
     p: Projectile,
     /// The point VATS mode sent it at, for an explosive of the player's ([`VatsBlast`]),
     /// the nearest it has been to it, and whether it was told that it flies off.
@@ -1191,6 +1242,7 @@ struct Flying {
 
 /// A hit waiting for its delivery time (hitscan: distance ÷ speed).
 struct Pending {
+    damage: ShotDamage,
     due: f32,
     actor: Option<ActorId>,
     /// The body part hit (step C8).
@@ -3006,8 +3058,8 @@ fn sync_player_anim_events(
     });
 }
 
-// Read once per world initialization. AMMO identity and pellet count already
-// travel with Flying/Pending, so weapon swaps cannot change this lookup.
+// Validate the authored table against the loaded AMMO records once per world.
+// Each launch copies its profile and projectile count into the shot.
 fn load_wu_rounds(forms: &CombatForms, path: &std::ffi::OsStr)
     -> Option<std::collections::BTreeMap<FormId, damage::wu_ammo::AmmoProfile>> {
     let source = match std::fs::read_to_string(std::path::Path::new(path)) {
@@ -4499,6 +4551,7 @@ pub(crate) fn fire(
                 stats.projectiles += shots.len() as u32;
                 // ShowOff's SetProjectileTracerChanceOverride and SetForceDrawHitscanProjectiles.
                 let (tracer_over, draw_hitscan) = shot_switches(script.as_deref());
+                let shot_damage = ShotDamage::at_launch(c.wu_rounds.as_ref(), &w, &chain, false);
                 for p in shots {
                     let roll = c.rng.next_f32() < tracer_chance;
                     let rolled = tracer_over.map_or(roll, |o| o && tracer_chance > 0.0) || c.tracer_hold.is_some();
@@ -4509,9 +4562,9 @@ pub(crate) fn fire(
                     let dir = vec::normalize(p.vel);
                     c.next_visual += 1;
                     let from_muzzle = anim.muzzle.is_some() && leaving.seen.at(leaving.origin, 0.0) != eye;
-                    let by = By { actor: FormId::PLAYER_REF, weapon: id, ammo: c.ammo, harmless: false, sure: None, vats: vats_shot.is_some(), sneaking: control.sneak };
+                    let by = By { actor: FormId::PLAYER_REF, weapon: id, ammo: chain.ammo, harmless: false, sure: None, vats: vats_shot.is_some(), sneaking: control.sneak };
                     let vats_aim = vats_shot.filter(|_| p.explosion.is_some() && !p.mine);
-                    c.flying.push(Flying { p, vats_aim, nearest: f32::INFINITY, told_off: false, id: c.next_visual, proj, shown, dir, from_muzzle, origin: leaving.origin, seen: leaving.seen, tracer, projectiles_per_shot: chain.projectiles_per_shot, force, by, rref: None, registered: false, speed_mult: 1.0, ended_at: None, gassed: Vec::new(), proj_zones_hit: Vec::new() });
+                    c.flying.push(Flying { p, damage: shot_damage, vats_aim, nearest: f32::INFINITY, told_off: false, id: c.next_visual, proj, shown, dir, from_muzzle, origin: leaving.origin, seen: leaving.seen, tracer, projectiles_per_shot: chain.projectiles_per_shot, force, by, rref: None, registered: false, speed_mult: 1.0, ended_at: None, gassed: Vec::new(), proj_zones_hit: Vec::new() });
                 }
                 let seen_from = leaving.seen.at(leaving.origin, 0.0);
                 // The flash itself is the renderer's (`ShotFired`); the test aid marks
@@ -6004,7 +6057,10 @@ fn actor_attacks(
             }
         }
         let (tracer_chance, force) = projectile.map_or((0.0, 0.0), |p| (p.tracer_chance, p.impact_force));
-        let by = By { actor: s.shooter, weapon: s.weapon, ammo, harmless: s.harmless, sure: s.sure, vats: false, sneaking: false };
+        let shot_damage = c.forms.weapons.get(&s.weapon).map_or(ShotDamage::Legacy, |weapon| {
+            ShotDamage::at_launch(c.wu_rounds.as_ref(), weapon, &chain, s.harmless)
+        });
+        let by = By { actor: s.shooter, weapon: s.weapon, ammo: chain.ammo, harmless: s.harmless, sure: s.sure, vats: false, sneaking: false };
         let rng = &mut c.rng;
         let mut rand = || rng.next_f32();
         let mut ps = projectile.map_or_else(Vec::new, |p| shot::fire_projectile(p, &chain, leaving.origin, leaving.aim, s.cone, Some(own), gravity, &c.tuning, &mut rand));
@@ -6027,7 +6083,7 @@ fn actor_attacks(
             let tracer = rolled || (shown && instant(&p));
             let dir = vec::normalize(p.vel);
             c.next_visual += 1;
-            c.flying.push(Flying { p, vats_aim: None, nearest: f32::INFINITY, told_off: false, id: c.next_visual, proj, shown, dir, from_muzzle: s.muzzle.is_some(), origin: leaving.origin, seen: leaving.seen, tracer, projectiles_per_shot: chain.projectiles_per_shot, force, by, rref: None, registered: false, speed_mult: 1.0, ended_at: None, gassed: Vec::new(), proj_zones_hit: Vec::new() });
+            c.flying.push(Flying { p, damage: shot_damage, vats_aim: None, nearest: f32::INFINITY, told_off: false, id: c.next_visual, proj, shown, dir, from_muzzle: s.muzzle.is_some(), origin: leaving.origin, seen: leaving.seen, tracer, projectiles_per_shot: chain.projectiles_per_shot, force, by, rref: None, registered: false, speed_mult: 1.0, ended_at: None, gassed: Vec::new(), proj_zones_hit: Vec::new() });
             if let Some(flying) = c.flying.last() {
                 grenade_probe.accepted(probe_request, s, &flying.p, flying.proj, flying.id);
                 if let Some(probe) = launch_probe.as_deref_mut() { probe.inserted(s, scripted, flying, &sim.world); }
@@ -6420,8 +6476,12 @@ fn fly(
             for f in flying.iter_mut() {
                 if !f.registered {
                     f.registered = true;
-                    let damage = forms.weapons.get(&f.by.weapon).map_or(0.0, |w| w.base_damage as f32);
-                    f.rref = rt.game.projectile_fired(f.proj, f.by.actor, f.by.weapon, damage, f.p.pos);
+                    let damage = f.damage.base_for_script(|| forms.weapons.get(&f.by.weapon).map_or(0.0, |w| w.base_damage as f32));
+                    f.rref = if f.damage == ShotDamage::Legacy {
+                        rt.game.projectile_fired(f.proj, f.by.actor, f.by.weapon, damage, f.p.pos)
+                    } else {
+                        rt.game.projectile_fired_with_ammo(f.proj, f.by.actor, f.by.weapon, damage, f.p.pos, f.by.ammo)
+                    };
                     debug!("combat: shot reference {:?} for {} (speed {:.0}, hitscan {})", f.rref, f.proj, f.p.speed, f.p.hitscan);
                 }
                 let Some(r) = f.rref else { continue };
@@ -6660,7 +6720,7 @@ fn fly(
                         let d = vec::sub(point, from);
                         let dir = if vec::len(d) > 1e-3 { vec::scale(d, 1.0 / vec::len(d)) } else { [0.0; 3] };
                         let since = c.time - f.p.age;
-                        c.pending.push(Pending { due: c.time + delay, actor, part, object, point, dir, normal, material, projectiles: f.projectiles_per_shot, force: f.force, by: f.by, rref: f.rref.take(), since, speed_mult: f.speed_mult });
+                        c.pending.push(Pending { damage: f.damage, due: c.time + delay, actor, part, object, point, dir, normal, material, projectiles: f.projectiles_per_shot, force: f.force, by: f.by, rref: f.rref.take(), since, speed_mult: f.speed_mult });
                         if let Some(weapon) = lands {
                             let struck = actor.map(|a| if a == PLAYER { FormId::PLAYER_REF } else { FormId(a as u32) });
                             c.landed.push(LandedThrow { weapon, proj: f.proj, point, normal: Some(normal), dir: f.dir, struck, by: f.by.actor });
@@ -6694,7 +6754,7 @@ fn fly(
                             let dir = if vec::len(d) > 1e-3 { vec::scale(d, 1.0 / vec::len(d)) } else { f.dir };
                             let normal = vec::scale(dir, -1.0);
                             let since = c.time - f.p.age;
-                            c.pending.push(Pending { due: c.time, actor: Some(aid), part: None, object: None, point: center, dir, normal, material: None, projectiles: f.projectiles_per_shot, force: f.force, by: f.by, rref: f.rref.take(), since, speed_mult: f.speed_mult });
+                            c.pending.push(Pending { damage: f.damage, due: c.time, actor: Some(aid), part: None, object: None, point: center, dir, normal, material: None, projectiles: f.projectiles_per_shot, force: f.force, by: f.by, rref: f.rref.take(), since, speed_mult: f.speed_mult });
                             if let Some(weapon) = lands {
                                 c.landed.push(LandedThrow { weapon, proj: f.proj, point: center, normal: Some(normal), dir: f.dir, struck: f.by.sure, by: f.by.actor });
                             }
@@ -7242,21 +7302,21 @@ fn fly(
         let whole = shooter != FormId::PLAYER_REF && script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.npc_weapons_whole);
         let h = HitInput { weapon: &w, projectiles: p.projectiles, condition: if whole { 1.0 } else { item_condition(&sim, shooter, id) }, ammo_effects: &ammo_effects, part, power: 1.0 };
         let roll = c.rng.next_f32();
-        let wu_round = c.wu_rounds.as_ref().and_then(|table| {
-            let profile = *table.get(&p.by.ammo?)?;
-            damage::wu_ammo::ResolvedRound::new(profile, p.projectiles).ok()
-        });
         let calculate = |c: &Combat, target: &Target, ap: &dyn damage::PerkHooks, tp: &dyn damage::PerkHooks| {
-            if let Some(round) = wu_round {
-                return damage::wu_ammo::native_hit(round, target, &h.part, c.rules.max_armor_rating)
-                    .unwrap_or_else(|_| damage::Damage {
-                        kind: damage::AttackKind::Gun, base: 0.0, modified: 0.0,
-                        sneak_mult: 1.0, part_mult: 1.0, crit_chance: 0.0,
-                        critical: false, crit_bonus: 0.0, raw: 0.0, dt: 0.0,
-                        dr: 0.0, dealt: 0.0, armour_penetrated: false, miss: true,
-                    });
-            }
-            damage::hit(&c.rules, &c.tuning, &h, &a, target, ap, tp, roll)
+            let projectile_damage = match p.damage {
+                ShotDamage::Legacy => return damage::hit(&c.rules, &c.tuning, &h, &a, target, ap, tp, roll),
+                ShotDamage::Ammo(round) => {
+                    let raw = shot.as_ref().map_or_else(|| round.damage_per_projectile(), |s| s.damage);
+                    damage::wu_ammo::native_hit_with_damage(round, raw, target, &h.part, c.rules.max_armor_rating).ok()
+                }
+                ShotDamage::Unresolved => None,
+            };
+            projectile_damage.unwrap_or(damage::Damage {
+                kind: damage::AttackKind::Gun, base: 0.0, modified: 0.0,
+                sneak_mult: 1.0, part_mult: 1.0, crit_chance: 0.0,
+                critical: false, crit_bonus: 0.0, raw: 0.0, dt: 0.0,
+                dr: 0.0, dealt: 0.0, armour_penetrated: false, miss: true,
+            })
         };
         let Some(actor) = p.actor else {
             stats.world_hits += 1;
@@ -7632,6 +7692,43 @@ fn sound_edid(sfx: Option<&Sfx>, sound: FormId) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wu_ammo_launch_uses_selected_record_and_preserves_other_projectiles() {
+        use super::*;
+        let (pistol, revolver, normal, alternate, list, projectile) =
+            (FormId(1), FormId(2), FormId(3), FormId(4), FormId(5), FormId(6));
+        let weapon = WeaponStats {
+            skill: Some("Guns".into()), ammo: Some(list), projectile: Some(projectile),
+            base_damage: 99, ..Default::default()
+        };
+        let mut forms = CombatForms::default();
+        forms.weapons.insert(pistol, weapon.clone());
+        forms.weapons.insert(revolver, WeaponStats { base_damage: 4, ..weapon.clone() });
+        forms.form_lists.insert(list, vec![normal, alternate]);
+        forms.ammo.insert(normal, AmmoStats::default());
+        forms.ammo.insert(alternate, AmmoStats { projectiles_per_shot: 4, ..Default::default() });
+        let mut rounds = std::collections::BTreeMap::from([
+            (normal, damage::wu_ammo::AmmoProfile { round_damage: 20.0, dt_reduction: 0.0 }),
+            (alternate, damage::wu_ammo::AmmoProfile { round_damage: 60.0, dt_reduction: 5.0 }),
+        ]);
+        let chain = forms.chain(pistol, Some(alternate)).unwrap();
+        let launch = ShotDamage::at_launch(Some(&rounds), &weapon, &chain, false);
+        let npc_ammo = forms.ammo_for(revolver, |id| id == alternate);
+        let npc = forms.chain(revolver, npc_ammo).unwrap();
+        assert_eq!(launch, ShotDamage::at_launch(Some(&rounds), &forms.weapons[&revolver], &npc, false));
+        assert_eq!(launch.base_for_script(|| 99.0), 15.0);
+        rounds.remove(&alternate);
+        assert_eq!(launch.base_for_script(|| 99.0), 15.0);
+        assert_eq!(ShotDamage::at_launch(Some(&rounds), &weapon, &chain, false), ShotDamage::Unresolved);
+        assert_eq!(ShotDamage::at_launch(None, &weapon, &chain, false), ShotDamage::Legacy);
+        assert_eq!(ShotDamage::at_launch(Some(&rounds), &weapon, &chain, true), ShotDamage::Legacy);
+
+        let energy = WeaponStats { skill: Some("Energy Weapons".into()), ..weapon.clone() };
+        assert_eq!(ShotDamage::at_launch(Some(&rounds), &energy, &chain, false), ShotDamage::Legacy);
+        let explosive = fnv_combat::ShotChain { explosion: Some(FormId(7)), ..chain };
+        assert_eq!(ShotDamage::at_launch(Some(&rounds), &weapon, &explosive, false), ShotDamage::Legacy);
+    }
+
     #[test]
     fn only_a_placed_mines_blast_is_unshared() {
         use super::*;

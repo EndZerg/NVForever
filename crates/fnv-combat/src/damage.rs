@@ -550,9 +550,7 @@ pub fn blast_hit(r: &Rules, t: &CombatTuning, damage: f32, dt: f32, dr: f32, att
 
 
 
-/// Wasteland Unfiltered opt-in ammunition policy. The native legacy hit path is
-/// intentionally unchanged until launch snapshots and complete record coverage
-/// are integrated. This module is compiled with the native combat crate.
+/// Wasteland Unfiltered opt-in ammunition policy.
 pub mod wu_ammo {
 use std::collections::BTreeMap;
 
@@ -588,11 +586,16 @@ impl ResolvedRound {
         self.profile.round_damage/self.projectiles as f32
     }
     pub fn impact(self,dt:f32,dr:f32,resist:f32,part_mult:f32,max_resist:f32,immune:bool)->Result<Impact,Refusal>{
-        if ![dt,dr,resist,part_mult,max_resist].into_iter().all(f32::is_finite)
-            || part_mult<0.0 || !(0.0..=100.0).contains(&max_resist) {
-            return Err(Refusal::InvalidTarget)
+        self.impact_with_damage(self.damage_per_projectile(), dt, dr, resist, part_mult, max_resist, immune)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn impact_with_damage(self, raw: f32, dt: f32, dr: f32, resist: f32, part_mult: f32, max_resist: f32, immune: bool) -> Result<Impact, Refusal> {
+        if ![raw, dt, dr, resist, part_mult, max_resist].into_iter().all(f32::is_finite)
+            || part_mult < 0.0 || !(0.0..=100.0).contains(&max_resist) {
+            return Err(Refusal::InvalidTarget);
         }
-        let raw=self.damage_per_projectile();
+        let raw = raw.max(0.0);
         let dt=(dt.max(0.0)-self.profile.dt_reduction).max(0.0);
         let dr=dr.clamp(0.0,max_resist);
         let resist=resist.clamp(0.0,max_resist);
@@ -689,7 +692,13 @@ mod tests{
     /// No WEAP damage, ordinary skill, critical, sneak or condition multiplier.
     pub fn native_hit(round: ResolvedRound, target: &super::Target,
         part: &super::HitPart, max_resist: f32) -> Result<super::Damage, Refusal> {
-        let i = round.impact(target.dt, target.dr, target.resist,
+        native_hit_with_damage(round, round.damage_per_projectile(), target, part, max_resist)
+    }
+
+    /// An explicit script edit of the projectile reference applies before WU armor.
+    pub fn native_hit_with_damage(round: ResolvedRound, raw: f32, target: &super::Target,
+        part: &super::HitPart, max_resist: f32) -> Result<super::Damage, Refusal> {
+        let i = round.impact_with_damage(raw, target.dt, target.dr, target.resist,
             part.damage_mult, max_resist, target.child)?;
         Ok(super::Damage {
             kind: super::AttackKind::Gun, base: i.raw, modified: i.raw,
@@ -711,5 +720,9 @@ mod tests{
         assert_eq!(hit.dealt, 0.0);
         assert!(!hit.armour_penetrated);
         assert_eq!(hit.base, 40.0);
+        let scripted = native_hit_with_damage(shot, 45.5, &target, &super::HitPart::default(), 85.0).unwrap();
+        assert_eq!(scripted.dealt, 5.5);
+        assert!(scripted.armour_penetrated);
+        assert_eq!(shot.damage_per_projectile(), 40.0);
     }
 }
