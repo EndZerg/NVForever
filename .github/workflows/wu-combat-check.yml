@@ -7,6 +7,10 @@ on:
       - 'crates/fnv-combat/**'
       - 'crates/fnv-game/**'
       - 'engine/nvf-play/src/combat.rs'
+      - 'engine/nvf-play/src/combat/**'
+      - 'engine/nvf-play/src/vats_mode.rs'
+      - 'engine/nvf-play/src/vats_mode/**'
+      - 'engine/nvf-play/src/aim_assist.rs'
       - 'tools/wu/**'
 permissions:
   contents: read
@@ -24,10 +28,10 @@ jobs:
           ./wu-ammo-tests
       - name: Native combat regression tests
         run: cargo test --locked -p fnv-combat --lib wu_ammo
-      - name: WU health profile regression
-        run: cargo test --locked -p fnv-game --lib wu_health_table_explicit_records_only
-      - name: WU difficulty regression
-        run: cargo test --locked -p fnv-game --lib wu_equal_damage_preserves_legacy_when_disabled
+      - name: WU penetration and blast cover regressions
+        run: cargo test --locked -p fnv-combat --test rules wu_
+      - name: WU health, difficulty and injury regressions
+        run: cargo test --locked -p fnv-game --lib wu_
   combined:
     needs: verify
     runs-on: windows-latest
@@ -40,3 +44,6 @@ jobs:
       - name: Combined engine type check
         working-directory: engine
         run: cargo check --release --locked -p nvforever
+      - name: WU engine regressions
+        working-directory: engine
+        run: cargo test --release --locked -p nvf-play --lib --features test-support,report-test-support,test-fixtures,dev-aids wu_

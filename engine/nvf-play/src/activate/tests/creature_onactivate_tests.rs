@@ -204,7 +204,7 @@ fn sneaking_weapon_away_pushes_brahmin_down_and_it_gets_up() {
     assert_eq!(shown, Some((ROBOT_REF, Action::Name, true)));
 
     // Pressing E runs OnActivate and arms the push sequence (no conversation, no HUD error).
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(script_activated_count(&mut app), 1.0, "OnActivate must run on E");
     assert!(runtime(&mut app, |rt| rt.game.dialogue.is_none()), "must not open dialogue");
     assert!(app.world().resource::<HudMessage>().text().is_empty(), "must not show 'nothing to say'");
@@ -248,7 +248,7 @@ fn standing_or_weapon_out_does_nothing_and_dead_brahmin_is_searched() {
     //    event that would emit "has nothing to say", no knockdown).
     set_player_state(&mut app, false, false);
     app.update();
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(script_activated_count(&mut app), 1.0);
     assert!(runtime(&mut app, |rt| rt.game.dialogue.is_none()), "standing Activate must not open conversation");
     assert_eq!(unskipped_talk_events(&mut app), 0, "default Talk event must be skipped so no 'nothing to say' message fires");
@@ -258,7 +258,7 @@ fn standing_or_weapon_out_does_nothing_and_dead_brahmin_is_searched() {
     // 2. Sneaking with weapon out: same — does nothing.
     set_player_state(&mut app, true, true);
     app.update();
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(script_activated_count(&mut app), 2.0);
     assert!(runtime(&mut app, |rt| rt.game.dialogue.is_none()), "weapon-out Activate must not open conversation");
     assert_eq!(unskipped_talk_events(&mut app), 0, "weapon-out Talk event must be skipped");
@@ -272,7 +272,7 @@ fn standing_or_weapon_out_does_nothing_and_dead_brahmin_is_searched() {
     app.update();
     let shown = app.world().resource::<Target>().0.as_ref().map(|t| (t.form_id, t.action.clone()));
     assert_eq!(shown, Some((ROBOT_REF, Action::Search)));
-    press_e(&mut app);
+    press_activate(&mut app);
     let opened = runtime(&mut app, |rt| {
         rt.game.events.iter().any(|e| {
             matches!(&e.kind, EventKind::Activated { reference, outcome: Some(o), .. }
@@ -290,7 +290,7 @@ fn creature_without_onactivate_and_hostile_creature_are_unchanged() {
     set_player_state(&mut plain, true, false);
     plain.update();
     assert_eq!(plain.world().resource::<Target>().0.as_ref().map(|t| t.action.clone()), Some(Action::Name));
-    press_e(&mut plain);
+    press_activate(&mut plain);
     let plain_acts = runtime(&mut plain, |rt| rt.game.events.iter().filter(|e| matches!(e.kind, EventKind::Activated { .. })).count());
     assert_eq!(plain_acts, 0, "creature without OnActivate must not activate");
 
@@ -299,6 +299,6 @@ fn creature_without_onactivate_and_hostile_creature_are_unchanged() {
     set_player_state(&mut hostile, true, false);
     hostile.update();
     assert_eq!(hostile.world().resource::<Target>().0.as_ref().map(|t| t.action.clone()), Some(Action::Hostile));
-    press_e(&mut hostile);
+    press_activate(&mut hostile);
     assert_eq!(script_activated_count(&mut hostile), 0.0, "hostile creature must keep #2536 rule");
 }

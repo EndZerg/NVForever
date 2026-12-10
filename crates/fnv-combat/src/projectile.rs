@@ -161,8 +161,10 @@ pub struct Projectile {
     pub alive: bool,
     /// A mine: it settles instead of triggering itself.
     pub mine: bool,
-    /// Actors a flame has already hit.
+    /// Actors a flame hit or a WU missile has already penetrated.
     hit_actors: Vec<ActorId>,
+    #[serde(skip)]
+    last_missile_hit: Option<(ActorId, V3)>,
     /// It has gone into water once ([`ProjEvent::Splash`]): a lobber bouncing on the bed
     /// splashes no more.
     splashed: bool,
@@ -191,6 +193,7 @@ const MAX_AGE: f32 = 60.0;
 const GROUND_NORMAL_Z: f32 = 0.7;
 /// Surfaces a rolling grenade slides along in one step at most [design].
 const MAX_SLIDES: u32 = 4;
+const WU_ACTOR_PASS_LIMIT: usize = 3;
 
 impl Projectile {
     /// Its speed times `mult` (a mod's "Increase Projectile Speed"); a hitscan projectile is
@@ -241,6 +244,7 @@ impl Projectile {
             alive: true,
             mine,
             hit_actors: Vec::new(),
+            last_missile_hit: None,
             splashed: false,
             launch: None,
             first_contact: None,
@@ -254,6 +258,38 @@ impl Projectile {
 
     fn ignore(&self) -> Vec<ActorId> {
         self.shooter.iter().copied().chain(self.hit_actors.iter().copied()).collect()
+    }
+
+    /// Resume the same missile from an actor contact after the caller has resolved
+    /// armor and the hit. No distance, time, or collision state is reset.
+    pub fn resume_after_actor(&mut self, actor: ActorId) -> bool {
+        let Some((hit, point)) = self.last_missile_hit else { return false };
+        if self.alive || self.motion != Motion::Missile || self.explosion.is_some()
+            || self.mine || self.detonates || self.age >= MAX_AGE
+            || self.hit_actors.len() >= WU_ACTOR_PASS_LIMIT
+            || hit != actor || self.shooter == Some(actor) || self.hit_actors.contains(&actor)
+        {
+            return false;
+        }
+        // A hitscan trace has not advanced its position yet. Swept flight already
+        // accounts for the distance to contact in step().
+        let travelled = self.travelled + if self.hitscan { vec::len(vec::sub(point, self.pos)) } else { 0.0 };
+        let limit = if self.hitscan && !self.range.is_finite() { 100_000.0 } else { self.range };
+        if !travelled.is_finite() || travelled >= limit {
+            return false;
+        }
+        self.hit_actors.push(actor);
+        self.last_missile_hit = None;
+        self.travelled = travelled;
+        self.pos = point;
+        self.alive = true;
+        true
+    }
+
+    /// A hitscan missile traces one segment per impact, including after a WU pass.
+    pub fn instant_segment(&self) -> bool {
+        (self.hitscan || self.motion == Motion::Beam) && self.motion != Motion::Lobber
+            && (self.age == 0.0 || (self.motion == Motion::Missile && !self.hit_actors.is_empty()))
     }
 
     /// The first hit on a segment, passing through small-transparent colliders when the
@@ -300,15 +336,18 @@ impl Projectile {
         if !self.alive {
             return out;
         }
+        self.last_missile_hit = None;
         let first = self.age == 0.0;
         if first {
             self.launch = Some((self.pos, self.vel));
         }
+        let instant = self.instant_segment();
         self.age += dt;
         // Instant traces: beams and hitscan projectiles resolve on their first step.
-        if first && (self.hitscan || self.motion == Motion::Beam) && self.motion != Motion::Lobber {
+        if instant {
             let dir = vec::normalize(self.vel);
-            let reach = if self.range.is_finite() { self.range } else { 100_000.0 };
+            let range = if self.range.is_finite() { self.range } else { 100_000.0 };
+            let reach = (range - self.travelled).max(0.0);
             let end = vec::add(self.pos, vec::scale(dir, reach));
             self.alive = false;
             let h = self.trace(world, self.pos, end);
@@ -316,6 +355,9 @@ impl Projectile {
             self.splash(world, self.pos, h.as_ref().map_or(end, |h| h.point), &mut out);
             match h {
                 Some(h) => {
+                    if self.motion == Motion::Missile {
+                        self.last_missile_hit = h.actor.map(|actor| (actor, h.point));
+                    }
                     let delay = if self.motion == Motion::Beam || self.speed <= 0.0 { 0.0 } else { h.distance / self.speed };
                     out.push(ProjEvent::Hit { actor: h.actor, part: h.part, object: h.object, point: h.point, normal: h.normal, material: h.material, delay });
                     if let Some(e) = self.impact_explosion() {
@@ -453,6 +495,9 @@ impl Projectile {
                 _ => {
                     touched(self, h.point);
                     self.alive = false;
+                    if self.motion == Motion::Missile {
+                        self.last_missile_hit = h.actor.map(|actor| (actor, h.point));
+                    }
                     self.travelled += h.distance;
                     self.pos = h.point;
                     out.push(ProjEvent::Hit { actor: h.actor, part: h.part, object: h.object, point: h.point, normal: h.normal, material: h.material, delay: 0.0 });

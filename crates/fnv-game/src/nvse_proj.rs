@@ -136,6 +136,16 @@ impl Game<'_> {
         self.gaps.projs.shots.get(&r).cloned()
     }
 
+    /// An admitted WU missile is still the same script reference after an impact.
+    pub fn projectile_resumed(&mut self, r: FormId) -> bool {
+        if self.retire_deleted_projectile(r) {
+            return false;
+        }
+        let Some(shot) = self.gaps.projs.shots.get_mut(&r) else { return false };
+        shot.left = None;
+        true
+    }
+
     /// The shot is over: its reference goes [observed: proj1, IsFormValid 0 on the kept
     /// reference 30 frames on]. What the scripts left set on it, for the hit.
     pub fn projectile_gone(&mut self, r: FormId) -> Option<Shot> {

@@ -148,6 +148,33 @@ pub struct HitResult {
     pub overkill: f64,
     /// The target was dead before the hit.
     pub corpse: bool,
+    /// Persistent systems may consume the applied injury. It is not stored in a save
+    /// or in the existing hit-report schema.
+    #[serde(skip)]
+    pub injury: Option<Injury>,
+}
+
+/// One applied combat injury, shared by player and NPC hits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Injury {
+    pub target: FormId,
+    pub attacker: Option<FormId>,
+    pub weapon: Option<FormId>,
+    pub projectile: Option<FormId>,
+    pub location: i32,
+    pub explosion: bool,
+    pub health_loss: f64,
+    pub limbs: Vec<LimbInjury>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LimbInjury {
+    /// Actor-value code identifying the condition that changed.
+    pub condition: u16,
+    /// Actual condition points lost after the native limits and modifiers.
+    pub loss: f64,
+    pub remaining: f64,
+    pub crippled: bool,
 }
 
 /// A hit on a body part (step C8).
@@ -369,39 +396,27 @@ impl Game<'_> {
         }
     }
 
-    // Explicit record mappings are required. No substring matching of creature
-    // names or automatic classification of custom races.
-    fn wu_health_override(&self, id: FormId, race: Option<FormId>) -> Option<f64> {
-        static TABLE: std::sync::OnceLock<Option<std::collections::BTreeMap<String, f64>>> = std::sync::OnceLock::new();
-        let table = TABLE.get_or_init(|| {
-            let path = std::env::var_os("WU_HEALTH_TABLE")?;
-            let source = std::fs::read_to_string(path).ok()?;
-            match wu_parse_health_table(&source) {
-                Ok(table) => Some(table),
-                Err(row) => {
-                    tracing::warn!("WU health disabled: invalid or duplicate row {row}");
-                    None
-                }
-            }
-        }).as_ref()?;
-        let lookup = |kind: &str, form: FormId| {
-            let edid = self.data.edid_of.get(&form)?;
-            table.get(&format!("{kind}:{}", edid.to_ascii_lowercase())).copied()
-        };
-        lookup("actor", id).or_else(|| race.and_then(|r| lookup("race", r)))
+    fn wu_health_override(&self, r: FormId, stats: &crate::data::ActorDef) -> Option<f64> {
+        let profiles = self.data.wu_health_profiles.get_or_init(|| WuHealthProfiles::load(self.data)).as_ref()?;
+        // A placed corpse or a protected actor keeps its native Health basis.
+        // The player's record can have zero Base Health because its native
+        // maximum normally comes from Endurance and level.
+        if (r != FormId::PLAYER_REF && (stats.zero_health || stats.base_health <= 0))
+            || self.is_essential(r) || self.is_damageav_immune(r)
+        {
+            return None;
+        }
+        let base = self.source_following(r, |_| false).map(|(id, _)| id);
+        base.and_then(|id| profiles.actors.get(&id))
+            .or_else(|| self.actor_race(r).and_then(|race| profiles.races.get(&race))).copied()
     }
 
     /// Maximum health before any script changed it (see the module notes).
     pub fn max_health(&mut self, r: FormId) -> f64 {
         let level = self.actor_level(r);
         let Some((id, d)) = self.stats_source(r) else { return 100.0 };
-        // Never change a preplaced corpse or child/essential actor through
-        // a generic WU profile. Native scripted actor-value handling remains.
-        if !d.zero_health && d.base_health > 0 && !self.is_essential(r)
-            && !d.race.is_some_and(|race| self.data.child_races.contains(&race)) {
-            if let Some(hp) = self.wu_health_override(id, d.race) {
-                return hp;
-            }
+        if let Some(hp) = self.wu_health_override(r, d) {
+            return hp;
         }
         // The permanent value, as before the other actor values were read
         // [hypothesis: whether damage to Endurance lowers the maximum].
@@ -854,10 +869,18 @@ impl Game<'_> {
         let health = actor::actor_value(self, target, HEALTH).unwrap_or(before - dealt);
         self.hits_running.pop();
         let mut out = HitResult { dealt, health, max_health, ..HitResult::default() };
-        if let Some(l) = info.limb {
-            let (condition, crippled) = self.hit_limb(target, l, max_health);
-            out.limb = Some((l.condition, condition));
-            out.crippled = crippled;
+        let limb = info.limb.map(|l| self.hit_limb(target, l, max_health));
+        if let Some(l) = limb {
+            out.limb = Some((l.condition, l.remaining));
+            out.crippled = l.crippled;
+        }
+        let hurt_limb = limb.filter(|l| l.loss > 0.0);
+        if dealt > 0.0 || hurt_limb.is_some() {
+            out.injury = Some(Injury {
+                target, attacker: info.attacker, weapon: info.weapon, projectile: info.projectile,
+                location: info.location, explosion: info.explosion, health_loss: dealt,
+                limbs: hurt_limb.into_iter().collect(),
+            });
         }
         // The player's hit counts towards the hit and damage challenges (`crate::challenges`).
         if info.attacker == Some(FormId::PLAYER_REF) {
@@ -1031,12 +1054,12 @@ impl Game<'_> {
     /// A hit's limb damage on one limb ([`Game::damage_limb`]) with what crippling it
     /// tells: the hit record's crippled flag, JIP's crippled-limb handlers and the
     /// player's Limbs Crippled statistic.
-    fn hit_limb(&mut self, target: FormId, l: LimbHit, max_health: f64) -> (f64, bool) {
+    fn hit_limb(&mut self, target: FormId, l: LimbHit, max_health: f64) -> LimbInjury {
         // The player's tweak scales limb damage in power armour [design: docs/design/tweaks.md].
         let scale = self.tweaks.power_armor_limb_damage;
         let l = if scale != 1.0 && self.wears_power_armor(target) { LimbHit { damage: l.damage * scale, ..l } } else { l };
-        let (condition, crippled) = self.damage_limb(target, l, max_health);
-        if crippled {
+        let injury = self.damage_limb_result(target, l, max_health);
+        if injury.crippled {
             if let Some(h) = self.jip.hits.get_mut(&target) {
                 h.flags |= 1 << 5;
             }
@@ -1047,7 +1070,7 @@ impl Game<'_> {
                 self.count_stat(crate::misc_stats::HAVE_LIMBS_CRIPPLED, 1.0);
             }
         }
-        (condition, crippled)
+        injury
     }
 
     /// An explosion's limb damage on the actor it caught (docs/spec-notes/crippled-limbs.md
@@ -1057,6 +1080,12 @@ impl Game<'_> {
     /// dead or immune actor. Returns each limb's condition code, its condition after and
     /// whether this blast crippled it.
     pub fn blast_limbs(&mut self, target: FormId, attacker: Option<FormId>, limbs: &[LimbHit]) -> Vec<(u16, f64, bool)> {
+        self.blast_limb_injuries(target, attacker, limbs).into_iter()
+            .map(|hit| (hit.condition, hit.remaining, hit.crippled)).collect()
+    }
+
+    /// The native blast's applied condition losses for the shared injury outcome.
+    pub fn blast_limb_injuries(&mut self, target: FormId, attacker: Option<FormId>, limbs: &[LimbHit]) -> Vec<LimbInjury> {
         if self.is_dead(target) || self.is_immune(target) {
             return Vec::new();
         }
@@ -1064,10 +1093,7 @@ impl Game<'_> {
         let max_health = actor::actor_value_base(self, target, HEALTH);
         limbs
             .iter()
-            .map(|&l| {
-                let (after, crippled) = self.hit_limb(target, LimbHit { damage: l.damage * mult, ..l }, max_health);
-                (l.condition, after, crippled)
-            })
+            .map(|&l| self.hit_limb(target, LimbHit { damage: l.damage * mult, ..l }, max_health))
             .collect()
     }
 
@@ -1089,6 +1115,11 @@ impl Game<'_> {
     /// Lower a limb's condition by a hit (see the module notes): its condition after, and
     /// whether this hit crippled it.
     pub fn damage_limb(&mut self, target: FormId, l: LimbHit, max_health: f64) -> (f64, bool) {
+        let result = self.damage_limb_result(target, l, max_health);
+        (result.remaining, result.crippled)
+    }
+
+    fn damage_limb_result(&mut self, target: FormId, l: LimbHit, max_health: f64) -> LimbInjury {
         let before = actor::actor_value(self, target, l.condition).unwrap_or(100.0);
         let loss = if l.points {
             l.damage.max(0.0)
@@ -1102,12 +1133,12 @@ impl Game<'_> {
             }
         };
         if loss <= 0.0 || before <= 0.0 {
-            return (before, false);
+            return LimbInjury { condition: l.condition, loss: 0.0, remaining: before, crippled: false };
         }
         let loss = loss.min(before);
         actor::add_damage(self, target, l.condition, loss);
         let after = before - loss;
-        (after, after <= 0.0)
+        LimbInjury { condition: l.condition, loss, remaining: after, crippled: after <= 0.0 }
     }
 
     /// The limb damage a hit does to `target`'s limb (docs/spec-notes/crippled-limbs.md
@@ -1423,23 +1454,92 @@ impl Game<'_> {
     }
 }
 
- // TSV: actor|race TAB exact editor ID TAB maximum base HP.
- // An invalid table disables all overrides rather than accepting a partial file.
-fn wu_parse_health_table(source: &str) -> Result<std::collections::BTreeMap<String, f64>, usize> {
-    let mut result = std::collections::BTreeMap::new();
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum HealthRecord {
+    Actor,
+    Race,
+}
+
+#[derive(Default)]
+pub(crate) struct WuHealthProfiles {
+    actors: std::collections::BTreeMap<FormId, f64>,
+    races: std::collections::BTreeMap<FormId, f64>,
+}
+
+type HealthRows = std::collections::BTreeMap<(HealthRecord, String), (f64, Option<FormId>)>;
+
+impl WuHealthProfiles {
+    fn load(data: &crate::data::GameData) -> Option<Self> {
+        let path = std::env::var_os("WU_HEALTH_TABLE")?;
+        let source = match std::fs::read_to_string(path) {
+            Ok(source) => source,
+            Err(error) => {
+                tracing::warn!("WU health disabled: unable to read the profile table: {error}");
+                return None;
+            }
+        };
+        let rows = match wu_parse_health_table(&source) {
+            Ok(rows) => rows,
+            Err(row) => {
+                tracing::warn!("WU health disabled: invalid or duplicate row {row}");
+                return None;
+            }
+        };
+        let records = data.edid_of.iter().filter_map(|(&id, edid)| Some((id, data.sig(id)?, edid.as_str())));
+        match Self::resolve(rows, records) {
+            Ok(profiles) => Some(profiles),
+            Err(error) => {
+                tracing::warn!("WU health disabled: {error}");
+                None
+            }
+        }
+    }
+
+    fn resolve<'a>(mut rows: HealthRows, records: impl IntoIterator<Item = (FormId, [u8; 4], &'a str)>) -> Result<Self, String> {
+        for (form, signature, edid) in records {
+            let kind = match &signature {
+                b"NPC_" | b"CREA" => HealthRecord::Actor,
+                b"RACE" => HealthRecord::Race,
+                _ => continue,
+            };
+            if let Some((_, id)) = rows.get_mut(&(kind, edid.to_ascii_lowercase())) {
+                if id.replace(form).is_some() {
+                    return Err(format!("ambiguous record {edid}"));
+                }
+            }
+        }
+        let mut profiles = Self::default();
+        for ((kind, edid), (hp, id)) in rows {
+            let id = id.ok_or_else(|| format!("unresolved record {edid}"))?;
+            match kind {
+                HealthRecord::Actor => { profiles.actors.insert(id, hp); }
+                HealthRecord::Race => { profiles.races.insert(id, hp); }
+            }
+        }
+        Ok(profiles)
+    }
+}
+
+/// TSV: actor|race TAB exact editor ID TAB maximum base HP.
+fn wu_parse_health_table(source: &str) -> Result<HealthRows, usize> {
+    let mut result = HealthRows::new();
     for (i, line) in source.lines().enumerate() {
         let row = i + 1;
         let line = line.trim();
-        if line.is_empty() || line.starts_with('#') { continue; }
-        let fields: Vec<_> = line.split('\t').map(str::trim).collect();
-        if fields.len() != 3 || !matches!(fields[0], "actor" | "race")
-            || fields[1].is_empty() || !fields[1].bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split('\t').map(str::trim);
+        let kind = match fields.next() {
+            Some("actor") => HealthRecord::Actor,
+            Some("race") => HealthRecord::Race,
+            _ => return Err(row),
+        };
+        let edid = fields.next().filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).ok_or(row)?;
+        let hp = fields.next().and_then(|s| s.parse::<f64>().ok()).filter(|hp| hp.is_finite() && *hp > 0.0).ok_or(row)?;
+        if fields.next().is_some() || result.insert((kind, edid.to_ascii_lowercase()), (hp, None)).is_some() {
             return Err(row);
         }
-        let hp = fields[2].parse::<f64>().map_err(|_| row)?;
-        if !hp.is_finite() || hp <= 0.0 { return Err(row); }
-        let key = format!("{}:{}", fields[0], fields[1].to_ascii_lowercase());
-        if result.insert(key, hp).is_some() { return Err(row); }
     }
     Ok(result)
 }
@@ -1447,10 +1547,67 @@ fn wu_parse_health_table(source: &str) -> Result<std::collections::BTreeMap<Stri
 #[cfg(test)]
 #[test]
 fn wu_health_table_explicit_records_only() {
-    let table = wu_parse_health_table("race\tExampleHuman\t250\nactor\tExampleCreature\t1000").unwrap();
-    assert_eq!(table.get("race:examplehuman"), Some(&250.0));
-    assert_eq!(table.get("actor:examplecreature"), Some(&1000.0));
-    assert!(!table.contains_key("race:unknown"));
-    assert_eq!(wu_parse_health_table("race\tFoo\t250\nrace\tfoo\t300"), Err(2));
-    assert_eq!(wu_parse_health_table("actor\tFoo\tNaN"), Err(1));
+    let records = [(FormId(2), *b"RACE", "ExampleHuman"), (FormId(3), *b"CREA", "ExampleCreature"),
+        (FormId(4), *b"NPC_", "ExampleHuman")];
+    let input = "race\tExampleHuman\t250\nactor\tExampleCreature\t1000";
+    let table = || wu_parse_health_table(input).unwrap();
+    let profiles = WuHealthProfiles::resolve(table(), records).unwrap();
+    assert_eq!(profiles.races.get(&FormId(2)), Some(&250.0));
+    assert_eq!(profiles.actors.get(&FormId(3)), Some(&1000.0));
+    assert!(!profiles.actors.contains_key(&FormId(4)));
+    assert!(matches!(WuHealthProfiles::resolve(table(), records[1..].iter().copied()), Err(e) if e.contains("unresolved")));
+    let duplicate = records.into_iter().chain([(FormId(5), *b"CREA", "EXAMPLECREATURE")]);
+    assert!(matches!(WuHealthProfiles::resolve(table(), duplicate), Err(e) if e.contains("ambiguous")));
+    assert!(matches!(wu_parse_health_table("race\tFoo\t250\nrace\tfoo\t300"), Err(2)));
+    assert!(matches!(wu_parse_health_table("actor\tFoo\tNaN"), Err(1)));
+}
+
+#[cfg(test)]
+#[test]
+fn wu_health_uses_live_player_race_and_restores_damage_without_level_growth() {
+    use fnv_esm::{LoadOrder, Plugin, Schema};
+    use fnv_script::FunctionTable;
+    use fnv_sim::{FormStore, RefTable, SimConfig, World};
+
+    let plugins = [Plugin::parse(&crate::common::tes4(), "WuHealth.esm".into()).unwrap()];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+    let schema = Schema::load_dir(root.join("fnv")).unwrap();
+    let path = root.join("script/functions.json");
+    let catalogue = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let mut data = crate::GameData::build(&lo, &schema, FunctionTable::load(&path).unwrap(), &catalogue, &refs);
+    let (adult, child) = (FormId(2), FormId(3));
+    data.actors.insert(FormId::PLAYER_BASE, crate::data::ActorDef {
+        sig: *b"NPC_", zero_health: true, race: Some(child), ..Default::default()
+    });
+    data.child_races.insert(child);
+    let profiles = WuHealthProfiles {
+        races: [(adult, 250.0), (child, 500.0)].into(),
+        ..Default::default()
+    };
+    assert!(data.wu_health_profiles.set(Some(profiles)).is_ok());
+    let world = || World::new(&forms, &refs, SimConfig::default());
+    let mut game = Game::new(&data, world(), Default::default());
+    game.player.race = Some(adult);
+    let player = FormId::PLAYER_REF;
+    assert_eq!(game.max_health(player), 250.0);
+    game.player.level = Some(50);
+    assert_eq!(game.max_health(player), 250.0);
+    let hit = game.hit(player, 35.0, HitInfo {
+        location: 2,
+        limb: Some(LimbHit { condition: LEFT_ARM, damage: 12.0, points: true, ..Default::default() }),
+        ..Default::default()
+    });
+    let injury = hit.injury.unwrap();
+    assert_eq!(injury.health_loss, 35.0);
+    assert_eq!(injury.target, player);
+    assert_eq!(injury.limbs, [LimbInjury { condition: LEFT_ARM, loss: 12.0, remaining: 88.0, crippled: false }]);
+    let saved = game.snapshot();
+    let mut loaded = Game::restore(&data, world(), Default::default(), &saved).unwrap();
+    assert_eq!(loaded.max_health(player), 250.0);
+    assert_eq!(actor::actor_value(&mut loaded, player, HEALTH).unwrap(), 215.0);
+    loaded.player.race = Some(child);
+    assert_ne!(loaded.max_health(player), 500.0);
 }

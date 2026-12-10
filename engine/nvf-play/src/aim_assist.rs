@@ -385,7 +385,7 @@ fn assist(
         orbit: control.orbit.active(),
         free_cam: free_cam.is_some_and(|f| f.on),
         kill_cam: kill_cam.is_some_and(|k| k.active()),
-        vats: vats.is_some_and(|v| v.holds_input()),
+        vats: vats.is_some_and(|v| v.holds_input() || v.manual_focus_active()),
         driven: driven.is_some_and(|d| d.0),
         seated: seat.is_some_and(|s| s.hold.is_some()),
     };

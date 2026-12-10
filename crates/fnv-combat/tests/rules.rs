@@ -1272,6 +1272,57 @@ fn wu_blast_requires_solid_line_of_sight_and_scales_partial_exposure() {
     assert!(wu_blast(&edge(e.radius + 1.0), &t, &e, center, None).is_empty());
 }
 
+#[test]
+fn wu_missile_keeps_its_range_and_hits_each_body_at_most_once() {
+    let t = CombatTuning::default();
+    let stats = ProjectileStats { flags: vec!["Hitscan".into()], speed: 500.0, range: 120.0, ..Default::default() };
+    let fire = || Projectile::spawn(&stats, None, [0.0, 0.0, 10.0], [1.0, 0.0, 0.0], Some(1), 0.0, &t);
+    let scene = |wall| Toy {
+        actors: vec![(2, [15.0, 0.0, 10.0], 5.0), (2, [30.0, 0.0, 10.0], 5.0),
+            (3, [40.0, 0.0, 10.0], 5.0), (4, [60.0, 0.0, 10.0], 5.0), (5, [80.0, 0.0, 10.0], 5.0)],
+        fence: false,
+        wall,
+    };
+    let open = scene(None);
+    let mut shot = fire();
+    for (actor, distance) in [(2, 10.0), (3, 35.0), (4, 55.0)] {
+        let hits = shot.step(&open, 0.01);
+        assert!(matches!(hits.as_slice(), [ProjEvent::Hit { actor: Some(actual), .. }] if *actual == actor));
+        assert!(!shot.resume_after_actor(99));
+        assert!(shot.resume_after_actor(actor));
+        assert!(close(shot.travelled, distance));
+    }
+    let hits = shot.step(&open, 0.01);
+    assert!(matches!(hits.as_slice(), [ProjEvent::Hit { actor: Some(5), .. }]));
+    assert!(!shot.resume_after_actor(5), "the fourth actor stops the projectile");
+
+    let mut shot = fire();
+    let cover = scene(Some(25.0));
+    assert!(matches!(shot.step(&cover, 0.01).as_slice(), [ProjEvent::Hit { actor: Some(2), .. }]));
+    assert!(shot.resume_after_actor(2));
+    assert!(matches!(shot.step(&cover, 0.01).as_slice(), [ProjEvent::Hit { actor: None, .. }]));
+    assert!(!shot.resume_after_actor(3), "solid cover stops the projectile");
+
+    let short = ProjectileStats { range: 22.0, ..stats.clone() };
+    let mut shot = Projectile::spawn(&short, None, [0.0, 0.0, 10.0], [1.0, 0.0, 0.0], Some(1), 0.0, &t);
+    assert!(matches!(shot.step(&open, 0.01).as_slice(), [ProjEvent::Hit { actor: Some(2), .. }]));
+    assert!(shot.resume_after_actor(2));
+    assert!(matches!(shot.step(&open, 0.01).as_slice(), [ProjEvent::Expired { point }] if close(point[0], 22.0)));
+
+    let swept = ProjectileStats { flags: vec![], ..stats.clone() };
+    let mut shot = Projectile::spawn(&swept, None, [0.0, 0.0, 10.0], [1.0, 0.0, 0.0], Some(1), 0.0, &t);
+    assert!(matches!(shot.step(&open, 0.1).as_slice(), [ProjEvent::Hit { actor: Some(2), .. }]));
+    assert!(shot.resume_after_actor(2));
+    assert!(close(shot.travelled, 10.0));
+    assert!(matches!(shot.step(&open, 0.1).as_slice(), [ProjEvent::Hit { actor: Some(3), .. }]));
+    assert!(close(shot.travelled, 35.0));
+
+    let mut explosive = Projectile::spawn(&stats, Some(FormId(9)), [0.0, 0.0, 10.0], [1.0, 0.0, 0.0], Some(1), 0.0, &t);
+    let hits = explosive.step(&open, 0.01);
+    assert!(matches!(hits.as_slice(), [ProjEvent::Hit { actor: Some(2), .. }, ProjEvent::Explode { .. }]));
+    assert!(!explosive.resume_after_actor(2));
+}
+
 /// Synthetic solid half-spaces: a ray starting on or inside one reports a hit at
 /// distance zero, including rays travelling out of the ground [design: #1581 fixture].
 #[derive(Clone)]

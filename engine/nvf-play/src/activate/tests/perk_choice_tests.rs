@@ -107,21 +107,21 @@ fn switched_off_by_e(hostile: bool) {
     assert_eq!(shown, Some((ROBOT_REF, action, !hostile)));
     // Without the perk, standing, or detected: nothing.
     sneak(&mut app, true);
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(list(&mut app), None, "no perk");
     runtime(&mut app, |rt| rt.game.player.perks.insert(FormId(SHUTDOWN), 1));
     sneak(&mut app, false);
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(list(&mut app), None, "standing");
     sneak(&mut app, true);
     detect(&mut app, Band::Detected);
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(list(&mut app), None, "detected");
     // Sneaking and unseen: the list, its last button closing it.
     detect(&mut app, Band::Hidden);
     app.update();
     assert_eq!(list(&mut app), None, "not without E");
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(list(&mut app), Some(vec!["Switch Off".to_string()]));
     let panel = {
         let state = app.world().resource::<ScriptState>();
@@ -134,10 +134,10 @@ fn switched_off_by_e(hostile: bool) {
     let again = runtime(&mut app, |rt| (rt.activate_again, rt.game.dialogue.is_some()));
     assert_eq!((list(&mut app), again, unconscious(&mut app)), (None, (None, false), false), "closed, nothing done");
     // The choice: its script runs on the robot, and the list is not offered again.
-    press_e(&mut app);
+    press_activate(&mut app);
     assert!(runtime(&mut app, |rt| rt.pick_activate_choice(0)));
     assert!(unconscious(&mut app));
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(list(&mut app), None, "already off");
     assert_eq!(activations(&mut app), 0, "E never activated the robot itself");
     assert!(drain::<crate::pickpocket::OpenPickpocket>(&mut app).is_empty());

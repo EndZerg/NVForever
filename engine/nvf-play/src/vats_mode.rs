@@ -951,6 +951,10 @@ impl VatsMode {
         }
     }
 
+    pub(crate) fn manual_focus_active(&self) -> bool {
+        self.wu_focus.as_ref().is_some_and(wu_focus::Focus::active)
+    }
+
     /// The clock's speed the mode's sounds follow (`audio_out::slowed_sound` of it): the
     /// clock's own, but while targets are chosen no slower than firing's [design, #3784: at
     /// marking's near stop every voice and shot played at the 0.4 floor for as long as the

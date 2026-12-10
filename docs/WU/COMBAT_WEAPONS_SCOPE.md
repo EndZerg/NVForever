@@ -39,6 +39,21 @@ Approved scope 2026-12-10. Combined delivery with the fixes to package 01. Prese
 ## Implementation checkpoint — ammunition-owned core
 - Added a standalone pure game-damage module, immutable per-round snapshot type, explicit EDID-to-profile parser with duplicate/invalid checks, missing-record report, pellet split and zero-floor DT/DR math. Added native `Damage` adapter with no firearm weapon/skill/level/perk/critical/sneak/condition damage modifiers. Synthetic test fixtures are not balance values. The native engine already carries actual ammo identity in projectile `By.ammo`; the next integration must resolve the snapshot at launch and carry it to every hit path. No runtime switch or fallback to WEAP damage is introduced by this checkpoint. Exact HP table is not recovered (the caliber ratings were only 1–10), and numerical penetration mapping is provisional. No build/test execution yet.
 
+The current native policy reads `WU_AMMO_TABLE`. Each TSV row contains an exact
+AMMO editor ID, nominal game HP per round, and DT reduction in game points.
+Coverage includes alternate AMMO records for supported loaded ballistic launch
+chains. Missing or ambiguous records fail admission. NPC shots from normal
+combat need compatible carried ammo. Scripted fire can still create an
+explicitly requested projectile. Finite NPC ammo consumption belongs to the
+later combat AI work.
+
+A WU missile may resume after a native armor-passing hit that applied positive
+damage to a living NPC. The same projectile reference and remaining range are
+used for up to three passes. Each actor is hit at most once. A fourth actor,
+a solid surface or an explosive projectile ends continuation. The nominal
+damage of the launch snapshot still applies at each new hit because no
+per-pass damage reduction has been approved.
+
 ## Experimental frag and dynamite cover
 
 `WU_BLAST_COVER=1` selects the shared native cover calculation for actor hits from
@@ -56,5 +71,19 @@ They specify the world time scale (strictly between 0 and 1), real seconds
 of Bullet Time starting with full Focus, and real seconds to recharge from
 empty. The existing rebindable VATS control toggles Bullet Time without
 selecting targets or consuming AP. Focus recovers during ordinary gameplay.
+Controller aim assistance is suspended while Bullet Time is active.
 Menus, script locks, death and travel cancel the active effect. Focus is
 session state and its values require tuning and acceptance.
+
+## Exact health mapping and injury data
+
+`WU_HEALTH_TABLE` takes TSV rows with `actor` or `race`, an exact editor ID,
+and maximum base HP. Every row must resolve to one record of the matching
+type in the loaded world. The actor mapping takes precedence over the live
+race. Mapped health does not grow with level. Protected actors retain native
+health and scripts continue to use native actor values.
+
+Native hit results carry the actual health loss and condition points lost
+alongside the attacker, weapon, projectile and body part. The engine includes
+applied blast limb damage in this outcome. The result is available to future
+medical code through the same hit path for players and NPCs.

@@ -27,3 +27,12 @@
 - Added opt-in `WU_FOCUS` with explicit world scale, active duration, and recovery duration. The VATS binding toggles a session Focus meter outside the targeting and AP-spending paths. Uses the native VATS time-scale hook and cancels on blocked input, pause, death or travel.
 - Two standalone Focus state tests passed. The combined Linux `cargo check --locked -p nvforever` passed with Focus integrated. The native test-target check exposed a missing combat fixture field and old activation helper references. Those corrections are being verified separately.
 - Remaining Focus verification includes native binding behavior and in-game operation. Exact costs, gameplay tuning and HUD acceptance remain open.
+- Focus checkpoint: `7173237e0`.
+
+## 2026-12-10 · projectile passes, health identity and injury data
+
+- Missile continuation goes through the native hit result and armor calculation. Synthetic tests cover repeated hit volumes for one NPC, the three-pass cap, a wall stop, range and separate explosive handling.
+- Resolved health mappings against unique typed records in the current world, using the live player/NPC race and the concrete actor rather than the Stats template's identity. The player health regression verifies no automatic level growth, restoration of applied damage, and a protected child race. The shared hit result now records actual injury data for future medical work.
+- Tightened ammunition admission to known ballistic launch chains and their alternates. Native ordinary NPC fire requires carried compatible ammo. Script-requested shots still use their launch rules. No balance table was supplied. The projectile, health, damage and injury tests have passed in the root crates. The latest engine check and test-target compilation passed for the preceding penetration revision. Native execution and validation of the latest coverage and injury changes are in progress.
+- Corrected activation helper references and initialized the optional ammunition policy in the old bullet-sound fixture. The Windows workflow now includes the new targeted engine regressions. It has not executed for the local commits.
+- Cloud configuration draft saved with the tested Rust and Linux dependency installation script and WU startup instructions. Publication is pending review in environment settings.

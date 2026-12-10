@@ -1168,17 +1168,13 @@ impl ShotDamage {
         chain: &fnv_combat::ShotChain,
         harmless: bool,
     ) -> Self {
-        use fnv_game::actor_values::{BIG_GUNS, GUNS};
         let Some(rounds) = rounds else { return Self::Legacy };
-        let skill = weapon.skill.as_deref().and_then(fnv_game::functions::av_by_name);
-        if harmless || chain.explosion.is_some() {
+        if harmless {
             return Self::Legacy;
         }
-        match skill {
-            Some(GUNS | BIG_GUNS) => {}
-            // The authored weapon skill separates other weapon categories.
-            Some(_) => return Self::Legacy,
-            None if chain.ammo.is_none() && weapon.ammo.is_none() => return Self::Legacy,
+        match wu_ballistic(weapon, chain) {
+            Some(false) => return Self::Legacy,
+            Some(true) => {}
             None => {
                 warn!("WU ammo: weapon {} has no supported skill classification", chain.weapon);
                 return Self::Unresolved;
@@ -1203,6 +1199,21 @@ impl ShotDamage {
     }
 }
 
+/// Classify the native launch before looking at damage or accepting an ammo table.
+fn wu_ballistic(weapon: &WeaponStats, chain: &fnv_combat::ShotChain) -> Option<bool> {
+    use fnv_game::actor_values::{BIG_GUNS, ENERGY_WEAPONS, EXPLOSIVES, GUNS, MELEE_WEAPONS, UNARMED};
+    if chain.explosion.is_some() || AttackKind::of(weapon) != AttackKind::Gun {
+        return Some(false);
+    }
+    match weapon.skill.as_deref().and_then(fnv_game::functions::av_by_name) {
+        Some(GUNS | BIG_GUNS) => Some(true),
+        Some(ENERGY_WEAPONS | EXPLOSIVES | MELEE_WEAPONS | UNARMED) => Some(false),
+        _ if chain.ammo.is_none() && weapon.ammo.is_none() => Some(false),
+        _ => None,
+    }
+}
+
+#[derive(Clone)]
 struct Flying {
     damage: ShotDamage,
     p: Projectile,
@@ -1243,6 +1254,8 @@ struct Flying {
 /// A hit waiting for its delivery time (hitscan: distance ÷ speed).
 struct Pending {
     damage: ShotDamage,
+    /// Physical state waiting for a real armor outcome at this actor contact.
+    resume: Option<Box<Flying>>,
     due: f32,
     actor: Option<ActorId>,
     /// The body part hit (step C8).
@@ -3083,28 +3096,72 @@ fn load_wu_rounds(forms: &CombatForms, path: &std::ffi::OsStr)
     let table = match damage::wu_ammo::AmmoTable::parse(&source) {
         Ok(v) => v, Err(e) => { warn!("WU ammo disabled: {e:?}"); return None; }
     };
-    let mut result = std::collections::BTreeMap::new();
-    let mut seen = std::collections::BTreeSet::new();
+    match resolve_wu_rounds(forms, &table) {
+        Ok(rounds) => {
+            info!("WU experimental ammo policy: {} loaded firearm ammo records", rounds.len());
+            Some(rounds)
+        }
+        Err(missing) => {
+            warn!("WU ammo disabled: incomplete coverage: {}", missing.join(", "));
+            None
+        }
+    }
+}
+
+fn resolve_wu_rounds(forms: &CombatForms, table: &damage::wu_ammo::AmmoTable)
+    -> Result<std::collections::BTreeMap<FormId, damage::wu_ammo::AmmoProfile>, Vec<String>> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut required = BTreeSet::new();
     let mut missing = Vec::new();
-    for (&id, ammo) in &forms.ammo {
-        let Some(edid) = ammo.edid.as_deref() else {
-            missing.push(format!("{id:?}: missing EDID")); continue;
-        };
-        if !seen.insert(edid.to_ascii_lowercase()) {
-            missing.push(format!("{edid}: ambiguous EDID")); continue;
-        }
-        match table.get(edid) {
-            Some(profile) => { result.insert(id, profile); }
-            None => missing.push(edid.to_string()),
+    for (&id, weapon) in &forms.weapons {
+        let choices = forms.ammo_choices(weapon);
+        for ammo in choices.iter().copied().map(Some).chain(choices.is_empty().then_some(None)) {
+            let chain = forms.chain_with(id, weapon, ammo);
+            if chain.projectile.is_none() {
+                continue;
+            }
+            match (wu_ballistic(weapon, &chain), chain.ammo) {
+                (Some(false), _) => {}
+                (Some(true), Some(ammo)) => { required.insert(ammo); }
+                (Some(true), None) => missing.push(format!("{id}: firearm has no AMMO record")),
+                (None, _) => missing.push(format!("{id}: unsupported weapon classification")),
+            }
         }
     }
-    if !missing.is_empty() || result.is_empty() {
+    let mut seen = BTreeSet::new();
+    let mut duplicates = BTreeSet::new();
+    for ammo in forms.ammo.values() {
+        if let Some(edid) = ammo.edid.as_deref().map(str::to_ascii_lowercase) {
+            if !seen.insert(edid.clone()) {
+                duplicates.insert(edid);
+            }
+        }
+    }
+    let mut result = BTreeMap::new();
+    for id in required {
+        if let Some(edid) = forms.ammo.get(&id).and_then(|a| a.edid.as_deref()) {
+            if duplicates.contains(&edid.to_ascii_lowercase()) {
+                missing.push(format!("{edid}: ambiguous EDID"));
+            } else if let Some(profile) = table.get(edid) {
+                result.insert(id, profile);
+            } else {
+                missing.push(edid.to_string());
+            }
+        } else {
+            missing.push(format!("{id}: missing AMMO EDID"));
+        }
+    }
+    if result.is_empty() && missing.is_empty() {
+        missing.push("no supported firearm ammo records".to_string());
+    }
+    if missing.is_empty() {
+        Ok(result)
+    } else {
         missing.sort();
-        warn!("WU ammo disabled: incomplete coverage: {}", missing.join(", "));
-        return None;
+        missing.dedup();
+        Err(missing)
     }
-    info!("WU experimental ammo policy: {} loaded records", result.len());
-    Some(result)
 }
 
 /// Production ECS entry point exposed for authored headless integration fixtures.
@@ -4567,7 +4624,10 @@ pub(crate) fn fire(
                 // ShowOff's SetProjectileTracerChanceOverride and SetForceDrawHitscanProjectiles.
                 let (tracer_over, draw_hitscan) = shot_switches(script.as_deref());
                 let shot_damage = ShotDamage::at_launch(c.wu_rounds.as_ref(), &w, &chain, false);
-                for p in shots {
+                for mut p in shots {
+                    if p.motion == Motion::Missile && matches!(shot_damage, ShotDamage::Ammo(_)) {
+                        p.pass_small_transparent = false;
+                    }
                     let roll = c.rng.next_f32() < tracer_chance;
                     let rolled = tracer_over.map_or(roll, |o| o && tracer_chance > 0.0) || c.tracer_hold.is_some();
                     let shown = rolled || DRAW_EVERY_PROJECTILE || (draw_hitscan && p.hitscan);
@@ -5242,7 +5302,7 @@ fn hit_actor(
     let span = info_span!("combat::game_hit").entered();
     let mut r = with_world(rt, sim, |rt| rt.game.hit(target, dealt as f64, info));
     drop(span);
-    let blasted = blast_limbs(rt, sim, target, info, blast, &r);
+    let blasted = blast_limbs(rt, sim, target, info, blast, &mut r);
     r.crippled |= !blasted.is_empty();
     let name = sim.ref_name(Some(&rt.game), target.0).map_or_else(|| target.to_string(), str::to_string);
     if let Some((spell, on_death)) = crit.filter(|_| info.critical && !r.immune) {
@@ -5351,16 +5411,19 @@ fn limb_name(code: u16) -> &'static str {
 /// An explosion's limb damage after its health damage `r` ([`hit_actor`]): none when the
 /// hit killed, knocked out or did not touch the actor. Logs the damage; returns the limbs
 /// it crippled.
-fn blast_limbs(rt: &mut crate::script::Runtime, sim: &mut SimState, target: FormId, info: HitInfo, blast: &[LimbHit], r: &HitResult) -> Vec<u16> {
+fn blast_limbs(rt: &mut crate::script::Runtime, sim: &mut SimState, target: FormId, info: HitInfo, blast: &[LimbHit], r: &mut HitResult) -> Vec<u16> {
     if blast.is_empty() || r.immune || r.died || r.knocked_out || r.dealt <= 0.0 {
         return Vec::new();
     }
-    let hurt = with_world(rt, sim, |rt| rt.game.blast_limbs(target, info.attacker, blast));
-    let crippled: Vec<u16> = hurt.iter().filter(|h| h.2).map(|h| h.0).collect();
+    let hurt = with_world(rt, sim, |rt| rt.game.blast_limb_injuries(target, info.attacker, blast));
+    let crippled: Vec<u16> = hurt.iter().filter(|h| h.crippled).map(|h| h.condition).collect();
     if !hurt.is_empty() {
         let names: Vec<&str> = crippled.iter().map(|&c| limb_name(c)).collect();
         let each: Vec<String> = blast.iter().map(|l| format!("{} {:.2}", limb_name(l.condition), l.damage)).collect();
         info!("combat: blast on {target}: limb damage {}{}", each.join(", "), if names.is_empty() { String::new() } else { format!(", crippled {}", names.join(", ")) });
+    }
+    if let Some(injury) = r.injury.as_mut() {
+        injury.limbs.extend(hurt.into_iter().filter(|h| h.loss > 0.0));
     }
     crippled
 }
@@ -5400,7 +5463,8 @@ fn hit_player(rt: &mut crate::script::Runtime, sim: &mut SimState, dealt: f32, i
     if let Some((before, (code, condition))) = limb_before.zip(r.limb).filter(|(before, (_, after))| before > after) {
         info!("combat: the player's {} takes {:.1}, condition {condition:.1}", limb_name(code), before - condition);
     }
-    r.crippled |= !blast_limbs(rt, sim, FormId::PLAYER_REF, info, blast, &r).is_empty();
+    let crippled = blast_limbs(rt, sim, FormId::PLAYER_REF, info, blast, &mut r);
+    r.crippled |= !crippled.is_empty();
     stats.player_damage += r.dealt as f32;
     info!("combat: {by} hits the player for {:.1}, health {:.0}/{:.0}", r.dealt, r.health, r.max_health);
     if !r.immune && r.dealt > 0.0 {
@@ -6030,12 +6094,22 @@ fn actor_attacks(
         // player's FireWeapon hit the player at the muzzle, 2026-10-27).
         let own = if s.shooter == FormId::PLAYER_REF { PLAYER } else { s.shooter.0 as ActorId };
         let carried = |a: FormId| sim.world.peek(s.shooter).and_then(|st| st.inventory.as_ref()).is_some_and(|i| i.count(a) > 0);
-        let ammo = c.forms.ammo_for(s.weapon, carried);
+        let w = c.forms.weapons.get(&s.weapon);
+        let wu_player_weapon = c.wu_rounds.is_some() && s.shooter == FormId::PLAYER_REF && c.weapon == Some(s.weapon);
+        let ammo = if wu_player_weapon { c.ammo } else { c.forms.ammo_for(s.weapon, carried) };
         let Some(chain) = c.forms.chain(s.weapon, ammo) else { grenade_probe.finish_request(probe_request, 0); continue };
         let launch = projectile_launch::resolve(&c.forms, &chain, script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game));
         let chain = launch.chain;
         let projectile = launch.projectile.as_ref();
         let Some(proj) = chain.projectile else { grenade_probe.finish_request(probe_request, 0); continue };
+        if c.wu_rounds.is_some() && !scripted && !s.harmless && s.shooter != FormId::PLAYER_REF
+            && w.is_some_and(|w| wu_ballistic(w, &chain) == Some(true))
+            && chain.ammo.is_none_or(|a| !carried(a))
+        {
+            debug!("WU ammo: {} cannot fire {} without compatible carried ammo", s.shooter, s.weapon);
+            grenade_probe.finish_request(probe_request, 0);
+            continue;
+        }
         stats.actor_shots += 1;
         let range = projectile.map_or(0.0, |p| p.range);
         let reach = if range > 0.0 { range } else { AIM_REACH };
@@ -6072,7 +6146,7 @@ fn actor_attacks(
             }
         }
         let (tracer_chance, force) = projectile.map_or((0.0, 0.0), |p| (p.tracer_chance, p.impact_force));
-        let shot_damage = c.forms.weapons.get(&s.weapon).map_or(ShotDamage::Legacy, |weapon| {
+        let shot_damage = w.map_or(ShotDamage::Legacy, |weapon| {
             ShotDamage::at_launch(c.wu_rounds.as_ref(), weapon, &chain, s.harmless)
         });
         let by = By { actor: s.shooter, weapon: s.weapon, ammo: chain.ammo, harmless: s.harmless, sure: s.sure, vats: false, sneaking: false };
@@ -6091,7 +6165,10 @@ fn actor_attacks(
         }
         let probe_created = ps.len();
         let (tracer_over, draw_hitscan) = shot_switches(script.as_deref());
-        for p in ps {
+        for mut p in ps {
+            if p.motion == Motion::Missile && matches!(shot_damage, ShotDamage::Ammo(_)) {
+                p.pass_small_transparent = false;
+            }
             let roll = c.rng.next_f32() < tracer_chance;
             let rolled = tracer_over.map_or(roll, |o| o && tracer_chance > 0.0) || c.tracer_hold.is_some();
             let shown = rolled || DRAW_EVERY_PROJECTILE || (draw_hitscan && p.hitscan);
@@ -6566,7 +6643,7 @@ fn fly(
             let seen_before = f.seen.at(before, f.p.travelled);
             // Found at once: what is drawn flies (or, a beam, stands) from there to
             // where it ended.
-            let at_once = instant(&f.p) && f.p.age == 0.0;
+            let at_once = f.p.instant_segment();
             let fade = c.forms.projectiles.get(&f.proj).map_or(0.0, |p| p.fade_duration);
             let (id, proj, speed, beam, owner) = (f.id, f.proj, f.p.speed, f.p.motion == Motion::Beam, f.by.actor);
             // What stays on show after the shot (a beam, the line along the shot) keeps
@@ -6587,7 +6664,7 @@ fn fly(
             });
             let rref = f.rref;
             let snap_active = snap.as_deref().is_some_and(crate::bullet_snap::BulletSnap::active);
-            let snap_damage = c.forms.weapons.get(&f.by.weapon).map_or(0.0, |w| w.base_damage as f32);
+            let snap_damage = f.damage.base_for_script(|| c.forms.weapons.get(&f.by.weapon).map_or(0.0, |w| w.base_damage as f32));
             let snap_supersonic = c.forms.projectiles.get(&f.proj).is_some_and(|p| p.has("Supersonic"));
             let snap_eligible = f.p.motion == Motion::Missile && !f.p.mine && !f.p.detonates && (f.p.explosion.is_none() || snap_supersonic);
             let ghost = move |to: V3, hit_player: bool| Ghost { id, proj, rref, owner, from: seen_before, to, speed, travelled: 0.0, beam, left: fade, fade, fresh: true, follow: follow && beam, damage: snap_damage, snap_eligible, hit_player };
@@ -6731,11 +6808,14 @@ fn fly(
                                 material = None;
                             }
                         }
-                        let from = if f.p.hitscan { f.origin } else { before };
+                        let from = if f.p.hitscan && f.damage == ShotDamage::Legacy { f.origin } else { before };
                         let d = vec::sub(point, from);
                         let dir = if vec::len(d) > 1e-3 { vec::scale(d, 1.0 / vec::len(d)) } else { [0.0; 3] };
                         let since = c.time - f.p.age;
-                        c.pending.push(Pending { damage: f.damage, due: c.time + delay, actor, part, object, point, dir, normal, material, projectiles: f.projectiles_per_shot, force: f.force, by: f.by, rref: f.rref.take(), since, speed_mult: f.speed_mult });
+                        let resume = (actor.is_some_and(|a| a != PLAYER)
+                            && matches!(f.damage, ShotDamage::Ammo(_)) && f.p.motion == Motion::Missile
+                            && !f.by.vats && f.by.sure.is_none()).then(|| Box::new(f.clone()));
+                        c.pending.push(Pending { damage: f.damage, resume, due: c.time + delay, actor, part, object, point, dir, normal, material, projectiles: f.projectiles_per_shot, force: f.force, by: f.by, rref: f.rref.take(), since, speed_mult: f.speed_mult });
                         if let Some(weapon) = lands {
                             let struck = actor.map(|a| if a == PLAYER { FormId::PLAYER_REF } else { FormId(a as u32) });
                             c.landed.push(LandedThrow { weapon, proj: f.proj, point, normal: Some(normal), dir: f.dir, struck, by: f.by.actor });
@@ -6758,7 +6838,8 @@ fn fly(
                     ProjEvent::Explode { .. } => {}
                     ProjEvent::Settled { point, .. } => c.settled.push(SettledMine { proj: f.proj, point, dir: f.dir, actor: f.by.actor }),
                     ProjEvent::Splash { point, dir } => {
-                        let delay = if at_once && !beam && speed > 0.0 { vec::len(vec::sub(point, f.origin)) / speed } else { 0.0 };
+                        let from = if f.damage == ShotDamage::Legacy { f.origin } else { before };
+                        let delay = if at_once && !beam && speed > 0.0 { vec::len(vec::sub(point, from)) / speed } else { 0.0 };
                         let water_impact = timed_water_impact(water_entry_kind(f.p.motion, f.p.explosion.is_some()), delay, detonated_now);
                         c.splashes.push(Splash { due: c.time + delay, point, dir, weapon: f.by.weapon, shooter: f.by.actor, water_impact });
                     }
@@ -6769,7 +6850,7 @@ fn fly(
                             let dir = if vec::len(d) > 1e-3 { vec::scale(d, 1.0 / vec::len(d)) } else { f.dir };
                             let normal = vec::scale(dir, -1.0);
                             let since = c.time - f.p.age;
-                            c.pending.push(Pending { damage: f.damage, due: c.time, actor: Some(aid), part: None, object: None, point: center, dir, normal, material: None, projectiles: f.projectiles_per_shot, force: f.force, by: f.by, rref: f.rref.take(), since, speed_mult: f.speed_mult });
+                            c.pending.push(Pending { damage: f.damage, resume: None, due: c.time, actor: Some(aid), part: None, object: None, point: center, dir, normal, material: None, projectiles: f.projectiles_per_shot, force: f.force, by: f.by, rref: f.rref.take(), since, speed_mult: f.speed_mult });
                             if let Some(weapon) = lands {
                                 c.landed.push(LandedThrow { weapon, proj: f.proj, point: center, normal: Some(normal), dir: f.dir, struck: f.by.sure, by: f.by.actor });
                             }
@@ -7455,6 +7536,19 @@ fn fly(
         if r.as_ref().is_none_or(|r| !r.immune) {
             wear_armor(c, &mut sim, &mut stats, target, Zone::of(bp.as_ref()), d.raw);
         }
+        if let Some(mut f) = p.resume.filter(|_| d.armour_penetrated && d.dealt > 0.0
+            && r.as_ref().is_some_and(|hit| !hit.immune && !hit.corpse && hit.dealt > 0.0))
+        {
+            f.p.age = f.p.age.max(c.time - p.since);
+            if f.p.resume_after_actor(actor) && p.rref.is_none_or(|rref| {
+                script.as_deref_mut().and_then(|s| s.rt.as_mut())
+                    .is_some_and(|rt| with_world(rt, &mut sim, |rt| rt.game.projectile_resumed(rref)))
+            }) {
+                f.by = p.by;
+                c.ghosts.retain(|g| g.id != f.id);
+                c.flying.push(*f);
+            }
+        }
         match r {
             Some(r) => info!(
                 "combat: hit {target} on {} for {:.1} (DT {:.0}{}), health {:.0}/{:.0}{}",
@@ -7765,6 +7859,28 @@ mod tests {
         assert!(wu_grenade_record(&forms, FormId(0x11)));
         assert!(!wu_grenade_record(&forms, FormId(0x12)));
         assert!(!wu_grenade_record(&forms, FormId(0x01000010)));
+    }
+
+    #[test]
+    fn wu_ammo_gate_checks_alternates_and_rejects_ambiguous_edids() {
+        use super::*;
+        use fnv_combat::data::AmmoStats;
+        let mut forms = CombatForms::default();
+        let (normal, alternate, energy, list, projectile) =
+            (FormId(2), FormId(3), FormId(4), FormId(5), FormId(6));
+        for (id, name) in [(normal, "TestRound"), (alternate, "TestAlternate"), (energy, "TestCell")] {
+            forms.ammo.insert(id, AmmoStats { edid: Some(name.into()), ..Default::default() });
+        }
+        forms.form_lists.insert(list, vec![normal, alternate]);
+        for (id, skill, ammo) in [(FormId(7), "Guns", list), (FormId(8), "Energy Weapons", energy)] {
+            forms.weapons.insert(id, WeaponStats { ammo: Some(ammo), skill: Some(skill.into()), projectile: Some(projectile), ..Default::default() });
+        }
+        let table = damage::wu_ammo::AmmoTable::parse("TestRound\t20\t0").unwrap();
+        assert_eq!(resolve_wu_rounds(&forms, &table).unwrap_err(), ["TestAlternate"]);
+        let table = damage::wu_ammo::AmmoTable::parse("TestRound\t20\t0\nTestAlternate\t40\t0").unwrap();
+        assert_eq!(resolve_wu_rounds(&forms, &table).unwrap().keys().copied().collect::<Vec<_>>(), [normal, alternate]);
+        forms.ammo.insert(FormId(9), AmmoStats { edid: Some("testALTERNATE".into()), ..Default::default() });
+        assert_eq!(resolve_wu_rounds(&forms, &table).unwrap_err(), ["TestAlternate: ambiguous EDID"]);
     }
 
     #[test]

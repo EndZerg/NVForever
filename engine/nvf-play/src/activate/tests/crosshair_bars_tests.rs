@@ -92,7 +92,7 @@ fn e_on_the_actor_behind_the_bars_talks() {
     bars(&mut app, layers::TRANSPARENT);
     actor_at(&mut app, 120.0);
     app.update();
-    press_e(&mut app);
+    press_activate(&mut app);
     // Without the scripts Talk is a line saying the actor has nothing to say
     // (`outcome::effects`): the activation went to the actor, not the bars.
     assert!(app.world().resource::<HudMessage>().text().contains("Rick Lancer"), "{}", app.world().resource::<HudMessage>().text());
@@ -132,7 +132,7 @@ fn through_the_bars_e_only_talks_even_to_a_teammate() {
     actor_at(&mut app, 120.0);
     app.update();
     assert_eq!(app.world().resource::<Target>().0.as_ref().map(|t| (t.form_id, t.through)), Some((NPC_REF, None)));
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(wheel(&app), Some(FormId(NPC_REF)), "control: the scripted activation opens the wheel");
     // Behind the bars: no wheel; with no GREETING in this load order, nothing to say.
     let mut app = scene(&[]);
@@ -141,7 +141,7 @@ fn through_the_bars_e_only_talks_even_to_a_teammate() {
     actor_at(&mut app, 120.0);
     app.update();
     assert_eq!(app.world().resource::<Target>().0.as_ref().map(|t| (t.form_id, t.action.clone(), t.through)), Some((NPC_REF, Action::Talk, Some(BARS))));
-    press_e(&mut app);
+    press_activate(&mut app);
     assert_eq!(wheel(&app), None, "through the bars the wheel does not open");
     assert!(app.world().resource::<HudMessage>().text().ends_with("has nothing to say"), "{}", app.world().resource::<HudMessage>().text());
 }

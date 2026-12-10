@@ -86,6 +86,7 @@ fn combat_snap_app(snap: BulletSnap) -> App {
     let sim_refs = Box::leak(Box::new(RefTable::default()));
     let combat = Combat {
         forms,
+        wu_rounds: None,
         rules: Rules::defaults(),
         tuning: CombatTuning::default(),
         weapon: None,
