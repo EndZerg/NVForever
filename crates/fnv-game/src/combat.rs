@@ -369,10 +369,40 @@ impl Game<'_> {
         }
     }
 
+    // Explicit record mappings are required. No substring matching of creature
+    // names or automatic classification of custom races.
+    fn wu_health_override(&self, id: FormId, race: Option<FormId>) -> Option<f64> {
+        static TABLE: std::sync::OnceLock<Option<std::collections::BTreeMap<String, f64>>> = std::sync::OnceLock::new();
+        let table = TABLE.get_or_init(|| {
+            let path = std::env::var_os("WU_HEALTH_TABLE")?;
+            let source = std::fs::read_to_string(path).ok()?;
+            match wu_parse_health_table(&source) {
+                Ok(table) => Some(table),
+                Err(row) => {
+                    tracing::warn!("WU health disabled: invalid or duplicate row {row}");
+                    None
+                }
+            }
+        }).as_ref()?;
+        let lookup = |kind: &str, form: FormId| {
+            let edid = self.data.edid_of.get(&form)?;
+            table.get(&format!("{kind}:{}", edid.to_ascii_lowercase())).copied()
+        };
+        lookup("actor", id).or_else(|| race.and_then(|r| lookup("race", r)))
+    }
+
     /// Maximum health before any script changed it (see the module notes).
     pub fn max_health(&mut self, r: FormId) -> f64 {
         let level = self.actor_level(r);
         let Some((id, d)) = self.stats_source(r) else { return 100.0 };
+        // Never change a preplaced corpse or child/essential actor through
+        // a generic WU profile. Native scripted actor-value handling remains.
+        if !d.zero_health && d.base_health > 0 && !self.is_essential(r)
+            && !d.race.is_some_and(|race| self.data.child_races.contains(&race)) {
+            if let Some(hp) = self.wu_health_override(id, d.race) {
+                return hp;
+            }
+        }
         // The permanent value, as before the other actor values were read
         // [hypothesis: whether damage to Endurance lowers the maximum].
         let end = actor::actor_value_base(self, r, crate::actor_values::ENDURANCE);
@@ -1391,4 +1421,36 @@ impl Game<'_> {
         }
         xp * (1.0 + per * (level - self.player_level())).max(0.0)
     }
+}
+
+ // TSV: actor|race TAB exact editor ID TAB maximum base HP.
+ // An invalid table disables all overrides rather than accepting a partial file.
+fn wu_parse_health_table(source: &str) -> Result<std::collections::BTreeMap<String, f64>, usize> {
+    let mut result = std::collections::BTreeMap::new();
+    for (i, line) in source.lines().enumerate() {
+        let row = i + 1;
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') { continue; }
+        let fields: Vec<_> = line.split('\t').map(str::trim).collect();
+        if fields.len() != 3 || !matches!(fields[0], "actor" | "race")
+            || fields[1].is_empty() || !fields[1].bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            return Err(row);
+        }
+        let hp = fields[2].parse::<f64>().map_err(|_| row)?;
+        if !hp.is_finite() || hp <= 0.0 { return Err(row); }
+        let key = format!("{}:{}", fields[0], fields[1].to_ascii_lowercase());
+        if result.insert(key, hp).is_some() { return Err(row); }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+#[test]
+fn wu_health_table_explicit_records_only() {
+    let table = wu_parse_health_table("race\tExampleHuman\t250\nactor\tExampleCreature\t1000").unwrap();
+    assert_eq!(table.get("race:examplehuman"), Some(&250.0));
+    assert_eq!(table.get("actor:examplecreature"), Some(&1000.0));
+    assert!(!table.contains_key("race:unknown"));
+    assert_eq!(wu_parse_health_table("race\tFoo\t250\nrace\tfoo\t300"), Err(2));
+    assert_eq!(wu_parse_health_table("actor\tFoo\tNaN"), Err(1));
 }
