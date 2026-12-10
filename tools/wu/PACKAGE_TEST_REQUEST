@@ -1,1 +1,3 @@
-Combined Camera & Movement test candidate, requested after integrated aca8bb7 validation and 6089f51 preflight. Run all gates on the exact new commit before the single Windows build. Not PACKAGE_READY or stable release.
+Build one combined Packages 01 and 02 Windows test candidate for user gameplay acceptance.
+Run the automated source, Linux and Windows checks on this revision before uploading the artifact.
+Ship the opt-in combat configuration with the test candidate. Production ammunition and health tables are pending approval.

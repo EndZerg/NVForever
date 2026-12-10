@@ -5,7 +5,7 @@ Not a stable release. Singleplayer first. Keep the known-good Bodycam v0.2 execu
 ## Setup
 1. Extract the artifact. Use the same working NVForever installation as the prior v0.2 test. Back up its executable, then use engine/nvforever.exe in the test copy.
 2. Install WU-Camera-Movement-MO2.zip in the test MO2 profile, replacing the older WU Bodycam config module in that profile only.
-3. For prone/vault, extract your original Enhanced Movement and Mantle archives into separate folders. Stage their compatible candidate KF files using Python 3.9+:
+3. For prone and vault, keep your previously staged WU Movement Assets module enabled in MO2. To set up a new module, extract your original Enhanced Movement and Mantle archives into separate folders and stage their compatible KF files using Python 3.9+.
 
     python Support/stage_movement_assets.py --source "C:\WU\Enhanced Movement" --source "C:\WU\Mantle" --output "C:\MO2\mods\WU Movement Assets"
 
