@@ -8694,6 +8694,7 @@ mod tests {
             let mut cycle = Cycle::new(&WeaponStats::default(), timing, false, 10);
             let mut combat = Combat {
                 forms: CombatForms::default(),
+                wu_rounds: None,
                 rules: Rules::defaults(),
                 tuning: CombatTuning::default(),
                 blood_rng: SplitMix(6),
@@ -8922,6 +8923,7 @@ mod tests {
 
             let combat = Combat {
                 forms,
+                wu_rounds: None,
                 rules: Rules::defaults(),
                 tuning: CombatTuning::default(),
                 blood_rng: SplitMix(6),
@@ -9291,6 +9293,7 @@ mod tests {
         fn make_combat_with(forms: CombatForms) -> Combat {
             Combat {
                 forms,
+                wu_rounds: None,
                 rules: Rules::defaults(),
                 tuning: CombatTuning::default(),
                 blood_rng: SplitMix(6),
@@ -9633,6 +9636,7 @@ mod tests {
             );
             let combat = Combat {
                 forms: cforms,
+                wu_rounds: None,
                 rules: Rules::defaults(),
                 tuning: CombatTuning::default(),
                 blood_rng: SplitMix(6),
