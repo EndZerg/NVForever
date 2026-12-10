@@ -81,6 +81,15 @@ impl AmmoTable {
         Ok(table)
     }
     pub fn get(&self,edid:&str)->Option<AmmoProfile>{self.0.get(&edid.to_ascii_lowercase()).copied()}
+    /// Resolve all required ammo records before enabling the policy. Empty
+    /// IDs and missing profiles block admission rather than falling back.
+    pub fn validate_coverage<'a>(&self, ids: impl IntoIterator<Item=&'a str>) -> Result<(),Vec<String>> {
+        let missing=self.missing(ids);
+        if missing.is_empty(){Ok(())}else{Err(missing)}
+    }
+    pub fn resolve(&self, edid:&str, projectiles:u32)->Option<ResolvedRound>{
+        ResolvedRound::new(self.get(edid)?,projectiles).ok()
+    }
     pub fn missing<'a>(&self,ids:impl IntoIterator<Item=&'a str>)->Vec<String>{
         let mut v:Vec<_>=ids.into_iter().filter(|id|self.get(id).is_none()).map(str::to_ascii_lowercase).collect();
         v.sort();v.dedup();v
