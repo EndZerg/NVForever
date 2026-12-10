@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/wu-combat-check.yml'
       - 'crates/fnv-combat/**'
+      - 'crates/fnv-game/**'
       - 'engine/nvf-play/src/combat.rs'
       - 'tools/wu/**'
 permissions:
@@ -23,6 +24,10 @@ jobs:
           ./wu-ammo-tests
       - name: Native combat regression tests
         run: cargo test --locked -p fnv-combat --lib wu_ammo
+      - name: WU health profile regression
+        run: cargo test --locked -p fnv-game --lib wu_health_table_explicit_records_only
+      - name: WU difficulty regression
+        run: cargo test --locked -p fnv-game --lib wu_equal_damage_preserves_legacy_when_disabled
   combined:
     needs: verify
     runs-on: windows-latest
