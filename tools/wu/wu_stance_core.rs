@@ -5,6 +5,12 @@
 pub enum Stance { #[default] Stand, Crouch, Prone }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action { Lower, Rise, Vault, Climb }
+/// Lean remains available for every ordinary grounded gait. Do not treat
+/// always-run, strafe, backpedal or diagonal input as a special action.
+/// The native adapter separately checks grounded state and swept clearance.
+pub fn lean_locomotion_allowed(jump:bool,sprint:bool)->bool {
+    !jump && !sprint
+}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Context {
     pub live: bool,
@@ -222,6 +228,21 @@ mod tests {
         assert_eq!(c.request_traversal(candidate(),context()),Err(Refusal::Busy));
         assert_eq!(c.tick(0.01,false,true,false),Tick::Cancelled(Action::Vault));
         assert!(c.transition().is_none());
+    }
+    #[test] fn lean_persists_across_ground_gait_changes(){
+        let mut c=Controller::default();
+        for crouched in [false,false,true,true,false] {
+            c.sync_native(crouched);
+            let ctx=Context{lean_animation:lean_locomotion_allowed(false,false),..context()};
+            assert!(c.update_lean(1.0,1.0,1.0,ctx,0.1)>0.0);
+        }
+        // Jump or dedicated sprint is still a valid cancellation.
+        for (jump,sprint) in [(true,false),(false,true),(true,true)] {
+            let ctx=Context{lean_animation:lean_locomotion_allowed(jump,sprint),..context()};
+            assert_eq!(c.update_lean(1.0,1.0,1.0,ctx,0.1),0.0);
+        }
+        assert!(c.update_lean(-1.0,1.0,1.0,context(),0.1)<0.0);
+        assert_eq!(c.update_lean(-1.0,0.0,1.0,context(),0.1),0.0);
     }
     #[test] fn lean_respects_obstacles_and_missing_assets(){
         let mut c=Controller::default();

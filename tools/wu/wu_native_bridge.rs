@@ -302,14 +302,14 @@ fn observe(
         || toddler.as_deref().is_some_and(|t|t.active) || c.cinematic || c.scene_cam || c.wheel;
     let live=state.as_deref().is_some_and(|s|*s.get()==PlayState::Playing) && ch.is_some();
     let crouched=intent.as_deref().is_some_and(|i|i.sneak)||c.sneak;
-    let slow=intent.as_deref().is_none_or(|i|!i.jump&&(i.forward.abs()+i.right.abs()<0.05||i.walk||crouched));
+    let lean_gait=crate::wu_stance_core::lean_locomotion_allowed(intent.as_deref().is_some_and(|i|i.jump),c.sprint_held);
     let enabled=wu.as_deref().is_some_and(|w|w.lean_enabled);
     let armored=wu.as_deref().is_some_and(|w|w.armor_id.is_some());
     native.context=Context {
         live,grounded,swimming,locked,
         power_armor:armored,
         prone_space:false, rise_space:false, prone_animation:false,
-        lean_animation:enabled&&!armored&&slow&&!c.sprint_held&&!c.third_person_view()
+        lean_animation:enabled&&!armored&&lean_gait&&!c.third_person_view()
             &&c.talk_camera==0.0&&!input.suppressed()&&!input.controller()&&!input.held(Control::Use)
             &&crate::player::look_input_on(&cursor,false),
     };

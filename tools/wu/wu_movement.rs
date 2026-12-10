@@ -136,7 +136,7 @@ pub fn register(app: &mut App) {
             None=>"Wear a Power Armor suit with a stable editor ID to manage its profile.".into(),
         })
     });
-    toggle!("wu-lean","Lean (experimental)","Hold Num 4 or Num 6 while stationary or walking/crouched, including aiming. Requires Bodycam and Directional Shooting. Off by default.",lean_enabled);
+    toggle!("wu-lean","Lean (experimental)","Hold Num 4 or Num 6 while standing, walking, running or crouch-moving, including aiming. Dedicated sprint and jump cancel lean. Requires Bodycam and Directional Shooting. Off by default.",lean_enabled);
     toggle!("wu-prone","Prone crawl (experimental)","Num 2 to enter holstered, either view. Compatible pistols and rifles may draw after the native KF set is validated. Off by default.",prone_enabled);
     slider!("wu-crawl-pace","Prone crawl pace","Additional speed multiplier on the native walking/sneaking gait.",crawl_pace,0.1_f32,1.0_f32);
     slider!("wu-prone-spread","Prone spread","Additional multiplier on grounded prone stability, after the crouch factor.",prone_spread,0.1_f32,1.0_f32);

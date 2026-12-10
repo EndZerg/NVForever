@@ -87,3 +87,6 @@ New explicit path catalogue and one-time diagnostic in drive_body decode 14 sele
 ## Combined test candidate
 - Integrated Windows check and native collision regression for aca8bb7 succeeded (run 48361013509); 6089f51 per-suit profiles passed preflight (48361680921).
 - A single guarded test artifact workflow checks the exact combined revision, then builds once only if verification and Windows type-check pass. Includes MO2 config, local asset staging helper and acceptance instructions. Stable v0.2 unchanged. No stable release declaration. Third-person full-body traversal, advanced sprint traversal, unsupported weapon poses, provisional balance and in-game acceptance remain limitations.
+
+## Combined candidate feedback: lean gait gate
+- Removed the normal-movement rejection from lean admission after the user's report. Ordinary grounded gait no longer resets the lean state solely because movement input is nonzero and walk is false. Existing swept clearance at present and predicted feet, dedicated sprint/jump restrictions and pose composition preserved. Added standalone state regression and updated settings description. Not yet Windows-compiled or game-tested; batch with approved keyboard changes.
