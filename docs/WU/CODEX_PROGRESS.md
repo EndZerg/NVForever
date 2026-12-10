@@ -79,6 +79,6 @@
 
 ## Combined Windows candidate for gameplay verification
 
-- At `ea22747f8`, all 25 native `nvf-play` WU tests and all 57 parent player-body tests passed on Linux. Movement preflight and the Ubuntu combat job passed on GitHub Actions. The combined Windows check and the full Linux application suite in the release profile are running.
+- At `ea22747f8`, all 25 native `nvf-play` WU tests and all 57 parent player-body tests passed on Linux. Movement preflight and the Ubuntu combat job passed on GitHub Actions. The full Linux `cargo test --release --locked -p nvforever --lib` run passed 3,620 tests, with three ignored. It also passed the six rendering cases that hit debug assertions in the earlier run.
 - The user will perform gameplay acceptance after receiving the files. Requested one Packages 01+02 Windows test artifact through `tools/wu/PACKAGE_TEST_REQUEST`. The artifact workflow runs the automated gates on its exact source before building and uploading. Game files and third-party animation assets remain local to the player's installation. Production combat tables and balance acceptance are pending.
 - Candidate source `d86c7d1c4` passed the package workflow's Linux verification and combined Windows type check. The [candidate workflow](https://github.com/EndZerg/NVForever/actions/runs/48593643864) is running the native Windows WU tests before the executable build. The next verification is the uploaded ZIP, including the executable, module, instructions and source SHA.
