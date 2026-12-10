@@ -36,3 +36,9 @@
 - Tightened ammunition admission to known ballistic launch chains and their alternates. Native ordinary NPC fire requires carried compatible ammo. Script-requested shots still use their launch rules. No balance table was supplied. The projectile, health, damage and injury tests have passed in the root crates. The latest engine check and test-target compilation passed for the preceding penetration revision. Native execution and validation of the latest coverage and injury changes are in progress.
 - Corrected activation helper references and initialized the optional ammunition policy in the old bullet-sound fixture. The Windows workflow now includes the new targeted engine regressions. It has not executed for the local commits.
 - Cloud configuration draft saved with the tested Rust and Linux dependency installation script and WU startup instructions. Publication is pending review in environment settings.
+- Combat checkpoint: `5d58756c7`.
+
+## 2026-12-10 · movement admission regressions
+
+- A prone request times out if the native holster never finishes. Added integrated ECS fixtures for pending entry, cancellation by a script lock, a stalled holster, and lean while moving with the Pip-Boy Glance input mode taking priority.
+- The fixtures supply pose readiness directly. Actual KF compatibility, visible shoulder and muzzle alignment, and live Vault remain playtest gates.

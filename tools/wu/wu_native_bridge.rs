@@ -1,4 +1,4 @@
-//! Native movement observation and experimental stationary lean.
+//! Native movement observation, lean, prone and low vault.
 use bevy::prelude::*;
 use bevy::window::{CursorOptions,PrimaryWindow};
 use fnv_collide::{Iso,Shape};
@@ -9,6 +9,7 @@ use fnv_phys::{Character, CharacterStep, PhysWorld, Owner};
 use crate::wu_movement::WuMovement;
 
 pub const MAX_LEAN_DEG:f32=12.0;
+const PRONE_HOLSTER_TIMEOUT_SECS: f64 = 5.0;
 #[derive(Resource, Default)]
 pub struct NativeStance {
     pub controller: Controller,
@@ -23,7 +24,7 @@ pub struct NativeStance {
     pub prone_pose_context_ok: bool,
     pub prone_weapon_ready: Option<u32>,
     pub prone_holstered: bool,
-    prone_entry_requested: bool,
+    prone_entry_requested: Option<f64>,
     pub prone_exit_requested: bool,
     pub prone_settle:f32,
     prone_return_sneak: bool,
@@ -233,7 +234,7 @@ fn observe(
         native.prone_pose_context_ok=false;
         native.prone_weapon_ready=None;
         native.prone_holstered=false;
-        native.prone_entry_requested=false;
+        native.prone_entry_requested=None;
         native.prone_exit_requested=false;
         native.prone_settle=0.0;
         native.travel_serial=Some(p.travel_serial);
@@ -257,12 +258,15 @@ fn observe(
         &&p.player.as_ref().is_some_and(|ch|ch.grounded&&!ch.swimming);
     if prone || !prone_allowed || native.traversing() || input.suppressed()
         || input.controller() || !crate::player::look_input_on(&cursor,false) {
-        native.prone_entry_requested = false;
+        native.prone_entry_requested = None;
     } else if prone_toggle {
-        native.prone_entry_requested = !native.prone_entry_requested;
-        if native.prone_entry_requested && (c.weapon_out || !native.prone_holstered) {
+        native.prone_entry_requested = native.prone_entry_requested.is_none().then(|| time.elapsed_secs_f64());
+        if native.prone_entry_requested.is_some() && (c.weapon_out || !native.prone_holstered) {
             info!("WU prone: waiting for the native holster animation");
         }
+    } else if native.prone_entry_requested.is_some_and(|at| time.elapsed_secs_f64() - at >= PRONE_HOLSTER_TIMEOUT_SECS) {
+        native.prone_entry_requested = None;
+        info!("WU prone: holster did not complete; entry cancelled");
     }
     // Report only a deliberate key edge, never every frame. This separates
     // input admission, animation readiness, control state and physical clearance.
@@ -305,13 +309,13 @@ fn observe(
             native.body_height=p.player.as_ref().map(|ch|ch.params.height);
             return
         }
-    } else if native.prone_entry_requested {
+    } else if native.prone_entry_requested.is_some() {
         c.weapon_out = false;
         c.aiming = false;
         c.trigger = false;
         c.reload = false;
         if let (true, Some(pl), Some(ch)) = (native.prone_holstered, player.as_deref(), p.player.as_mut()) {
-            native.prone_entry_requested = false;
+            native.prone_entry_requested = None;
             if p.world.wu_set_prone(ch,Some(pl.heading)) {
                 native.prone_return_sneak=c.sneak;
                 native.prone_exit_requested=false;
@@ -394,5 +398,91 @@ fn observe(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::state::app::StatesPlugin;
+    use bevy::window::CursorGrabMode;
+
+    fn movement_scene() -> App {
+        let mut phys = PhysState::default();
+        let mut ch = phys.world.add_character(1, Default::default(), [0.0, 0.0, 2.0]);
+        ch.grounded = true;
+        phys.player = Some(ch);
+        let mut wu = WuMovement::default();
+        wu.prone_enabled = true;
+        wu.lean_enabled = true;
+        let mut app = App::new();
+        app.add_plugins(StatesPlugin)
+            .insert_state(PlayState::Playing)
+            .insert_resource(phys)
+            .insert_resource(NativeStance {
+                travel_serial: Some(0), prone_view_ok: true, prone_clip_mask: 0b11111, ..Default::default()
+            })
+            .insert_resource(wu)
+            .insert_resource(Player {
+                heading: 0.0, pitch: 0.0, eye_height: 112.0, feet: [0.0, 0.0, 2.0],
+                body_eye: None, body_view: None, placed: None,
+            })
+            .insert_resource(PlayerControl { weapon_out: true, ..Default::default() })
+            .init_resource::<crate::bindings::Bindings>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Time>()
+            .add_systems(Update, observe);
+        app.world_mut().spawn((PrimaryWindow, CursorOptions { grab_mode: CursorGrabMode::Confined, ..Default::default() }));
+        app
+    }
+
+    #[test]
+    fn wu_prone_entry_waits_for_holstering_and_cancels_when_blocked() {
+        for cancel in [false, true] {
+            let mut app = movement_scene();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyC);
+            app.update();
+            assert!(!app.world().resource::<PlayerControl>().weapon_out);
+            assert!(app.world().resource::<NativeStance>().prone_entry_requested.is_some());
+            assert!(!app.world().resource::<PhysState>().player.as_ref().is_some_and(PhysWorld::wu_is_prone));
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::KeyC);
+            if cancel {
+                app.insert_resource(ControlLocks { movement: true, ..Default::default() });
+                app.update();
+                app.world_mut().remove_resource::<ControlLocks>();
+            }
+            app.world_mut().resource_mut::<NativeStance>().prone_holstered = true;
+            app.update();
+            assert_eq!(app.world().resource::<PhysState>().player.as_ref().is_some_and(PhysWorld::wu_is_prone), !cancel);
+            assert!(app.world().resource::<NativeStance>().prone_entry_requested.is_none());
+        }
+    }
+
+    #[test]
+    fn wu_prone_releases_a_stalled_holster_request() {
+        let mut app = movement_scene();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyC);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::KeyC);
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(PRONE_HOLSTER_TIMEOUT_SECS));
+        app.update();
+        assert!(app.world().resource::<NativeStance>().prone_entry_requested.is_none());
+    }
+
+    #[test]
+    fn wu_lean_stays_active_with_ground_movement_and_yields_to_glance() {
+        let mut app = movement_scene();
+        app.insert_resource(MoveIntent { forward: 1.0, right: -1.0, ..Default::default() });
+        app.world_mut().resource_mut::<PhysState>().player.as_mut().unwrap().velocity = [20.0, 10.0];
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(0.1));
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
+        app.update();
+        assert!(app.world().resource::<NativeStance>().controller.lean() > 0.0);
+        app.insert_resource(crate::bindings::ControlHold { glance: true, ..Default::default() });
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<NativeStance>().controller.lean(), 0.0);
     }
 }
