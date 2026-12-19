@@ -46,7 +46,10 @@ Owner approved variant B (Unfiltered Ammo) and rules 1.3.4, without objections. 
 
 Exact DT and actor-passage modifiers are pending chapters 1.5–1.6. Incendiary, explosive, shotgun buckshot/magnum buckshot/slug/flechette/Dragon's Breath/Pulse Slug/Bean Bag/Coin Shot and energy cells require separate game profiles in subsequent chapters. Preserve original crafting, Hand Loader perk, merchant inventory/distribution, ammo switching, and availability. Same damage rules for player and NPC. No new ammo types in the first playable release. Only map combinations that actually exist in verified loaded records; examples are not proof of record availability. Preserve native condition mechanics; condition does not alter base ammo damage. Approval is design-only, no implementation or tests claimed.
 
-## Chapter 1.4 — Projectile speed and physics
-Pending owner approval. Preserve native game projectile data and use game-only tuning; no real-world ballistic tables.
+## Chapter 1.4 — Projectile speed and physics (approved 2026-12-20)
+Owner approved variant B (Advanced Physics) and rules 1.4.1–1.4.5 without objections. Supported ballistic weapons use the native moving-projectile system with game-defined speed and gravity profiles by weapon, travel time, collision with actors and solid scenery, and finite projectile lifetime. No homing, ricochet, solid terrain/object penetration, arbitrary disappearance, or distance-only base damage falloff. Actor passage is governed by chapter 1.5. Store immutable shot properties at launch; switching weapon or ammo must not change an in-flight shot. Shotgun pellets, energy and explosive projectile categories retain explicit separate handling. Reuse native physics and collision infrastructure; no per-projectile scripts or duplicate physics system. Verify collision continuity under low FPS and game time scaling, cleanup, parity for player/NPC, and Bodycam/recoil regressions. Use existing fictional game data and configurable game profiles; exact numerical tuning and compatibility require verification. No real-world ballistic tables. Design approval only; no implementation or test claim.
+
+## Chapter 1.5 — Actor passage
+Pending owner approval. Scope is fictional NPC collision processing in the game engine; see existing project constraints (maximum three NPC passes, no repeat actor hits, solid scenery ends flight).
 
 See [first playable roadmap](FIRST_PLAYABLE_ROADMAP.md) and [previous combat scope](COMBAT_WEAPONS_SCOPE.md).
