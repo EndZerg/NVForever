@@ -5,7 +5,10 @@ Owner approved variant B (Limited Health Progression), rules 2.1.1–2.1.4 and 2
 
 Provisional species values: humans 100–250 HP; Super Mutants and Nightkin 375–600 HP; standard adult Deathclaw 1000 HP. Illustrative comparison values are not finalized actor mappings. Prior Behemoth range 900–1300 remains historical working context to reconcile in its own chapter. Distinct creature/robot profiles will be approved individually. Design approval only; no implementation or completed tests claimed.
 
-## Chapter 2.2 — Player, SPECIAL and progression
-Pending owner approval. Define the bounded human HP formula and preserve existing non-HP SPECIAL effects; no automatic health growth on level-up.
+## Chapter 2.2 — Player, SPECIAL and progression (approved 2026-12-20)
+Owner approved variant B (Balanced RPG Progression), rules 2.2.1–2.2.5 and 2.2.7 without objections. Endurance is the sole SPECIAL attribute directly contributing to maximum HP; preserve other native SPECIAL effects unless incompatible with approved combat rules. Provisional human game HP formula: min(250, 100 + 10 * (effective END - 1) + approved explicit HP bonuses), with effective END bounded to 1–10. Life Giver contributes a provisional +30 HP; Endurance implant contributes +1 END within the attribute cap, not a second direct HP bonus. Include explicit eligible perk, equipment and temporary bonuses without double counting. No automatic level-up HP gains; no new perks or implants in first playable release. Preserve native perk and implant mechanics except necessary compatibility adjustments. Recompute maximum on attribute, perk, equipment and temporary-effect changes; increasing maximum HP does not heal, decreasing maximum clamps current HP to the new maximum. Same rules for ordinary human NPCs. Hard human maximum 250 HP including temporary/equipment bonuses. Preserve protected/scripted actor semantics per chapter 2.1. Exact native record identities and negative modifiers require verification; illustrative bonus sliders are not actual item statistics. Values provisional, simulation illustrative, design approval only; no implementation or completed tests claimed.
+
+## Chapter 2.3 — Human and humanoid NPCs
+Pending owner approval. Apply the approved bounded human HP rules consistently using verified actor data; preserve original AI, quests, scripts, actor identity and protected actors. No level or difficulty HP inflation.
 
 See [first playable roadmap](FIRST_PLAYABLE_ROADMAP.md) and [approved ballistics concept](BALLISTICS_DESIGN.md).
