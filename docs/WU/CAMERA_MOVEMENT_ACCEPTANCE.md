@@ -1,5 +1,8 @@
 # WU Package 01 — Camera & Movement acceptance
 
+> **Scope update — 2026-12-20:** Bodycam is reported complete by the owner; preserve it and accepted recoil, verify regressions. Prone and leaning are to be removed from the playable build. Vault and other advanced movement work are deferred, not acceptance gates.
+> [First playable roadmap](FIRST_PLAYABLE_ROADMAP.md) is authoritative for the next release. The material below is retained as historical design and implementation evidence; superseded gates are not active requirements.
+
 This is a release gate for the native NVForever fork, not a declaration that the package is finished.
 
 ## Baseline and constraints

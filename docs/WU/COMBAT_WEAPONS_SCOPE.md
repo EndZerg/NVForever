@@ -1,4 +1,7 @@
 # WU Package 02 — Combat & Weapons
+
+> **Scope update — 2026-12-20:** Ballistics and health are the active core. Focus, specialization progression, medical hooks as a separate task, movement fixes and broader features do not block the first playable build. Preserve earlier work but do not activate non-core experiments by default.
+> [First playable roadmap](FIRST_PLAYABLE_ROADMAP.md) is authoritative for the next release. The material below is retained as historical design and implementation evidence; superseded gates are not active requirements.
 Approved scope 2026-12-10. Combined delivery with the fixes to package 01. Preserve accepted recoil. Native NVForever fork, wu-dev, singleplayer first.
 
 ## Recovered user decisions (design constraints, not implementation claims)
