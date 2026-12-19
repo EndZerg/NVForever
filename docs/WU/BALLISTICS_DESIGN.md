@@ -25,7 +25,28 @@ Owner explicitly approved variant B (Unfiltered, 1.0x) without objections and ap
 
 Shotgun values are per shell total, not per pellet; detailed allocation is pending chapter 1.8. Unique weapons and weapon condition do not modify base ammo damage. Preserve existing calibers and their availability; no new calibers for now. Mod weapons use matching existing ammo profiles with explicit verified record identity; no guessed fallback. Special ammo, energy, explosive and other nonstandard records require explicit classification and approval. HP examples and simplified simulation are illustrative only. This records design approval, not implementation or completed tests.
 
-## Chapter 1.3 — Ammo variants
-Pending owner approval.
+## Chapter 1.3 — Ammo variants (approved 2026-12-20)
+Owner approved variant B (Unfiltered Ammo) and rules 1.3.4, without objections. The percentages below are provisional fictional game-balance modifiers, not final tuning or real-world data.
+
+| Existing game profile | Base DMG multiplier | Game property |
+|---|---:|---|
+| Standard | 100% | General purpose |
+| Hollow Point | 130% | DT penalty |
+| AP | 90% | DT bonus |
+| JHP | 120% | Specialized profile |
+| JSP | 115% | Premium general profile |
+| JFP | 110% | Specialized profile |
+| SWC | 110% | Specialized profile |
+| Match | 100% | In-game accuracy bonus |
+| +P | 110% | Increased native weapon wear |
+| Super | 120% | Increased native weapon wear |
+| Surplus | 95% | Cheaper alternative |
+| Junk | 85% | Low-quality alternative |
+| Plinking | 75% | Cheap training alternative |
+
+Exact DT and actor-passage modifiers are pending chapters 1.5–1.6. Incendiary, explosive, shotgun buckshot/magnum buckshot/slug/flechette/Dragon's Breath/Pulse Slug/Bean Bag/Coin Shot and energy cells require separate game profiles in subsequent chapters. Preserve original crafting, Hand Loader perk, merchant inventory/distribution, ammo switching, and availability. Same damage rules for player and NPC. No new ammo types in the first playable release. Only map combinations that actually exist in verified loaded records; examples are not proof of record availability. Preserve native condition mechanics; condition does not alter base ammo damage. Approval is design-only, no implementation or tests claimed.
+
+## Chapter 1.4 — Projectile speed and physics
+Pending owner approval. Preserve native game projectile data and use game-only tuning; no real-world ballistic tables.
 
 See [first playable roadmap](FIRST_PLAYABLE_ROADMAP.md) and [previous combat scope](COMBAT_WEAPONS_SCOPE.md).
