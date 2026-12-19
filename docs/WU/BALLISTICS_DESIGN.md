@@ -52,7 +52,22 @@ Owner approved variant B (Advanced Physics) and rules 1.4.1–1.4.5 without obje
 ## Chapter 1.5 — Actor passage (approved 2026-12-20)
 Owner approved variant B (Advanced Penetration), rules 1.5.1–1.5.3 and test plan 1.5.5 without objections. Scope is fictional game collision processing. Reuse existing native projectile integration and per-projectile actor history. Maximum three NPC passes; no duplicate damage to the same actor from a projectile. Armor-stopped projectiles and collisions with solid scenery terminate flight; no ricochet or projectile splitting. Preserve native friendly fire and identical player/NPC rules. Solid doors, windows with solid collision, walls, furniture and terrain end flight. Explosive projectiles are a separate category. Use existing game ammo profiles and NPC protection; precise profile tuning remains pending. Test duplicate actor collision, passage limit, armor-stop, solid obstacle, low FPS, player/NPC parity and in-flight snapshot after switching weapons. Design and test plan approved, not implementation or completed tests.
 
-## Chapter 1.6 — Armor, DT and DR
-Pending owner approval. Preserve previously approved game-only rules: DT may reduce damage to zero, DR reduces remaining damage, same player/NPC calculation and no artificial minimum damage.
+## Chapter 1.6 — Armor, DT and DR (approved 2026-12-20)
+Owner approved variant C (Advanced Armor & Natural Resistance), rules 1.6.1–1.6.5 and 1.6.7 without objections. Apply game DT as a flat deduction with a zero floor, then game DR as a percentage reduction of the remainder. No artificial minimum damage. Existing armor categories retain native mobility, repair, condition and wear mechanics; condition can affect protection. Rebalance existing equipment and add explicitly mapped game-native resistance profiles for enemy categories, including robots, mutants and creatures. No new armor types, plates, components, repair system, or Power Armor frame/station system in the first playable release. Same calculation for player and NPC, no level or difficulty armor scaling. Zone-specific protection is pending chapter 1.7.
+
+Provisional fictional game balance ranges (not final item statistics or real-world protective performance):
+
+| Existing game category | DT | DR |
+|---|---:|---:|
+| Clothing | 0–3 | 0–5% |
+| Light Armor | 5–15 | 0–10% |
+| Medium Armor | 15–30 | 10–20% |
+| Heavy Armor | 30–50 | 15–30% |
+| Power Armor | 50–80 | 25–50% |
+
+Illustrative simulations are not completed tests. Exact item and creature mappings, stacking rules, damage-type resistance and ammo-specific game modifiers require reconciliation. Design approval only; no source implementation or tests claimed.
+
+## Chapter 1.7 — Hit zones
+Pending owner approval. Reuse native game hit zones, limb-condition and armor equipment systems; preserve scripted actor behavior. Use fictional game mechanics only.
 
 See [first playable roadmap](FIRST_PLAYABLE_ROADMAP.md) and [previous combat scope](COMBAT_WEAPONS_SCOPE.md).
