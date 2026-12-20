@@ -90,3 +90,9 @@
 - Fallout Unfiltered remains the project; prioritize Bodycam (user reports complete), ballistics and HP in a light-overhaul playable build. Preserve accepted recoil. Remove prone and leaning from the playable build rather than completing their prior acceptance gates; safely restore stock controls where applicable. Other broad overhaul systems and non-core experimental mechanics are deferred, not erased.
 - Authoritative scope: [FIRST_PLAYABLE_ROADMAP.md](FIRST_PLAYABLE_ROADMAP.md). Updated AGENTS.md and marked the prior camera/combat acceptance documents historical where superseded.
 - Prior Windows artifact and test results remain historical evidence only. This entry is a documentation change; no native source, CI gate, production balance table or executable was modified or tested. Next: isolate the core profile, remove prone/leaning exposure/dependencies, regress Bodycam/recoil, complete ballistics/HP, update package gates and build/test the actual candidate.
+
+## 2026-12-20 · concept closure and Codex handoff
+
+- Owner approved 2.11–2.13 (B, B, B) and chapter 3 final integration without objections. All 24 ballistics and health sections are now approved. Working values and test plans are not completed tests.
+- Added [CODEX_IMPLEMENTATION.md](CODEX_IMPLEMENTATION.md), updated AGENTS.md and FIRST_PLAYABLE_ROADMAP.md, and closed HEALTH_DESIGN.md. BALLISTICS_DESIGN.md historical design-stage pause is superseded for the subsequent implementation session.
+- No native source, config tables, workflow triggers or executable changed in this documentation commit. No new tests/build/gameplay run. Previous Windows artifact remains historical. Next: inventory exact source/CI, P0 core profile and removal of prone/leaning, then P1–P3 as assigned. Remaining profile mappings, working balance, licensed data and actual validation are tracked in the handoff.
