@@ -17,7 +17,17 @@ Owner approved variant B (Advanced Ghoul Profiles), rules 2.4.1–2.4.4 and 2.4.
 ## Chapter 2.5 — Super Mutants and Nightkin (approved 2026-12-20)
 Owner approved variant B (Advanced Mutant Profiles), rules 2.5.1–2.5.6 and 2.5.8 without objections. Both Super Mutant and Nightkin use the same provisional tier HP: standard 375, experienced 450, elite 500, Master 600. These are balance profiles, not new actor variants or automatic rank bonuses; map to verified existing game records. Standard variants cap at 600 HP. Nightkin do not receive an automatic HP bonus over equivalent Super Mutants. Both have natural DT/DR and radiation immunity in the approved design; poison, energy and explosive resistance values remain pending chapter 2.10. Preserve equipment protection, native AI, abilities, weapon use and Nightkin Stealth Boy behavior. Marcus, Lily, Davison and Tabitha receive individual profiles with original quest/script semantics; no companion-only HP inflation. No new mutations, global regeneration, new enemy variants, playable mutant race, level or difficulty HP scaling. Support existing base game and DLC actors; Behemoth is conditional on supported content and deferred to dangerous creatures. Values provisional, design approval only; no implementation or completed tests claimed.
 
-## Chapter 2.6 — Animals and insects
-Pending owner approval. Use fixed, explicitly mapped game creature HP profiles, preserve native AI and special effects; reserve dangerous creatures and bosses for chapters 2.7 and 2.9.
+## Chapter 2.6 — Animals and insects (approved 2026-12-20)
+Owner approved variant B (Advanced Wildlife Profiles), rules 2.6.1–2.6.7 and 2.6.9 without objections. Fixed provisional fictional game HP profiles:
+
+- Animals: Coyote Pup 40, Coyote 80, Dog 100, Vicious Dog 120, Mole Rat 80, Giant Mole Rat 150, Brahmin 250, Bighorner 350, Bighorner Bull 450.
+- Geckos: Young Gecko 60, Gecko 120, Golden Gecko 200, Fire Gecko 350, Green Gecko 400.
+- Insects: Radroach 20, Bloatfly 40, Giant Mantis Nymph 35, Giant Mantis 80, Giant Mantis Female 100, Giant Worker Ant 80, Giant Soldier Ant 150, Giant Ant Queen 300, Fire Ant Worker 120, Fire Ant Warrior 180, Fire Ant Soldier 250.
+- Scorpions: Bark Scorpion 60, Bark Scorpion Hunter 100, Small Radscorpion 120, Radscorpion 250, Giant Radscorpion 500.
+
+Names are working profile labels; verify actual base game/DLC record identities before assignment. Do not invent missing creatures or assign ambiguous variants by guesswork. Natural protection is low for ordinary animals, individually mapped for mutated animals/geckos/scorpions, species-dependent for insects, and damage-type-specific for elemental variants. Exact DT/DR and resistance values are pending chapter 2.10. Preserve native AI, poison and fire effects, pack behavior, loot, respawn, spawn placement and original abilities. No new species, random HP increases, global regeneration, reproduction/evolution, or level/difficulty HP scaling. Support existing base game and DLC; dangerous creatures and legendary bosses are addressed separately in 2.7 and 2.9. Values provisional, design approval only; no implementation or completed tests claimed.
+
+## Chapter 2.7 — Deathclaws and dangerous creatures
+Pending owner approval. Standard adult Deathclaw baseline 1000 game HP; distinguish verified existing creature variants with fixed profiles. Behemoth is conditional on supported content, not a requirement to add a creature absent from native New Vegas. Legendary/unique bosses remain chapter 2.9.
 
 See [first playable roadmap](FIRST_PLAYABLE_ROADMAP.md) and [approved ballistics concept](BALLISTICS_DESIGN.md).
