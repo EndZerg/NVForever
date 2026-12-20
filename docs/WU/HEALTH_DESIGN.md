@@ -27,7 +27,17 @@ Owner approved variant B (Advanced Wildlife Profiles), rules 2.6.1–2.6.7 and 2
 
 Names are working profile labels; verify actual base game/DLC record identities before assignment. Do not invent missing creatures or assign ambiguous variants by guesswork. Natural protection is low for ordinary animals, individually mapped for mutated animals/geckos/scorpions, species-dependent for insects, and damage-type-specific for elemental variants. Exact DT/DR and resistance values are pending chapter 2.10. Preserve native AI, poison and fire effects, pack behavior, loot, respawn, spawn placement and original abilities. No new species, random HP increases, global regeneration, reproduction/evolution, or level/difficulty HP scaling. Support existing base game and DLC; dangerous creatures and legendary bosses are addressed separately in 2.7 and 2.9. Values provisional, design approval only; no implementation or completed tests claimed.
 
-## Chapter 2.7 — Deathclaws and dangerous creatures
-Pending owner approval. Standard adult Deathclaw baseline 1000 game HP; distinguish verified existing creature variants with fixed profiles. Behemoth is conditional on supported content, not a requirement to add a creature absent from native New Vegas. Legendary/unique bosses remain chapter 2.9.
+## Chapter 2.7 — Deathclaws and dangerous creatures (approved 2026-12-20)
+Owner approved variant B (Advanced Creature Profiles), rules 2.7.1–2.7.8 and 2.7.10 without objections. Fixed provisional fictional game HP profiles:
+- Deathclaws: Baby 250, Young 500, Blind 800, standard adult 1000, Irradiated 1200, Mother 1400, Alpha Male 1500. Legendary Deathclaw and Rawr are deferred to chapter 2.9.
+- Cazadors: Young 150, standard 300, Giant 500.
+- Nightstalkers: Young 100, standard 250, Den Mother 450.
+- Centaurs: standard 300, Evolved 500, Giant Evolved 750.
+- DLC creature profiles: Spore Carrier Runt 150, standard 250, Savage 400, Brute 500; Spore Plant 200; Tunneler 450, Hulking Tunneler 700; Ghost Person 300–450; Cyberdog 200–350. Ranges need explicit record-level assignments and tuning.
+- Optional mod compatibility only: Behemoth 900, Advanced 1100, Elite 1300. Do not add Behemoths or require mods that add them.
+Names are provisional profile labels, not confirmed loaded record identities; verify actual variants, avoid overlapping mappings, and do not invent absent records. Preserve native AI, movement, placement, special abilities, Cazador poison, and Ghost Person revival and native death conditions. Integrate natural DT/DR and damage-type resistance (chapter 2.10); no new abilities, global regeneration, new species, level/difficulty scaling or new boss phases. Preserve base game/DLC and shared combat rules. Values provisional, design approval only; no implementation or completed tests claimed.
+
+## Chapter 2.8 — Robots
+Pending owner approval. Define fixed game HP profiles for verified existing robotic actor variants, preserve native AI, scripted behaviors, and repair/special effects. Reconcile natural DT/DR and energy resistance in chapter 2.10; no new robotic content required.
 
 See [first playable roadmap](FIRST_PLAYABLE_ROADMAP.md) and [approved ballistics concept](BALLISTICS_DESIGN.md).
