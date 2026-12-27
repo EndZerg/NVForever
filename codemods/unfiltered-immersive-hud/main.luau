@@ -2,6 +2,7 @@
 -- NVForever 0.10.2 / Code Mod API 0.2. Diagnostic overlay, not a replacement.
 local PLAYER = 0x14
 local EXTENDED = UF_EXTENDED == true
+local T = assert(UF_TELEMETRY, "telemetry.luau must load first")
 local SLICES = 24
 local WIDTH, SLOPE = 0.23, 0.036
 local AMBER = { r = 1, g = 0.741, b = 0.314, a = 1 }
@@ -61,7 +62,7 @@ local function text(key, x, y, value, align)
     return upsert(key, {
         x = x, y = y, text = value, font_size = 16,
         color = AMBER, align = align, shadow = true, z_order = 21,
-    }, hud_overlay.draw_text, hud_overlay.update_text, value)
+    }, hud_overlay.draw_text, hud_overlay.update_text, string.format("%.6f:%.6f:%s:%s", x, y, align, value)
 end
 
 local function bar(key, y, amount, reference, color)
@@ -84,8 +85,11 @@ end
 
 -- Only these literal read queries are used. NVForever gates script.call behind
 -- game.write even for queries; the default manifest does NOT grant that capability.
+local READ_QUERIES = {GetActorValueModifier=true, GetEquippedObject=true,
+    GetPlayerCurrentAmmo=true, GetPlayerCurrentAmmoRounds=true, GetWeaponHealthPerc=true,
+    GetWeaponAmmo=true, GetWeaponRegenRate=true, GetName=true, GetWeaponIsAutomatic=true}
 local function query(name, subject, args)
-    if not EXTENDED then return nil end
+    if not EXTENDED or not READ_QUERIES[name] then return nil end
     local ok, value = pcall(script.call, name, subject, args)
     if ok then return value end
     return nil
@@ -102,28 +106,30 @@ local function pool(av, code)
     return current, base, "base"
 end
 
+local function optional_text(key, x, y, value, align)
+    if value == nil then return release(key) end
+    return text(key, x, y, value, align)
+end
+
+local function compass()
+    local heading = T.heading(hud_overlay.world_to_screen)
+    local data = T.compass(heading)
+    if not optional_text("heading", 0.5, 0.045, data and data.label, "center") then return false end
+    for i=1,5 do
+        local tick = data and data.ticks[i]
+        if not optional_text("tick"..i, tick and tick.x or 0.5, tick and tick.y or 0.095,
+            tick and tick.label, "center") then return false end
+    end
+    return true
+end
+
 local function ammo()
     if not EXTENDED then return true end
-    local form = query("GetPlayerCurrentAmmo", nil, {})
-    if type(form) ~= "table" or not finite(form.form) or form.form <= 0
-        or form.form % 1 ~= 0 or form.form > 4294967295 then
-        return release("ammo") and release("cnd")
-    end
-    local rounds = query("GetPlayerCurrentAmmoRounds", nil, {})
-    local count = inventory.count(PLAYER, form.form)
-    if not finite(rounds) or rounds < 0 or rounds % 1 ~= 0
-        or not finite(count) or count < 0 or count % 1 ~= 0 then
-        return release("ammo") and release("cnd")
-    end
-    -- Raw magazine and inventory count; not reserve (recharging/throwables differ).
-    if not text("ammo", 0.965, 0.69, string.format("MAG %.0f  |  INV %.0f", rounds, count), "right") then
-        return false
-    end
-    local cnd = query("GetWeaponHealthPerc", PLAYER, {})
-    if finite(cnd) and cnd >= 0 and cnd <= 100 then
-        return text("cnd", 0.965, 0.73, string.format("CND %.0f%%", cnd), "right")
-    end
-    return release("cnd")
+    local data = T.weapon(query, inventory.count)
+    return optional_text("ammo", 0.965, 0.65, data.ammo, "right")
+        and optional_text("ammo_name", 0.965, 0.69, data.name, "right")
+        and optional_text("mode", 0.965, 0.73, data.mode, "right")
+        and optional_text("cnd", 0.965, 0.77, data.cnd, "right")
 end
 
 local function update()
@@ -138,7 +144,7 @@ local function update()
         and bar("hp", 0.70, hp, hp_ref, RED)
         and text("ap_label", 0.035, 0.73, string.format("AP %.0f (%s %.0f)", ap, ap_kind, ap_ref), "left")
         and bar("ap", 0.80, ap, ap_ref, AMBER)
-        and ammo()) then
+        and compass() and ammo()) then
         fail("overlay command rejected")
         return
     end
@@ -154,7 +160,7 @@ function on_init()
     events.subscribe("tick")
     events.subscribe("game-loaded")
     events.subscribe("new-game")
-    log.info("Unfiltered Immersive HUD 0.2.0: diagnostic; extended=" .. tostring(EXTENDED))
+    log.info("Unfiltered Immersive HUD 0.3.0: diagnostic; extended=" .. tostring(EXTENDED))
     safe_update()
 end
 
