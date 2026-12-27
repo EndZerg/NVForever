@@ -4,7 +4,7 @@ local live, next_id, draws, updates, calls = {}, 0, 0, 0, 0
 local reject_update, reject_release, dead, deny_mod = false, false, false, false
 local ammo_form, rounds, carried, condition = {form = 42}, 12, 20, 85
 local subscriptions = {}
-local opts = {animate_bars=false, condition_bar=false}
+local opts = {animate_bars=false, condition_bar=false, tilt_digits=false}
 config = {get_float=function(k) return opts[k] end, get_bool=function(k) return opts[k] end}
 local yaw, pitch, projection_missing, singular = 0, 0, false, false
 local weapon, declared_ammo, regen, automatic = {form=99}, {form=42}, 0, 1
@@ -28,7 +28,8 @@ actors = {
     get_base_av = function(id, av) assert(id == 0x14); return bases[av] end,
     is_dead = function(id) assert(id == 0x14); return dead end,
 }
-hud_overlay = { draw_text = draw, draw_bar = draw, update_text = update, update_bar = update, world_to_screen = project }
+local reject_icon=false
+hud_overlay = { draw_icon = function(spec) if reject_icon then return nil end; return draw(spec) end, draw_text = draw, draw_bar = draw, update_text = update, update_bar = update, world_to_screen = project }
 mod_scope = { release_handle = function(id)
     if reject_release then return nil, {code = "failed"} end
     if not live[id] then return nil, {code = "not-found"} end
@@ -81,6 +82,7 @@ local function check_bar(red, fraction)
 end
 dofile("telemetry.luau")
 dofile("presentation.luau")
+dofile("digits.luau")
 for _,h in ipairs({0,45,90,135,180,225,270,315,359}) do
     yaw=h; pitch=37
     local got=UF_TELEMETRY.heading(project)
@@ -134,7 +136,7 @@ local P = UF_PRESENTATION
 local cfg = P.settings({get_float=function(k) return ({scale=99,opacity=0/0,tilt=-4})[k] end})
 assert(cfg.scale==1.25 and cfg.opacity==1 and cfg.tilt==0)
 assert(P.approach(1,0,cfg)==0.65 and P.approach(nil,0.2,cfg)==0.2)
-opts = {animate_bars=true, condition_bar=true, response=0.5, opacity=0.6, scale=1.2}
+opts = {tilt_digits=false, animate_bars=true, condition_bar=true, response=0.5, opacity=0.6, scale=1.2}
 values.Health=200; values.ActionPoints=80; deny_mod=true; condition=80
 UF_EXTENDED=true; dofile("main.luau"); on_init()
 assert(count()==84)
@@ -158,3 +160,33 @@ opts.enabled=true; on_config_changed("enabled"); tick(); assert(count()==28)
 opts.show_weapon=false; on_config_changed("show_weapon"); tick(); assert(count()==0)
 on_shutdown(); assert(count()==0)
 print("PASS: configuration bounds, animation, mirrored CND, opacity, scale, live configuration, component toggles")
+
+-- Integration smoke with mock host: no ASCII digits in any native text.
+local function assert_rotated()
+    local icons=0
+    for _,spec in pairs(live) do
+        if spec.text then assert(not spec.text:find("[0-9]")) end
+        if spec.asset then
+            assert(spec.asset:match("^assets/digits/[lr][0-9]%.png$"))
+            assert(spec.w>0 and spec.h>0 and spec.x>=0 and spec.y>=0)
+            icons=icons+1
+        end
+    end
+    assert(icons>0 and count()<=126)
+end
+opts={tilt_digits=true,animate_bars=false,condition_bar=true}
+values.Health=185; values.ActionPoints=70; bases.Health=200; bases.ActionPoints=80
+rounds=12; carried=20; condition=85; yaw=91; deny_mod=false
+UF_EXTENDED=true; dofile("main.luau"); on_init()
+assert_rotated()
+local n=draws; tick(); assert(draws==n)
+values.Health=9; rounds=1; yaw=359; tick(); assert_rotated()
+rounds=4294967295; carried=4294967295; regen=2; tick(); assert_rotated()
+reject_icon=true; values.Health=55; tick(); assert(count()==0)
+reject_icon=false; tick(); assert_rotated()
+opts.tilt=0; on_config_changed("tilt"); tick(); assert(find_text("HP 55"))
+opts.tilt=1; on_config_changed("tilt"); tick(); assert_rotated()
+opts.enabled=false; on_config_changed("enabled"); tick(); assert(count()==0)
+opts.enabled=true; on_config_changed("enabled"); tick(); assert_rotated()
+on_shutdown(); assert(count()==0)
+print("PASS: integrated mock tilted HUD, icon failure, maximum ammo, config transitions and shutdown")

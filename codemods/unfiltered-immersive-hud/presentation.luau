@@ -26,6 +26,7 @@ function P.settings(host)
         enabled=bool("enabled", true), vitals=bool("show_vitals", true),
         compass=bool("show_compass", true), weapon=bool("show_weapon", true),
         condition_bar=bool("condition_bar", true), animate=bool("animate_bars", true),
+        tilt_digits=bool("tilt_digits", true),
         scale=num("scale", 1, 0.75, 1.25), opacity=num("opacity", 1, 0.2, 1),
         margin=num("side_margin", 0.035, 0.02, 0.14),
         left_y=num("left_y", 0.63, 0.48, 0.68),

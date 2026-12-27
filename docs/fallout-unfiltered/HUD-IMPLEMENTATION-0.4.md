@@ -15,3 +15,10 @@ Exit 0. Python tomllib also parsed all 14 config keys, verified types/descriptio
 - config.toml 1a153612ba90d98c73083fca81331c3d9c47d2db
 - tests/mock.lua 450aa6e92c93f86f4a6fa8841def0d77150c6c01
 No native Luau host, fnvtool check, runtime configuration callback, game screenshot or GPU/performance test performed. User currently cannot run game. Offline tests do not establish host compatibility. No claims of fully smooth live rendering or complete native HUD replacement. Continue independent Pip-Boy audit/framework with these runtime gates retained.
+
+## Tilted digits follow-up (0.4.0)
+Implemented default-on tilt_digits using original transparent 24x28 PNG glyphs raster-rotated +12/-12 degrees. All ASCII digits in each existing readout use icon handles, including compass and ammo names; ordinary letters/units are native text with estimated widths. The tilt setting adjusts row slope; 0 or explicit tilt_digits=false restores old rendering. 12 strips per bar instead of 24 while tilted, to respect the documented 128-element maximum: 36 bars + 75 explicit line slots + 15 tick slots = 126. 20 cached textures (<64). No engine change or added capability. Draw-only icons are released before replacement, unchanged elements retained, overflow explicitly labelled VALUE TOO WIDE; cleanup paths and native fallback preserved. API 0.4 has no new transform for this overlay; minimum API 0.2 remains correct.
+### Executed offline
+- Lua 5.4 via liblua5.4: tests/digits.lua PASS (mirror geometry, asset selection, uint32 ammo, overflow, visibility settings, cleanup and worst-case bound).
+- Python/Pillow: all 20 actual PNGs decoded as 24x28 RGBA; alpha range 0–255; opposite versions differ; deterministic regeneration using generate_digits.py. All 20 returned Git blob IDs matched locally computed Git blob IDs.
+- Added integrated mock test to tests/mock.lua; this full test and native fnvtool/Luau host validation are not yet executed in this follow-up. Real font spacing, texture rendering, clipping, resolution/aspect-ratio and host failure handling remain runtime gates; no actual game test or native HUD suppression.

@@ -4,7 +4,7 @@ local PLAYER = 0x14
 local EXTENDED = UF_EXTENDED == true
 local T = assert(UF_TELEMETRY, "telemetry.luau must load first")
 local P = assert(UF_PRESENTATION, "presentation.luau must load first")
-local SLICES = 24
+local D = assert(UF_DIGITS, "digits.luau must load first")
 local settings, pending, animated = nil, true, {}
 local AMBER = { r = 1, g = 0.741, b = 0.314, a = 1 }
 local RED = { r = 0.88, g = 0.24, b = 0.19, a = 1 }
@@ -60,7 +60,7 @@ local function upsert(key, spec, draw, update, stamp)
     return true
 end
 
-local function text(key, x, y, value, align)
+local function plain_text(key, x, y, value, align)
     return upsert(key, {
         x = x, y = y, text = value, font_size = 16*settings.scale,
         color = P.tint(AMBER, settings.opacity), align = align, shadow = true, z_order = 21,
@@ -76,7 +76,33 @@ local function clear_group(prefix)
     return success
 end
 
+local function put_part(key,p)
+    local stamp=string.format("%.6f:%.6f:%.6f:%.6f:%.3f:%s:%s",p.x,p.y,p.w,p.h,p.font,p.asset or "",p.text or "")
+    if handles[key] and last[key]==stamp then return true end
+    if not release(key) then return false end
+    local h
+    if p.asset then
+        h=hud_overlay.draw_icon({asset=p.asset,x=p.x,y=p.y,w=p.w,h=p.h,
+            tint=P.tint(AMBER,settings.opacity),z_order=21})
+    else
+        h=hud_overlay.draw_text({x=p.x,y=p.y,text=p.text,font_size=p.font,
+            color=P.tint(AMBER,settings.opacity),align="left",shadow=true,z_order=21})
+    end
+    if not h then return false end
+    handles[key],last[key]=h,stamp
+    return true
+end
+
+local function text(key,x,y,value,align)
+    if D.active(settings) then
+        return D.render(key,value,x,y,align,settings,put_part,release)
+    end
+    if value==nil then return release(key) end
+    return plain_text(key,x,y,value,align)
+end
+
 local function bar(key, y, amount, reference, color, right)
+    local SLICES = D.active(settings) and D.SLICES or 24
     local fill = P.approach(animated[key], amount/reference, settings)
     animated[key] = fill
     for i = 0, SLICES - 1 do
@@ -115,7 +141,6 @@ local function pool(av, code)
 end
 
 local function optional_text(key, x, y, value, align)
-    if value == nil then return release(key) end
     return text(key, x, y, value, align)
 end
 
