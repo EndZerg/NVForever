@@ -1,12 +1,12 @@
 id = "unfiltered-immersive-hud"
 name = "Unfiltered Immersive HUD"
-version = "0.3.0"
+version = "0.4.0"
 api = "0.2"
 runtime = "luau"
-scripts = ["extended.luau", "telemetry.luau", "main.luau"]
+scripts = ["extended.luau", "telemetry.luau", "presentation.luau", "main.luau"]
 authors = ["Fallout Unfiltered"]
 license = "GPL-3.0-or-later"
 description = "Opt-in extended weapon telemetry and pool diagnostics; requires broad game.write for read queries. Native HUD remains enabled."
-permissions = ["game.read", "events", "ui.overlay", "game.write"]
-script-permissions = ["game.read", "events", "ui.overlay", "game.write"]
+permissions = ["game.read", "events", "ui.overlay", "config", "game.write"]
+script-permissions = ["game.read", "events", "ui.overlay", "config", "game.write"]
 function-prefix = "UnfilteredHud_"
