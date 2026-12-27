@@ -46,7 +46,7 @@ Decision date: 2026-12-27. Target: NVForever 0.10.2, Fallout: New Vegas with all
 ### UI / HUD
 - Vanilla UI Plus; ySI – Sorting Ycons; Consistent Pip-Boy Icons v4; PipBoy UI Tweaks; B42 Descriptions; Menu Search; MCM + MCM BugFix 2; MCM Extender.
 - Modern Minimap and DarNified UI not selected. No standalone MCM development project.
-- HP indicator research (not yet approved): native target HP bar exists; for floating enemy bars, Enemy Vitals (https://www.nexusmods.com/newvegas/mods/100612), Habitable Enemy Health (https://www.nexusmods.com/newvegas/mods/91973), Enemy Health Bars – Target Marking (https://www.nexusmods.com/newvegas/mods/99056). None verified on 0.10.2. Enemy Vitals needs MCM/MCM Extender and xNVSE/JIP/JohnnyGuitar/ShowOff script functions and checks versions; never install original DLLs as a compatibility fix. Test only one HUD candidate if approved, including native HUD overlap, visibility, health accuracy and performance.
+- Approved 2026-12-27: One HUD – oHUD 1.3.1 (https://www.nexusmods.com/newvegas/mods/44757?tab=files). Customize the player's own HUD (health/AP, compass, ammo); desired compass at top center, exact layout to be tested. Retain native target HP indicator; no additional enemy health bars. Verify MCM configuration, interaction with Vanilla UI Plus, and whether NVF's native HUD honors oHUD positioning. Not confirmed installed or functional.
 
 ## Excluded and postponed
 - Excluded: graphics mods, companion modifications, faction wars/overhauls, legendary enemies/items, Monster Mod, base building, TTW. Clean co-op remains separate.
