@@ -1,6 +1,6 @@
 # Fallout Unfiltered V2 — Native UI
 
-Status: approved visual concept; diagnostic HUD 0.2.0 implemented, Lua 5.4 mocked tests passed; actual NVForever host/game tests pending. See [0.2 audit and test evidence](HUD-IMPLEMENTATION-0.2.md) and [package](../../codemods/unfiltered-immersive-hud/README.md).
+Status: approved visual concept; diagnostic HUD 0.3.0 source implemented, Lua 5.4 mocked tests passed; actual NVForever host/game tests pending. See [0.3 audit and test evidence](HUD-IMPLEMENTATION-0.3.md) and [package](../../codemods/unfiltered-immersive-hud/README.md).
 
 ## A — Immersive HUD
 - Player HP: continuous red bar, current/max numeric readout; AP: continuous amber bar.
@@ -19,7 +19,7 @@ Status: approved visual concept; diagnostic HUD 0.2.0 implemented, Lua 5.4 mocke
 - https://wiki.nv-forever.com/code-mods/api-versions : current development documentation describes API 0.2 HUD overlays and API 0.3 interactive menus; neither availability nor exact signature is established for 0.10.2 by this documentation.
 - https://wiki.nv-forever.com/code-mods/permissions : ui.overlay and ui.menus are distinct permissions.
 - https://wiki.nv-forever.com/mods/mod-support : existing Pip-Boy XML support; most HUD still engine-drawn.
-- Exact upstream tag v0.10.2 now accessible. Manifest accepts 0.1, 0.2, 0.3, 0.3.1, 0.4; source confirms overlay primitives and interactive menu host. Tagged engine codemod_hud.rs confirms global HudView.shown also hides custom overlays. Hand-built native HUD Hide HUD Key supports grouped corner visibility, not tile HUD. 0.2.0 uses stepped slant and optional modifier/ammo diagnostic queries; automatic hiding, camera compass, true reserve and wrist display replacement remain unresolved. See [static audit](CODEMOD-API-AUDIT-0.10.2.md); runtime acceptance remains required.
+- Exact upstream tag v0.10.2 now accessible. Manifest accepts 0.1, 0.2, 0.3, 0.3.1, 0.4; source confirms overlay primitives and interactive menu host. Tagged engine codemod_hud.rs confirms global HudView.shown also hides custom overlays. Hand-built native HUD Hide HUD Key supports grouped corner visibility, not tile HUD. 0.3.0 adds projection-derived camera heading and conditional ammo reserve calculations, ammo display name and automatic flag. Full compass markers, actual selected alternate ammo/fire mode, automatic hiding and wrist display replacement remain unresolved. See [static audit](CODEMOD-API-AUDIT-0.10.2.md); runtime acceptance remains required.
 - Prefer Luau for proof of concept if supported; Rust/Wasm if required and supported. Use only declared permissions, avoid native DLLs, external dependencies and memory access. No fabricated API calls.
 - Gate 1: minimal overlay and correct HP/AP, show/hide native elements selectively, compass heading, ammo data. If unavailable, report the gap; keep original HUD. Alternative XML layout or future stable release needs evaluation, not automatic engine upgrade.
 - Gate 2: perspective rendering, screen anchors/aspect ratios, menus/dialogue/VATS/loading/death/save/load, controller, performance, disabling mod restores original HUD.
