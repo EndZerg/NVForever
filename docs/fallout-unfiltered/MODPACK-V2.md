@@ -46,7 +46,10 @@ Decision date: 2026-12-27. Target: NVForever 0.10.2, Fallout: New Vegas with all
 ### UI / HUD
 - Vanilla UI Plus; ySI – Sorting Ycons; Consistent Pip-Boy Icons v4; PipBoy UI Tweaks; B42 Descriptions; Menu Search; MCM + MCM BugFix 2; MCM Extender.
 - Modern Minimap and DarNified UI not selected. No standalone MCM development project.
-- Approved 2026-12-27: One HUD – oHUD 1.3.1 (https://www.nexusmods.com/newvegas/mods/44757?tab=files). Customize the player's own HUD (health/AP, compass, ammo); desired compass at top center, exact layout to be tested. Retain native target HP indicator; no additional enemy health bars. Verify MCM configuration, interaction with Vanilla UI Plus, and whether NVF's native HUD honors oHUD positioning. Not confirmed installed or functional.
+- Revised 2026-12-27: prioritize an original, standalone NVForever Code Mod, Unfiltered Immersive HUD, over One HUD and Simple Health and AP Bars. These third-party HUD replacements are fallback options only, not installation requirements. Target: smooth FO4-inspired player HP/AP bars, red HP with current/max values, amber AP, top-center compass, inward perspective tilt of lower panels, ammo/reserve, caliber, fire mode, weapon condition and minimalist crosshair. Preserve native enemy HP and unrelated alerts. No complete FO4 HUD overhaul.
+- Conditional second module: Unfiltered Pip-Boy, after successful HUD prototype. Existing approved Pip-Boy/UI mods remain until equivalent functionality has been implemented and verified; do not remove them prematurely. Detailed Pip-Boy appearance and feature scope are not approved yet.
+- Technical gate: exact v0.10.2 Code Mod API audit required before implementation. Upstream v0.10.2 release explicitly excludes newer Code Mod/menu features slated for v0.11.0. Current wiki describes overlays in API 0.2 and interactive menus in API 0.3; do not assume these APIs exist in the target build. If unavailable, keep stable target and report options before changing engine version. No engine patches or nightly migration without explicit approval.
+- See [Native UI design and feasibility gates](NATIVE-UI.md).
 
 ## Excluded and postponed
 - Excluded: graphics mods, companion modifications, faction wars/overhauls, legendary enemies/items, Monster Mod, base building, TTW. Clean co-op remains separate.
