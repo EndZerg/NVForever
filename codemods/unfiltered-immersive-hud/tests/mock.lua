@@ -15,6 +15,8 @@ local function project(p)
     return {depth=(p.x-15000)*math.sin(h)*math.cos(v)+(p.y+500)*math.cos(h)*math.cos(v)+(p.z-300)*math.sin(v), on_screen=false}
 end
 local function draw(spec)
+    local allocated=0; for _ in pairs(live) do allocated=allocated+1 end
+    assert(allocated<128, "transient handle limit")
     next_id = next_id + 1; draws = draws + 1; live[next_id] = spec
     return next_id
 end
@@ -190,3 +192,20 @@ opts.enabled=false; on_config_changed("enabled"); tick(); assert(count()==0)
 opts.enabled=true; on_config_changed("enabled"); tick(); assert_rotated()
 on_shutdown(); assert(count()==0)
 print("PASS: integrated mock tilted HUD, icon failure, maximum ammo, config transitions and shutdown")
+
+-- Default-on tilted mode needs no script.call and animates the 12-strip bars.
+opts={response=0.5}; UF_EXTENDED=nil; values.Health=200; values.ActionPoints=80
+local prior_calls=calls; dofile("main.luau"); on_init(); assert_rotated()
+local function tilted_health()
+    local n,total=0,0
+    for _,spec in pairs(live) do
+        if spec.value~=nil and spec.fill.r<1 then n=n+1; total=total+spec.value end
+    end
+    assert(n==12); return total/n
+end
+assert(tilted_health()==1 and calls==prior_calls)
+values.Health=0; tick(); assert(tilted_health()==0.5); assert_rotated()
+local before=draws; reject_release=true; values.Health=42; tick(); tick(); assert(draws==before)
+reject_release=false; tick(); assert_rotated(); assert(calls==prior_calls)
+on_shutdown(); assert(count()==0)
+print("PASS: default-on tilted animation, read-only path, transient allocation and failed-release retry")
