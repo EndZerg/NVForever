@@ -1,31 +1,41 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- Target: NVForever v0.10.2 / Code Mod API 0.2 only.
--- Alpha overlay, not a native HUD replacement. Never changes game state.
+-- NVForever 0.10.2 / Code Mod API 0.2. Diagnostic overlay, not a replacement.
 local PLAYER = 0x14
-local AMBER = { r = 1.0, g = 0.741, b = 0.314, a = 1.0 }
-local RED = { r = 0.88, g = 0.24, b = 0.19, a = 1.0 }
+local EXTENDED = UF_EXTENDED == true
+local SLICES = 24
+local WIDTH, SLOPE = 0.23, 0.036
+local AMBER = { r = 1, g = 0.741, b = 0.314, a = 1 }
+local RED = { r = 0.88, g = 0.24, b = 0.19, a = 1 }
 local BG = { r = 0.13, g = 0.10, b = 0.06, a = 0.85 }
-local BORDER = { r = 0.43, g = 0.31, b = 0.14, a = 0.85 }
-local handles = {}
-local last = {}
-local frames = 0
-local warned = false
-local retired = false
+local CLEAR = { r = 0, g = 0, b = 0, a = 0 }
+local handles, last = {}, {}
+local frames, warned, retired, cleanup = 0, false, false, false
 
 local function finite(n)
     return type(n) == "number" and n == n and math.abs(n) < math.huge
 end
 
-local function release_all()
-    for key, handle in pairs(handles) do
-        -- The host also retires all handles on unload/reload.
-        mod_scope.release_handle(handle)
-        handles[key] = nil
+local function release(key)
+    local h = handles[key]
+    if not h then return true end
+    local ok, result, err = pcall(mod_scope.release_handle, h)
+    if ok and (result or (type(err) == "table" and err.code == "not-found")) then
+        handles[key], last[key] = nil, nil
+        return true
     end
-    last = {}
+    return false
 end
 
-local function failed(message)
+local function release_all()
+    local success = true
+    for key in pairs(handles) do
+        if not release(key) then success = false end
+    end
+    cleanup = not success
+    return success
+end
+
+local function fail(message)
     release_all()
     if not warned then
         log.warn("unfiltered-hud: " .. message .. "; native HUD untouched")
@@ -34,66 +44,102 @@ local function failed(message)
 end
 
 local function upsert(key, spec, draw, update, stamp)
-    local handle = handles[key]
-    if handle and last[key] == stamp then
-        return true
+    local h = handles[key]
+    if h and last[key] == stamp then return true end
+    if h then
+        if not update(h, spec) then return false end
+    else
+        h = draw(spec)
+        if not h then return false end
+        handles[key] = h
     end
-    if handle then
-        local ok = update(handle, spec)
-        if ok then
-            last[key] = stamp
-            return true
-        end
-        -- Never create a replacement while ownership of the old handle is unknown.
-        return false
-    end
-    local h = draw(spec)
-    if not h then
-        return false
-    end
-    handles[key] = h
     last[key] = stamp
     return true
 end
 
 local function text(key, x, y, value, align)
     return upsert(key, {
-        x = x, y = y, text = value, font_size = 16.0,
+        x = x, y = y, text = value, font_size = 16,
         color = AMBER, align = align, shadow = true, z_order = 21,
     }, hud_overlay.draw_text, hud_overlay.update_text, value)
 end
 
 local function bar(key, y, amount, reference, color)
-    local fraction = math.max(0, math.min(1, amount / reference))
-    return upsert(key, {
-        x = 0.035, y = y, w = 0.23, h = 0.013,
-        value = fraction, fill = color, bg = BG, border_color = BORDER,
-        z_order = 20,
-    }, hud_overlay.draw_bar, hud_overlay.update_bar, fraction)
+    local fill = math.max(0, math.min(1, amount / reference))
+    -- Stair-step slant, not a rotated or perspective-transformed widget.
+    for i = 0, SLICES - 1 do
+        local fraction = math.max(0, math.min(1, fill * SLICES - i))
+        if not upsert(key .. i, {
+            x = 0.035 + WIDTH * i / SLICES,
+            y = y - SLOPE * i / (SLICES - 1),
+            w = WIDTH / SLICES, h = 0.014,
+            value = fraction, fill = color, bg = BG, border_color = CLEAR,
+            z_order = 20,
+        }, hud_overlay.draw_bar, hud_overlay.update_bar, fraction) then
+            return false
+        end
+    end
+    return true
+end
+
+-- Only these literal read queries are used. NVForever gates script.call behind
+-- game.write even for queries; the default manifest does NOT grant that capability.
+local function query(name, subject, args)
+    if not EXTENDED then return nil end
+    local ok, value = pcall(script.call, name, subject, args)
+    if ok then return value end
+    return nil
+end
+
+local function pool(av, code)
+    local current = actors.get_av(PLAYER, av)
+    local base = actors.get_base_av(PLAYER, av)
+    if not finite(current) or not finite(base) or base <= 0 then return nil end
+    local mod = query("GetActorValueModifier", PLAYER, {code, 3})
+    if finite(mod) and finite(base + mod) and base + mod > 0 then
+        return current, base + mod, "calc"
+    end
+    return current, base, "base"
+end
+
+local function ammo()
+    if not EXTENDED then return true end
+    local form = query("GetPlayerCurrentAmmo", nil, {})
+    if type(form) ~= "table" or not finite(form.form) or form.form <= 0
+        or form.form % 1 ~= 0 or form.form > 4294967295 then
+        return release("ammo") and release("cnd")
+    end
+    local rounds = query("GetPlayerCurrentAmmoRounds", nil, {})
+    local count = inventory.count(PLAYER, form.form)
+    if not finite(rounds) or rounds < 0 or rounds % 1 ~= 0
+        or not finite(count) or count < 0 or count % 1 ~= 0 then
+        return release("ammo") and release("cnd")
+    end
+    -- Raw magazine and inventory count; not reserve (recharging/throwables differ).
+    if not text("ammo", 0.965, 0.69, string.format("MAG %.0f  |  INV %.0f", rounds, count), "right") then
+        return false
+    end
+    local cnd = query("GetWeaponHealthPerc", PLAYER, {})
+    if finite(cnd) and cnd >= 0 and cnd <= 100 then
+        return text("cnd", 0.965, 0.73, string.format("CND %.0f%%", cnd), "right")
+    end
+    return release("cnd")
 end
 
 local function update()
     if retired then return end
-    -- Both bases are diagnostic references, not guaranteed effective maxima.
-    -- Tagged functions/actor.rs includes base overrides, permanent and temporary modifiers.
-    local hp = actors.get_av(PLAYER, "Health")
-    local hp_base = actors.get_base_av(PLAYER, "Health")
-    local ap = actors.get_av(PLAYER, "ActionPoints")
-    local ap_base = actors.get_base_av(PLAYER, "ActionPoints")
-    if not finite(hp) or not finite(hp_base) or hp_base <= 0
-        or not finite(ap) or not finite(ap_base) or ap_base <= 0 then
-        failed("actor data unavailable")
-        return
-    end
-    -- Do not duplicate the original lower-left block during the diagnostic stage.
-    -- Coordinates are provisional, above the stock HUD.
-    local hp_label = string.format("HP  %.0f (base %.0f)", hp, hp_base)
-    local ap_label = string.format("AP  %.0f (base %.0f)", ap, ap_base)
-    if not (text("hp_label", 0.035, 0.69, hp_label, "left")
-        and bar("hp_bar", 0.722, hp, hp_base, RED)
-        and text("ap_label", 0.035, 0.75, ap_label, "left")
-        and bar("ap_bar", 0.782, ap, ap_base, AMBER)) then
-        failed("overlay command rejected")
+    if cleanup and not release_all() then return end
+    if actors.is_dead(PLAYER) then release_all(); return end
+    local hp, hp_ref, hp_kind = pool("Health", 16)
+    local ap, ap_ref, ap_kind = pool("ActionPoints", 12)
+    if hp == nil or ap == nil then fail("actor data unavailable"); return end
+    -- AP is raw actor value, not net of VATS reservations.
+    if not (text("hp_label", 0.035, 0.63, string.format("HP %.0f (%s %.0f)", hp, hp_kind, hp_ref), "left")
+        and bar("hp", 0.70, hp, hp_ref, RED)
+        and text("ap_label", 0.035, 0.73, string.format("AP %.0f (%s %.0f)", ap, ap_kind, ap_ref), "left")
+        and bar("ap", 0.80, ap, ap_ref, AMBER)
+        and ammo()) then
+        fail("overlay command rejected")
         return
     end
     warned = false
@@ -101,16 +147,14 @@ end
 
 local function safe_update()
     local ok, err = pcall(update)
-    if not ok then
-        failed("update error: " .. tostring(err))
-    end
+    if not ok then fail("update error: " .. tostring(err)) end
 end
 
 function on_init()
     events.subscribe("tick")
     events.subscribe("game-loaded")
     events.subscribe("new-game")
-    log.info("Unfiltered Immersive HUD 0.1.0: diagnostic overlay; native HUD retained")
+    log.info("Unfiltered Immersive HUD 0.2.0: diagnostic; extended=" .. tostring(EXTENDED))
     safe_update()
 end
 
