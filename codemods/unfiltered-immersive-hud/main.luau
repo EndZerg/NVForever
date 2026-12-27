@@ -3,8 +3,9 @@
 local PLAYER = 0x14
 local EXTENDED = UF_EXTENDED == true
 local T = assert(UF_TELEMETRY, "telemetry.luau must load first")
+local P = assert(UF_PRESENTATION, "presentation.luau must load first")
 local SLICES = 24
-local WIDTH, SLOPE = 0.23, 0.036
+local settings, pending, animated = nil, true, {}
 local AMBER = { r = 1, g = 0.741, b = 0.314, a = 1 }
 local RED = { r = 0.88, g = 0.24, b = 0.19, a = 1 }
 local BG = { r = 0.13, g = 0.10, b = 0.06, a = 0.85 }
@@ -33,6 +34,7 @@ local function release_all()
         if not release(key) then success = false end
     end
     cleanup = not success
+    if success then animated = {} end
     return success
 end
 
@@ -60,25 +62,31 @@ end
 
 local function text(key, x, y, value, align)
     return upsert(key, {
-        x = x, y = y, text = value, font_size = 16,
-        color = AMBER, align = align, shadow = true, z_order = 21,
+        x = x, y = y, text = value, font_size = 16*settings.scale,
+        color = P.tint(AMBER, settings.opacity), align = align, shadow = true, z_order = 21,
     }, hud_overlay.draw_text, hud_overlay.update_text, string.format("%.6f:%.6f:%s:%s", x, y, align, value))
 end
 
-local function bar(key, y, amount, reference, color)
-    local fill = math.max(0, math.min(1, amount / reference))
-    -- Stair-step slant, not a rotated or perspective-transformed widget.
+local function clear_group(prefix)
+    local success = true
+    for key in pairs(handles) do
+        if key:sub(1,#prefix) == prefix and not release(key) then success = false end
+    end
+    animated[prefix] = nil
+    return success
+end
+
+local function bar(key, y, amount, reference, color, right)
+    local fill = P.approach(animated[key], amount/reference, settings)
+    animated[key] = fill
     for i = 0, SLICES - 1 do
         local fraction = math.max(0, math.min(1, fill * SLICES - i))
+        local x, sy, w, h = P.strip(settings, i, SLICES, y, right)
         if not upsert(key .. i, {
-            x = 0.035 + WIDTH * i / SLICES,
-            y = y - SLOPE * i / (SLICES - 1),
-            w = WIDTH / SLICES, h = 0.014,
-            value = fraction, fill = color, bg = BG, border_color = CLEAR,
-            z_order = 20,
-        }, hud_overlay.draw_bar, hud_overlay.update_bar, fraction) then
-            return false
-        end
+            x=x, y=sy, w=w, h=h, value=fraction,
+            fill=P.tint(color,settings.opacity), bg=P.tint(BG,settings.opacity), border_color=CLEAR,
+            z_order=20,
+        }, hud_overlay.draw_bar, hud_overlay.update_bar, fraction) then return false end
     end
     return true
 end
@@ -112,42 +120,53 @@ local function optional_text(key, x, y, value, align)
 end
 
 local function compass()
-    local heading = T.heading(hud_overlay.world_to_screen)
-    local data = T.compass(heading)
-    if not optional_text("heading", 0.5, 0.045, data and data.label, "center") then return false end
+    local data = settings.compass and T.compass(T.heading(hud_overlay.world_to_screen)) or nil
+    if not optional_text("heading", 0.5, settings.compass_y, data and data.label, "center") then return false end
     for i=1,5 do
         local tick = data and data.ticks[i]
-        if not optional_text("tick"..i, tick and tick.x or 0.5, tick and tick.y or 0.095,
-            tick and tick.label, "center") then return false end
+        local x = tick and 0.5+(tick.x-0.5)*settings.scale or 0.5
+        local y = tick and settings.compass_y+(tick.y-0.045)*settings.scale or settings.compass_y
+        if not optional_text("tick"..i,x,y,tick and tick.label,"center") then return false end
     end
     return true
 end
 
 local function ammo()
-    if not EXTENDED then return true end
-    local data = T.weapon(query, inventory.count)
-    return optional_text("ammo", 0.965, 0.65, data.ammo, "right")
-        and optional_text("ammo_name", 0.965, 0.69, data.name, "right")
-        and optional_text("mode", 0.965, 0.73, data.mode, "right")
-        and optional_text("cnd", 0.965, 0.77, data.cnd, "right")
+    local data = EXTENDED and settings.weapon and T.weapon(query, inventory.count) or {}
+    local x,y,k = 1-settings.margin,settings.right_y,settings.scale
+    if not (optional_text("ammo", x,y,data.ammo,"right")
+        and optional_text("ammo_name",x,y+0.04*k,data.name,"right")
+        and optional_text("mode",x,y+0.08*k,data.mode,"right")
+        and optional_text("cnd",x,y+0.12*k,data.cnd,"right")) then return false end
+    if settings.condition_bar and data.cnd_fraction ~= nil then
+        return bar("cndbar",y+0.17*k,data.cnd_fraction,1,AMBER,true)
+    end
+    return clear_group("cndbar")
 end
 
 local function update()
     if retired then return end
     if cleanup and not release_all() then return end
-    if actors.is_dead(PLAYER) then release_all(); return end
-    local hp, hp_ref, hp_kind = pool("Health", 16)
-    local ap, ap_ref, ap_kind = pool("ActionPoints", 12)
-    if hp == nil or ap == nil then fail("actor data unavailable"); return end
-    -- AP is raw actor value, not net of VATS reservations.
-    if not (text("hp_label", 0.035, 0.63, string.format("HP %.0f (%s %.0f)", hp, hp_kind, hp_ref), "left")
-        and bar("hp", 0.70, hp, hp_ref, RED)
-        and text("ap_label", 0.035, 0.73, string.format("AP %.0f (%s %.0f)", ap, ap_kind, ap_ref), "left")
-        and bar("ap", 0.80, ap, ap_ref, AMBER)
-        and compass() and ammo()) then
-        fail("overlay command rejected")
-        return
+    if pending then
+        if not release_all() then return end
+        settings = P.settings(config)
+        pending = false
     end
+    if not settings.enabled or actors.is_dead(PLAYER) then release_all(); return end
+    local ok = true
+    if settings.vitals then
+        local hp, hp_ref, hp_kind = pool("Health",16)
+        local ap, ap_ref, ap_kind = pool("ActionPoints",12)
+        if hp == nil or ap == nil then fail("actor data unavailable"); return end
+        local x,y,k = settings.margin,settings.left_y,settings.scale
+        ok = text("hp_label",x,y,string.format("HP %.0f (%s %.0f)",hp,hp_kind,hp_ref),"left")
+            and bar("hp",y+0.07*k,hp,hp_ref,RED,false)
+            and text("ap_label",x,y+0.10*k,string.format("AP %.0f (%s %.0f)",ap,ap_kind,ap_ref),"left")
+            and bar("ap",y+0.17*k,ap,ap_ref,AMBER,false)
+    else
+        ok = clear_group("hp") and clear_group("ap")
+    end
+    if not (ok and compass() and ammo()) then fail("overlay command rejected"); return end
     warned = false
 end
 
@@ -160,7 +179,7 @@ function on_init()
     events.subscribe("tick")
     events.subscribe("game-loaded")
     events.subscribe("new-game")
-    log.info("Unfiltered Immersive HUD 0.3.0: diagnostic; extended=" .. tostring(EXTENDED))
+    log.info("Unfiltered Immersive HUD 0.4.0: diagnostic; extended=" .. tostring(EXTENDED))
     safe_update()
 end
 
@@ -173,6 +192,10 @@ function on_event(kind, _data)
         frames = frames + 1
         if frames % 4 == 0 then safe_update() end
     end
+end
+
+function on_config_changed(_key)
+    pending = true -- rebuild only on next tick, no host mutations in callback
 end
 
 function on_shutdown()
