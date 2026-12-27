@@ -1,12 +1,12 @@
 id = "unfiltered-immersive-hud"
 name = "Unfiltered Immersive HUD"
-version = "0.2.0"
+version = "0.3.0"
 api = "0.2"
 runtime = "luau"
-scripts = ["main.luau"]
+scripts = ["telemetry.luau", "main.luau"]
 authors = ["Fallout Unfiltered"]
 license = "GPL-3.0-or-later"
-description = "Read-only slanted HP/AP diagnostic overlay for NVForever 0.10.2. Native HUD remains enabled."
+description = "Read-only slanted HP/AP and camera heading diagnostic overlay for NVForever 0.10.2. Native HUD remains enabled."
 permissions = ["game.read", "events", "ui.overlay"]
 script-permissions = ["game.read", "events", "ui.overlay"]
 function-prefix = "UnfilteredHud_"
