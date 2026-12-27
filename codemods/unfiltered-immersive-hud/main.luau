@@ -62,7 +62,7 @@ local function text(key, x, y, value, align)
     return upsert(key, {
         x = x, y = y, text = value, font_size = 16,
         color = AMBER, align = align, shadow = true, z_order = 21,
-    }, hud_overlay.draw_text, hud_overlay.update_text, string.format("%.6f:%.6f:%s:%s", x, y, align, value)
+    }, hud_overlay.draw_text, hud_overlay.update_text, string.format("%.6f:%.6f:%s:%s", x, y, align, value))
 end
 
 local function bar(key, y, amount, reference, color)
