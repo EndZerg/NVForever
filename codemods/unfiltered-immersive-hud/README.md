@@ -1,21 +1,26 @@
-# Unfiltered Immersive HUD 0.2.0
+# Unfiltered Immersive HUD 0.3.0
 
-Diagnostic proof of concept for stable **NVForever 0.10.2**, API 0.2, Luau. No Nightly, engine patch, ESP or NVSE DLL. Default package only requests game.read, events and ui.overlay. The 24 strips per bar (48 bars + 2 labels) approximate an inward slant; not true perspective, not rotated text. No game state writes. Native HUD remains enabled. Optional extended diagnostic mode adds at most 2 labels and uses script.call.
+Diagnostic source prototype, stable **NVForever v0.10.2**, API 0.2, Luau only. No Nightly, engine patches, ESP, NVSE DLL or gameplay setters. Native HUD remains enabled. Not an in-game validated release.
 
-## Installation and verification
-Use the executable, bundled script host and fnvtool from the exact 0.10.2 build. Copy this folder to an isolated development location (not the clean co-op profile). From PowerShell with the correct binaries:
+## Modes
+- Default: game.read, events, ui.overlay. HP/AP with base references, 24-strip slanted bars, projection-derived camera heading and curved five-label compass scale. 56 handles maximum; no script.call.
+- Extended: explicit opt-in via alternative manifest. Also requests game.write because this engine gates script.call behind it even for read queries. Allowlisted nine getters only. Calculated HP/AP denominators (not net VATS AP), equipped CND, guarded magazine/reserve, ammo display name and automatic flag. At most 60 handles. No actual fire-selector state or universally accurate caliber/reserve. No game state setters in supplied code.
+
+## Install / validate
+Use exact 0.10.2 binaries, bundled Luau host and fnvtool. Copy this package to an isolated dev folder, not the clean co-op profile. Keep original HUD and other UI mods installed. For default mode:
 ```powershell
 .\fnvtool.exe codemod check "C:\path\to\unfiltered-immersive-hud"
 .\nvforever.exe --codemod "C:\path\to\unfiltered-immersive-hud"
 ```
-Alternatively install to `<NVForever-home>/codemods/unfiltered-immersive-hud/` and enable/approve the three capabilities. Use one installation method at a time.
-- Default mode displays raw HP/AP and base references; base is not effective max. Keep original HUD enabled.
-- Optional extended test: make a separate copy of the package, replace its `codemod.toml` with `codemod.extended.toml` (same ID; never install both concurrently), ensure `extended.luau` is loaded first. The engine requires broad `game.write` to call even read-only script functions. Explicitly approve only if desired. The supplied code invokes only four literal read queries, not setters. Do not silently grant this permission or install the extended mode as default. Re-run fnvtool check on the alternative copy.
-- In extended mode HP/AP denominators are base + GetActorValueModifier(code,3), marked calc pending runtime comparison; AP does not subtract VATS reservations. Ammo labels are raw magazine and inventory totals (MAG/INV), not verified reserve; CND numeric only when ammo form exists. Unsupported/invalid readings are omitted or fall back to base. No live fire mode, caliber or replacement compass.
-- Expect log line "Unfiltered Immersive HUD 0.2.0: diagnostic; extended=false" (true only for opt-in). Load a disposable singleplayer save. Compare with native HUD while damage/heal, spend/regenerate AP, change equipment, temporary effects and perks, VATS, shooting/reloading/ammo swap, thrown/self-recharging weapons, empty hands. Check values, stair-step appearance and CPU cost at different resolutions.
-- Confirm pause/Pip-Boy/VATS, loading a different save, death, game start, disable/unload. No stale overlay or extra copies. Remove/disable and restart to roll back. Host ownership cleanup is a second safeguard.
-- Native Hide HUD Key supports grouped health/compass and AP/ammo hiding only on hand-built HUD; tile HUD is explicitly excluded. Test it separately, keep stock compass/weapon data/alerts until parity. Do not enable Hidden After Loading or hide the corners as a default of this prototype.
-- Offline Lua 5.4 mock passed for both modes; fnvtool check and actual game tests not executed. See [0.2 audit and test evidence](../../docs/fallout-unfiltered/HUD-IMPLEMENTATION-0.2.md).
+Alternatively install to `<NVForever-home>/codemods/unfiltered-immersive-hud/` and approve permissions. Use one installation method at a time. Ensure telemetry.luau precedes main.luau. Optional extended: separate copy, replace codemod.toml with codemod.extended.toml; extended.luau precedes telemetry.luau. Same ID, never install both concurrently. Approve broad permission explicitly, not by default.
+
+Expected log: Unfiltered Immersive HUD 0.3.0: diagnostic; extended=false (true only for opt-in). Load disposable singleplayer save. Test:
+1. HP/AP, healing, perks/aid, equipment, VATS reservation, pause/menu/death/load/reload/disable. Compare native values; calc/base labels are diagnostic.
+2. Compass N/E/S/W, wrap through north, 1st/3rd person, free look, camera pitch, invalid projection, frame lag. Projection-derived heading is not yet a full native compass; no quest/location/hostile markers. Do not hide left stock corner.
+3. Direct ammo weapons, one ammo form, ordinary and recharging weapons, empty magazine, no ammo, alternative ammo/FLST, switching, reload, thrown and melee. Direct case reports MAG/RES (calc); ambiguous case shows MAG/INV? and AMMO? name rather than claiming selected ammunition. Name comes from GetName, not parsed caliber. AUTO FLAG/NONAUTO FLAG describes record/override flag only; it is not proof of actual selected fire mode. CND only with equipped weapon.
+4. Hand-built HUD Hide HUD Key can toggle groups but also removes compass/weapon details; test separately only with ability to restore. Tile HUD is excluded by tagged documentation; visible traits rewritten each frame. No automatic suppression, no config writes, no removal of fallback mods.
+5. Check layout/text overlaps at resolutions and performance; compass uses 4 projection probes per update, 8 on fallback. No true rotated text/3D perspective; bars remain segmented.
+6. Disable/remove code mod and restart to roll back. Host auto-retires owned handles. No deliberate gameplay/save writes.
 
 ## Offline test
-From package directory: `lua tests/mock.lua` (Lua 5.4). This tests local behavior with fake engine APIs; it cannot establish compatibility with NVForever's sandbox, visuals or actual game data.
+From package directory: `lua tests/mock.lua` (Lua 5.4). Passed on tested sources, see [audit](../../docs/fallout-unfiltered/HUD-IMPLEMENTATION-0.3.md). Mock projection and script APIs are not the NVForever host. fnvtool and in-game tests remain pending.
