@@ -1,6 +1,6 @@
 # Fallout Unfiltered V2 — Native UI
 
-Status: approved direction, design only; no executable Code Mod or game test yet. Target NVForever 0.10.2 singleplayer without TTW. Original code and assets; separate switchable modules. No engine fork changes or nightly migration approved.
+Status: visual concept approved 2026-12-27; exact-tag static API audit partially completed; no executable Code Mod or game test yet. Target NVForever 0.10.2 singleplayer without TTW. Original code and assets; separate switchable modules. No engine fork changes or nightly migration approved.
 
 ## A — Immersive HUD
 - Player HP: continuous red bar, current/max numeric readout; AP: continuous amber bar.
@@ -9,8 +9,9 @@ Status: approved direction, design only; no executable Code Mod or game test yet
 - Proposed settings: tilt 0–20 degrees (10 default), scale, opacity, color, position, optional camera sway. Keep native enemy HP and unrelated alerts.
 - One HUD 1.3.1 and Simple Health and AP Bars are fallback candidates only. No full FO4 HUD overhaul. Keep vanilla HUD until safe replacement is proven.
 
-## B — Pip-Boy (conditional after HUD success)
-- Preserve physical wrist device; proposed inventory categories, search, item comparison, stats/perks/effects, weapon mods, limb health. Specific design requires later approval.
+## B — Pip-Boy (after successful HUD)
+- Approved: complete redesign of the wrist device display, retain original physical device, animations and diegetic interaction. Five tabs: STATUS, INVENTORY, DATA, MAP, RADIO. Unified amber-on-dark terminal styling; fine borders, readable text, consistent navigation, restrained CRT treatment.
+- See [approved five-screen specification](PIPBOY-DESIGN.md).
 - Existing approved Pip-Boy/UI packages remain until equivalent behavior is proven. Preserve quests, maps, radio, repair, item actions, hotkeys and controller input. A custom menu is not automatically a replacement for the wrist display.
 
 ## Technical evidence and implementation gate
@@ -18,7 +19,7 @@ Status: approved direction, design only; no executable Code Mod or game test yet
 - https://wiki.nv-forever.com/code-mods/api-versions : current development documentation describes API 0.2 HUD overlays and API 0.3 interactive menus; neither availability nor exact signature is established for 0.10.2 by this documentation.
 - https://wiki.nv-forever.com/code-mods/permissions : ui.overlay and ui.menus are distinct permissions.
 - https://wiki.nv-forever.com/mods/mod-support : existing Pip-Boy XML support; most HUD still engine-drawn.
-- Exact tagged source documentation could not be opened during preliminary public-source review. Next audit: checkout upstream v0.10.2 (5a3073b abbreviated release commit), inspect actual manifest version support, bundled fnvtool, Luau declarations/WIT, examples, render primitives, UI visibility, actor values, weapon info, camera heading, menu state, input and texture rendering. Do not copy current main APIs into stable build. Verify runtime with disposable profile.
+- Exact upstream tag v0.10.2 now accessible. Manifest accepts 0.1, 0.2, 0.3, 0.3.1, 0.4; source confirms overlay primitives and interactive menu host. No evidence yet of a selective stock HUD hide or wrist display replacement API. See [static audit](CODEMOD-API-AUDIT-0.10.2.md); runtime acceptance remains required.
 - Prefer Luau for proof of concept if supported; Rust/Wasm if required and supported. Use only declared permissions, avoid native DLLs, external dependencies and memory access. No fabricated API calls.
 - Gate 1: minimal overlay and correct HP/AP, show/hide native elements selectively, compass heading, ammo data. If unavailable, report the gap; keep original HUD. Alternative XML layout or future stable release needs evaluation, not automatic engine upgrade.
 - Gate 2: perspective rendering, screen anchors/aspect ratios, menus/dialogue/VATS/loading/death/save/load, controller, performance, disabling mod restores original HUD.
