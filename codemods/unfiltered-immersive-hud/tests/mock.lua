@@ -4,6 +4,8 @@ local live, next_id, draws, updates, calls = {}, 0, 0, 0, 0
 local reject_update, reject_release, dead, deny_mod = false, false, false, false
 local ammo_form, rounds, carried, condition = {form = 42}, 12, 20, 85
 local subscriptions = {}
+local opts = {animate_bars=false, condition_bar=false}
+config = {get_float=function(k) return opts[k] end, get_bool=function(k) return opts[k] end}
 local yaw, pitch, projection_missing, singular = 0, 0, false, false
 local weapon, declared_ammo, regen, automatic = {form=99}, {form=42}, 0, 1
 local function project(p)
@@ -78,6 +80,7 @@ local function check_bar(red, fraction)
     end
 end
 dofile("telemetry.luau")
+dofile("presentation.luau")
 for _,h in ipairs({0,45,90,135,180,225,270,315,359}) do
     yaw=h; pitch=37
     local got=UF_TELEMETRY.heading(project)
@@ -125,3 +128,33 @@ rounds=5; deny_mod=true; tick(); assert(count()==60 and find_text("HP 185 (base 
 on_event("new-game", {}); assert(count()==60)
 on_shutdown(); tick(); assert(count()==0)
 print("PASS: default/extended, compass projection/cardinals/wrap/pitch/fallback, ammo direct/list/regen/empty, flags, CND, pool, dirty updates, failure cleanup, reload and shutdown")
+
+-- New presentation tests; existing regression runs with animation/CND bar off.
+local P = UF_PRESENTATION
+local cfg = P.settings({get_float=function(k) return ({scale=99,opacity=0/0,tilt=-4})[k] end})
+assert(cfg.scale==1.25 and cfg.opacity==1 and cfg.tilt==0)
+assert(P.approach(1,0,cfg)==0.65 and P.approach(nil,0.2,cfg)==0.2)
+opts = {animate_bars=true, condition_bar=true, response=0.5, opacity=0.6, scale=1.2}
+values.Health=200; values.ActionPoints=80; deny_mod=true; condition=80
+UF_EXTENDED=true; dofile("main.luau"); on_init()
+assert(count()==84)
+values.Health=0; tick(); check_bar(true,0.5); assert(find_text("HP 0"))
+tick(); check_bar(true,0.25)
+for i=1,20 do tick() end; check_bar(true,0)
+local right={}
+for _,spec in pairs(live) do
+    if spec.value~=nil then
+        assert(math.abs(spec.fill.a-0.6)<1e-8)
+        if spec.x>0.5 then right[#right+1]=spec end
+    end
+end
+assert(#right==24); table.sort(right,function(a,b) return a.x<b.x end)
+assert(right[1].y<right[24].y)
+opts.show_compass=false; opts.show_vitals=false; opts.tilt=0; on_config_changed("tilt"); tick()
+assert(count()==28 and not find_text("HP "))
+for _,spec in pairs(live) do if spec.value~=nil then assert(math.abs(spec.y-(0.65+0.17*1.2))<1e-8) end end
+opts.enabled=false; on_config_changed("enabled"); tick(); assert(count()==0)
+opts.enabled=true; on_config_changed("enabled"); tick(); assert(count()==28)
+opts.show_weapon=false; on_config_changed("show_weapon"); tick(); assert(count()==0)
+on_shutdown(); assert(count()==0)
+print("PASS: configuration bounds, animation, mirrored CND, opacity, scale, live configuration, component toggles")
