@@ -1,6 +1,6 @@
 # Fallout Unfiltered V2 — Native UI
 
-Status: visual concept approved 2026-12-27; exact-tag static API audit partially completed; no executable Code Mod or game test yet. Target NVForever 0.10.2 singleplayer without TTW. Original code and assets; separate switchable modules. No engine fork changes or nightly migration approved.
+Status: visual concept approved 2026-12-27; stable API 0.2 diagnostic HUD source prototype 0.1.0 created and offline Lua 5.4 mock test passed. Actual NVForever host/game tests pending. See [implementation and test evidence](HUD-IMPLEMENTATION-0.1.md). Target NVForever 0.10.2 singleplayer without TTW. Original code and assets; separate switchable modules. No engine fork changes or nightly migration approved.
 
 ## A — Immersive HUD
 - Player HP: continuous red bar, current/max numeric readout; AP: continuous amber bar.
@@ -19,7 +19,7 @@ Status: visual concept approved 2026-12-27; exact-tag static API audit partially
 - https://wiki.nv-forever.com/code-mods/api-versions : current development documentation describes API 0.2 HUD overlays and API 0.3 interactive menus; neither availability nor exact signature is established for 0.10.2 by this documentation.
 - https://wiki.nv-forever.com/code-mods/permissions : ui.overlay and ui.menus are distinct permissions.
 - https://wiki.nv-forever.com/mods/mod-support : existing Pip-Boy XML support; most HUD still engine-drawn.
-- Exact upstream tag v0.10.2 now accessible. Manifest accepts 0.1, 0.2, 0.3, 0.3.1, 0.4; source confirms overlay primitives and interactive menu host. No evidence yet of a selective stock HUD hide or wrist display replacement API. See [static audit](CODEMOD-API-AUDIT-0.10.2.md); runtime acceptance remains required.
+- Exact upstream tag v0.10.2 now accessible. Manifest accepts 0.1, 0.2, 0.3, 0.3.1, 0.4; source confirms overlay primitives and interactive menu host. Tagged engine codemod_hud.rs confirms global HudView.shown also hides custom overlays; selective stock HUD hide and wrist display replacement remain unverified. See [static audit](CODEMOD-API-AUDIT-0.10.2.md); runtime acceptance remains required.
 - Prefer Luau for proof of concept if supported; Rust/Wasm if required and supported. Use only declared permissions, avoid native DLLs, external dependencies and memory access. No fabricated API calls.
 - Gate 1: minimal overlay and correct HP/AP, show/hide native elements selectively, compass heading, ammo data. If unavailable, report the gap; keep original HUD. Alternative XML layout or future stable release needs evaluation, not automatic engine upgrade.
 - Gate 2: perspective rendering, screen anchors/aspect ratios, menus/dialogue/VATS/loading/death/save/load, controller, performance, disabling mod restores original HUD.
