@@ -1,0 +1,12 @@
+id = "unfiltered-immersive-hud"
+name = "Unfiltered Immersive HUD"
+version = "0.1.0"
+api = "0.2"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Fallout Unfiltered"]
+license = "GPL-3.0-or-later"
+description = "Read-only player health and action-point overlay prototype for NVForever 0.10.2. Native HUD remains enabled."
+permissions = ["game.read", "events", "ui.overlay"]
+script-permissions = ["game.read", "events", "ui.overlay"]
+function-prefix = "UnfilteredHud_"
