@@ -4,6 +4,14 @@ local live, next_id, draws, updates, calls = {}, 0, 0, 0, 0
 local reject_update, reject_release, dead, deny_mod = false, false, false, false
 local ammo_form, rounds, carried, condition = {form = 42}, 12, 20, 85
 local subscriptions = {}
+local yaw, pitch, projection_missing, singular = 0, 0, false, false
+local weapon, declared_ammo, regen, automatic = {form=99}, {form=42}, 0, 1
+local function project(p)
+    if projection_missing then return nil end
+    if singular and p.z == 4096 then return nil end
+    local h, v = math.rad(yaw), math.rad(pitch)
+    return {depth=(p.x-15000)*math.sin(h)*math.cos(v)+(p.y+500)*math.cos(h)*math.cos(v)+(p.z-300)*math.sin(v), on_screen=false}
+end
 local function draw(spec)
     next_id = next_id + 1; draws = draws + 1; live[next_id] = spec
     return next_id
@@ -18,7 +26,7 @@ actors = {
     get_base_av = function(id, av) assert(id == 0x14); return bases[av] end,
     is_dead = function(id) assert(id == 0x14); return dead end,
 }
-hud_overlay = { draw_text = draw, draw_bar = draw, update_text = update, update_bar = update }
+hud_overlay = { draw_text = draw, draw_bar = draw, update_text = update, update_bar = update, world_to_screen = project }
 mod_scope = { release_handle = function(id)
     if reject_release then return nil, {code = "failed"} end
     if not live[id] then return nil, {code = "not-found"} end
@@ -36,7 +44,12 @@ script = { call = function(name, subject, args)
         assert(args[1] == 12); return 10
     elseif name == "GetPlayerCurrentAmmo" then assert(subject == nil); return ammo_form
     elseif name == "GetPlayerCurrentAmmoRounds" then assert(subject == nil); return rounds
-    elseif name == "GetWeaponHealthPerc" then assert(subject == 0x14); return condition end
+    elseif name == "GetWeaponHealthPerc" then assert(subject == 0x14); return condition
+    elseif name == "GetEquippedObject" then assert(subject == 0x14 and args[1] == 5); return weapon
+    elseif name == "GetWeaponAmmo" then assert(args[1].form == 99); return declared_ammo
+    elseif name == "GetWeaponRegenRate" then assert(args[1].form == 99); return regen
+    elseif name == "GetName" then assert(args[1].form == 42); return "10mm Round"
+    elseif name == "GetWeaponIsAutomatic" then assert(args[1].form == 99); return automatic end
     error("Unexpected command: " .. name)
 end }
 local function count()
@@ -64,34 +77,51 @@ local function check_bar(red, fraction)
         assert(math.abs(rows[i].x - rows[i-1].x - rows[i-1].w) < 1e-8)
     end
 end
+dofile("telemetry.luau")
+for _,h in ipairs({0,45,90,135,180,225,270,315,359}) do
+    yaw=h; pitch=37
+    local got=UF_TELEMETRY.heading(project)
+    assert(math.abs((got-h+180)%360-180) < 1e-8)
+end
+singular=true; yaw=270; assert(math.abs(UF_TELEMETRY.heading(project)-270)<1e-8); singular=false
+pitch=90; assert(UF_TELEMETRY.heading(project)==nil); pitch=0; yaw=0
+assert(UF_TELEMETRY.compass(359.9).label=="000 N")
 UF_EXTENDED = nil; dofile("main.luau"); on_init()
 assert(subscriptions.tick and subscriptions["game-loaded"] and subscriptions["new-game"])
-assert(count() == 50 and draws == 50 and calls == 0)
+assert(count() == 56 and draws == 56 and calls == 0)
 assert(find_text("HP 185 (base 200)") and find_text("AP 70 (base 80)"))
 check_bar(true, 185/200); check_bar(false, 70/80)
 tick(); assert(updates == 0 and calls == 0)
+yaw=91; tick(); assert(find_text("091 E"))
+projection_missing=true; tick(); assert(count()==50 and not find_text("091 E"))
+projection_missing=false; tick(); assert(count()==56)
 values.Health = 100; tick(); check_bar(true, 0.5); assert(find_text("HP 100"))
 values.ActionPoints = -10; tick(); check_bar(false, 0)
 values.ActionPoints = 100; tick(); check_bar(false, 1)
 reject_update = true; reject_release = true; values.Health = 101; tick()
-local saved_draws = draws; tick(); assert(draws == saved_draws and count() == 50)
-reject_update = false; reject_release = false; tick(); assert(count() == 50)
+local saved_draws = draws; tick(); assert(draws == saved_draws and count() == 56)
+reject_update = false; reject_release = false; tick(); assert(count() == 56)
 bases.Health = 0; tick(); assert(count() == 0)
-bases.Health = 200; tick(); assert(count() == 50)
-dead = true; tick(); assert(count() == 0); dead = false; tick(); assert(count() == 50)
-on_event("game-loaded", {}); assert(count() == 50)
+bases.Health = 200; tick(); assert(count() == 56)
+dead = true; tick(); assert(count() == 0); dead = false; tick(); assert(count() == 56)
+on_event("game-loaded", {}); assert(count() == 56)
 on_shutdown(); tick(); assert(count() == 0 and calls == 0)
 values.Health = 185; values.ActionPoints = 70
 UF_EXTENDED = true; dofile("main.luau"); on_init()
-assert(count() == 52 and find_text("HP 185 (calc 225)") and find_text("AP 70 (calc 90)"))
+assert(count()==60 and find_text("HP 185 (calc 225)") and find_text("AP 70 (calc 90)"))
 check_bar(true, 185/225); check_bar(false, 70/90)
-assert(find_text("MAG 12  |  INV 20") and find_text("CND 85%"))
-rounds = 0; carried = 8; tick(); assert(find_text("MAG 0  |  INV 8"))
-condition = 200; tick(); assert(not find_text("CND") and count() == 51)
-condition = 50; tick(); assert(find_text("CND 50%") and count() == 52)
-ammo_form = nil; tick(); assert(count() == 50 and not find_text("MAG"))
-ammo_form = {form = 42}; rounds = -1; tick(); assert(count() == 50)
-rounds = 5; deny_mod = true; tick(); assert(count() == 52 and find_text("HP 185 (base 200)"))
-on_event("new-game", {}); assert(count() == 52)
-on_shutdown(); tick(); assert(count() == 0)
-print("PASS: default/extended permissions, slopes, bounds, dirty updates, modifiers, ammo, CND, failure cleanup, death, reload and shutdown")
+assert(find_text("MAG 12 | RES 8 (calc)") and find_text("CND 85%"))
+assert(find_text("AMMO 10mm Round") and find_text("AUTO FLAG"))
+regen=2; rounds=12; carried=4; tick(); assert(find_text("MAG 12 | RES 4 (calc)"))
+regen=0; tick(); assert(find_text("MAG 4 | RES 0 (calc)"))
+declared_ammo={form=100}; tick(); assert(find_text("MAG 12 | INV? 4") and find_text("AMMO? 10mm Round"))
+automatic=0; tick(); assert(find_text("NONAUTO FLAG"))
+condition=200; tick(); assert(not find_text("CND") and count()==59)
+condition=50; tick(); assert(find_text("CND 50%") and count()==60)
+ammo_form=nil; tick(); assert(count()==57 and not find_text("MAG") and find_text("CND 50%"))
+weapon=nil; tick(); assert(count()==56 and not find_text("CND"))
+weapon={form=99}; ammo_form={form=42}; rounds=-1; tick(); assert(count()==59 and not find_text("MAG"))
+rounds=5; deny_mod=true; tick(); assert(count()==60 and find_text("HP 185 (base 200)"))
+on_event("new-game", {}); assert(count()==60)
+on_shutdown(); tick(); assert(count()==0)
+print("PASS: default/extended, compass projection/cardinals/wrap/pitch/fallback, ammo direct/list/regen/empty, flags, CND, pool, dirty updates, failure cleanup, reload and shutdown")
