@@ -74,23 +74,23 @@ end
 
 local function update()
     if retired then return end
-    -- get_base_av(Health) is max_health in tagged actor_values.rs.
-    -- Base AP is explicitly NOT asserted to be effective maximum AP.
+    -- Both bases are diagnostic references, not guaranteed effective maxima.
+    -- Tagged functions/actor.rs includes base overrides, permanent and temporary modifiers.
     local hp = actors.get_av(PLAYER, "Health")
-    local hp_max = actors.get_base_av(PLAYER, "Health")
+    local hp_base = actors.get_base_av(PLAYER, "Health")
     local ap = actors.get_av(PLAYER, "ActionPoints")
     local ap_base = actors.get_base_av(PLAYER, "ActionPoints")
-    if not finite(hp) or not finite(hp_max) or hp_max <= 0
+    if not finite(hp) or not finite(hp_base) or hp_base <= 0
         or not finite(ap) or not finite(ap_base) or ap_base <= 0 then
         failed("actor data unavailable")
         return
     end
     -- Do not duplicate the original lower-left block during the diagnostic stage.
     -- Coordinates are provisional, above the stock HUD.
-    local hp_label = string.format("HP  %.0f / %.0f", hp, hp_max)
+    local hp_label = string.format("HP  %.0f (base %.0f)", hp, hp_base)
     local ap_label = string.format("AP  %.0f (base %.0f)", ap, ap_base)
     if not (text("hp_label", 0.035, 0.69, hp_label, "left")
-        and bar("hp_bar", 0.722, hp, hp_max, RED)
+        and bar("hp_bar", 0.722, hp, hp_base, RED)
         and text("ap_label", 0.035, 0.75, ap_label, "left")
         and bar("ap_bar", 0.782, ap, ap_base, AMBER)) then
         failed("overlay command rejected")
