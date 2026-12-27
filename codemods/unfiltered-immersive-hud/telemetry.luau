@@ -60,6 +60,7 @@ function T.weapon(query, count)
     local cnd = query("GetWeaponHealthPerc", 0x14, {})
     if finite(cnd) and cnd >= 0 and cnd <= 100 then
         result.cnd = string.format("CND %.0f%%",cnd)
+        result.cnd_fraction = cnd/100
     end
     local ammo = query("GetPlayerCurrentAmmo", nil, {})
     local aid = form_id(ammo)
