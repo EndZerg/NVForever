@@ -1438,6 +1438,10 @@ impl Ui {
             self.warnings.push(format!("<{}>: {w}", e.name));
         }
         let existing = self.tile(tile).trait_index(&e.name);
+        if existing.is_some() && self.uio.wants_overwrite() {
+            let path = self.path_of(tile);
+            self.uio.overwrites.push(crate::uio::Overwrite { tile: path, trait_name: e.name.clone() });
+        }
         let write_serial = self.next_write_serial();
         let slot = self.slot(tile).expect("a loaded tile");
         if let Some(k) = existing {
