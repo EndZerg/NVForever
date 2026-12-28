@@ -23,6 +23,7 @@ pub mod tree;
 pub mod uio;
 pub mod value;
 pub mod xml;
+pub mod xml_cache;
 
 pub use tree::{ConditionalTraitWrite, Count, MemSource, Origin, Source, Tile, TileId, Trait, TraitWriteSerial, Ui};
 pub use index::MenuIndex;
