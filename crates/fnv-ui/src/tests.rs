@@ -2899,3 +2899,173 @@ fn a_feed_rows_trait_inside_a_tile_level_add_is_kept_on_the_row() {
     assert!(!ui.warnings.iter().any(|w| w.contains("is no operator")), "{:?}", ui.warnings);
     assert!(ui.warnings.iter().any(|w| w.contains("<_KF_Attacker> inside <add>")), "{:?}", ui.warnings);
 }
+
+
+// Unfiltered UIO 0.1.0: synthetic controls, not native-game observations.
+// Contract and deliberate edge policies: docs/spec-notes/unfiltered-uio-seven-operators.md.
+#[test]
+fn unfiltered_uio_seven_parser_names_and_typo_controls() {
+    use crate::expr::OpKind;
+    for (tag, kind) in [
+        ("SqRt", OpKind::Sqrt), ("TAN", OpKind::Tan), ("aSiN", OpKind::Asin),
+        ("ACOS", OpKind::Acos), ("ATan", OpKind::Atan),
+        ("ReCiPr", OpKind::Recipr), ("LoR", OpKind::BitOr),
+    ] {
+        assert_eq!(OpKind::from_tag(tag), Some(kind));
+    }
+    for tag in ["square_root", "tangent", "reciprocal", "lor_typo"] {
+        assert_eq!(OpKind::from_tag(tag), None);
+    }
+}
+
+#[test]
+fn unfiltered_uio_seven_literal_argument_and_accumulator_contracts() {
+    let src = MemSource::default().with("owned-uio.xml", r#"<menu name="OwnedUio">
+        <_sqrt><copy>99</copy><sqrt>81</sqrt></_sqrt>
+        <_tan><copy>99</copy><tan>-45</tan></_tan>
+        <_asin><copy>99</copy><asin>0.5</asin></_asin>
+        <_acos><copy>99</copy><acos>-0.5</acos></_acos>
+        <_atan><copy>99</copy><atan>-1</atan></_atan>
+        <_recipr><copy>99</copy><recipr>-4</recipr></_recipr>
+        <_lor><copy>10</copy><lor>5</lor></_lor>
+        <_signed><copy>-8</copy><lor>3</lor></_signed>
+        <_nested><sqrt><copy>7</copy><add>9</add></sqrt><recipr>2</recipr><mul>8</mul></_nested>
+        <_nested_or><copy>8</copy><lor><copy>1</copy><shl>2</shl></lor><add>1</add></_nested_or>
+    </menu>"#);
+    let mut ui = Ui::new();
+    ui.load_menu(&src, "owned-uio.xml").unwrap();
+    ui.update();
+    for (name, expected) in [
+        ("_sqrt", 9.0), ("_tan", -1.0), ("_asin", 30.0), ("_acos", 120.0),
+        ("_atan", -45.0), ("_recipr", -0.25), ("_lor", 15.0),
+        ("_signed", -5.0), ("_nested", 4.0), ("_nested_or", 13.0),
+    ] {
+        let actual = ui.get_float(&format!("OwnedUio/{name}")).unwrap();
+        assert!((actual - expected).abs() < 1e-10, "{name}: {actual} != {expected}");
+    }
+    assert!(ui.warnings.is_empty(), "{:?}", ui.warnings);
+}
+
+#[test]
+fn unfiltered_uio_seven_live_references_recompute_all_operators() {
+    let src = MemSource::default().with("owned-live.xml", r#"<menu name="OwnedLive">
+        <_p>1</_p><_bits>8</_bits>
+        <rect name="Child">
+            <_sqrt><sqrt src="parent()" trait="_p"/></_sqrt>
+            <_tan><tan src="parent()" trait="_p"/></_tan>
+            <_asin><asin src="parent()" trait="_p"/></_asin>
+            <_acos><acos src="parent()" trait="_p"/></_acos>
+            <_atan><atan src="parent()" trait="_p"/></_atan>
+            <_recipr><recipr src="parent()" trait="_p"/></_recipr>
+            <_lor><copy src="parent()" trait="_bits"/><lor src="parent()" trait="_p"/></_lor>
+        </rect>
+    </menu>"#);
+    let mut ui = Ui::new();
+    ui.load_menu(&src, "owned-live.xml").unwrap();
+    for (p, bits, expected) in [
+        (1.0, 8.0, [1.0, 0.017455064928217585, 90.0, 0.0, 45.0, 1.0, 9.0]),
+        (0.5, 16.0, [0.7071067811865476, 0.00872686779075879, 30.0, 60.0, 26.56505117707799, 2.0, 17.0]),
+        (0.5, 32.0, [0.7071067811865476, 0.00872686779075879, 30.0, 60.0, 26.56505117707799, 2.0, 33.0]),
+    ] {
+        assert!(ui.set_float("OwnedLive/_p", p));
+        assert!(ui.set_float("OwnedLive/_bits", bits));
+        ui.update();
+        for (name, want) in ["_sqrt", "_tan", "_asin", "_acos", "_atan", "_recipr", "_lor"].into_iter().zip(expected) {
+            let got = ui.get_float(&format!("OwnedLive/Child/{name}")).unwrap();
+            assert!((got - want).abs() < 1e-10, "{name}: {got} != {want}");
+        }
+    }
+    assert!(ui.warnings.is_empty(), "{:?}", ui.warnings);
+}
+
+#[test]
+fn unfiltered_uio_seven_domain_and_nonfinite_policy() {
+    use crate::expr::{Arg, Op, OpKind};
+    let src = MemSource::default().with("owned-domain.xml", r#"<menu name="OwnedDomain"/>"#);
+    let mut ui = Ui::new();
+    let root = ui.load_menu(&src, "owned-domain.xml").unwrap();
+    let evaluate = |kind, p| {
+        let ops = [
+            Op { kind: OpKind::Copy, arg: Arg::Const(Value::Num(77.0)) },
+            Op { kind, arg: Arg::Const(Value::Num(p)) },
+        ];
+        ui.eval(root, &ops, &mut 0_u64)
+    };
+    for kind in [OpKind::Sqrt, OpKind::Tan, OpKind::Asin, OpKind::Acos, OpKind::Atan, OpKind::Recipr] {
+        for p in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(evaluate(kind, p), Value::Num(0.0), "{kind:?}: {p}");
+        }
+    }
+    for (kind, p) in [
+        (OpKind::Sqrt, -1.0), (OpKind::Asin, -1.01), (OpKind::Asin, 1.01),
+        (OpKind::Acos, -1.01), (OpKind::Acos, 1.01),
+        (OpKind::Recipr, 0.0), (OpKind::Recipr, -0.0),
+        (OpKind::Recipr, f64::from_bits(1)),
+        (OpKind::Tan, 90.0), (OpKind::Tan, -90.0), (OpKind::Tan, 270.0),
+    ] {
+        assert_eq!(evaluate(kind, p), Value::Num(0.0), "{kind:?}: {p}");
+    }
+    assert!(evaluate(OpKind::Tan, 89.999).num() > 10000.0);
+    assert_eq!(evaluate(OpKind::Asin, -1.0), Value::Num(-90.0));
+    assert_eq!(evaluate(OpKind::Acos, -1.0), Value::Num(180.0));
+}
+
+#[test]
+fn unfiltered_uio_seven_lor_signed_conversion_and_invalid_operands() {
+    use crate::expr::{Arg, Op, OpKind};
+    let src = MemSource::default().with("owned-bits.xml", r#"<menu name="OwnedBits"/>"#);
+    let mut ui = Ui::new();
+    let root = ui.load_menu(&src, "owned-bits.xml").unwrap();
+    let evaluate = |x, y| {
+        let ops = [
+            Op { kind: OpKind::Copy, arg: Arg::Const(x) },
+            Op { kind: OpKind::BitOr, arg: Arg::Const(y) },
+        ];
+        ui.eval(root, &ops, &mut 0_u64)
+    };
+    for (x, y, expected) in [
+        (0.0, 0.0, 0.0), (4.0, 4.0, 4.0), (-8.0, 3.0, -5.0),
+        (2.5, 4.5, 7.0), (-2.5, 0.0, -3.0),
+        (i32::MIN as f64, i32::MAX as f64, -1.0),
+        (5.0, 2147483648.0, 5.0), (2147483648.0, 1.0, 2147483648.0),
+    ] {
+        assert_eq!(evaluate(Value::Num(x), Value::Num(y)), Value::Num(expected));
+    }
+    for y in [Value::Num(f64::NAN), Value::Num(f64::INFINITY), Value::Str("invalid".into())] {
+        assert_eq!(evaluate(Value::Num(5.0), y), Value::Num(5.0));
+    }
+}
+
+#[test]
+fn unfiltered_uio_seven_existing_operators_and_unknown_tag_regression() {
+    let src = MemSource::default().with("owned-regression.xml", r#"<menu name="OwnedRegression">
+        <_sin><sin>30</sin></_sin><_cos><cos>60</cos></_cos>
+        <_pow><copy>2</copy><pow>4</pow></_pow>
+        <_log><log>1</log></_log><_neg><neg>3</neg></_neg>
+        <_and><copy>7</copy><land>2</land></_and>
+        <_or><copy>8</copy><or>2</or></_or>
+        <_shl><copy>2</copy><shl>3</shl></_shl>
+        <_shr><copy>-8</copy><shr>1</shr></_shr>
+        <_bt><copy>8</copy><bt>3</bt></_bt>
+        <_rand><rand>10</rand></_rand>
+        <_arithmetic><copy>8</copy><sub>2</sub><mul>3</mul></_arithmetic>
+        <_unknown><copy>7</copy><lor_typo>2</lor_typo><add>3</add></_unknown>
+    </menu>"#);
+    let mut ui = Ui::new();
+    ui.load_menu(&src, "owned-regression.xml").unwrap();
+    ui.update();
+    for (name, expected) in [
+        ("_sin", 0.5), ("_cos", 0.5), ("_pow", 16.0), ("_log", 0.0),
+        ("_neg", -3.0), ("_and", 2.0), ("_or", 1.0), ("_shl", 16.0),
+        ("_shr", -4.0), ("_bt", 1.0), ("_arithmetic", 18.0), ("_unknown", 10.0),
+    ] {
+        let got = ui.get_float(&format!("OwnedRegression/{name}")).unwrap();
+        assert!((got - expected).abs() < 1e-10, "{name}: {got} != {expected}");
+    }
+    let random = ui.get_float("OwnedRegression/_rand").unwrap();
+    assert!((0.0..10.0).contains(&random) && random.fract() == 0.0);
+    ui.update();
+    assert_eq!(ui.get_float("OwnedRegression/_rand"), Some(random));
+    assert_eq!(ui.warnings.len(), 1, "{:?}", ui.warnings);
+    assert!(ui.warnings[0].contains("<lor_typo> is no operator; ignored"));
+}
