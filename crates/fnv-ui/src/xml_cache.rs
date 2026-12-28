@@ -83,12 +83,26 @@ fn entry_cost(path: &String, bytes: &Vec<u8>, doc: &Doc) -> usize {
 }
 
 /// Owned by one ordinary mounted UI source; no sharing across game sources.
+#[derive(Clone, Debug, Default)]
+pub struct CacheStats {
+    pub hits: u64,
+    pub misses: u64,
+    pub invalidations: u64,
+    pub bypasses: u64,
+    pub evictions: u64,
+    pub oversize: u64,
+    pub documents: usize,
+    pub accounted_bytes: usize,
+    pub excluded: Option<String>,
+}
+
 pub struct DocumentCache {
     entries: VecDeque<Entry>,
     excluded: Option<String>,
     accounted: usize,
     max_documents: usize,
     max_bytes: usize,
+    stats: CacheStats,
 }
 
 impl DocumentCache {
@@ -99,6 +113,16 @@ impl DocumentCache {
             accounted: 0,
             max_documents: MAX_DOCUMENTS,
             max_bytes: MAX_ACCOUNTED_BYTES,
+            stats: CacheStats::default(),
+        }
+    }
+
+    pub fn stats(&self) -> CacheStats {
+        CacheStats {
+            documents: self.entries.len(),
+            accounted_bytes: self.accounted,
+            excluded: self.excluded.clone(),
+            ..self.stats.clone()
         }
     }
 
@@ -107,15 +131,19 @@ impl DocumentCache {
     pub fn document(&mut self, path: &str, bytes: Option<Vec<u8>>) -> Option<Arc<Doc>> {
         let path = key(path);
         let bypass = self.excluded.as_deref() == Some(path.as_str());
+        if bypass { self.stats.bypasses = self.stats.bypasses.saturating_add(1); }
         if let Some(i) = self.entries.iter().position(|e| e.path == path) {
             let old = self.entries.remove(i).expect("position from same deque");
             if !bypass && bytes.as_ref() == Some(&old.bytes) {
+                self.stats.hits = self.stats.hits.saturating_add(1);
                 let doc = Arc::clone(&old.doc);
                 self.entries.push_back(old);
                 return Some(doc);
             }
             self.accounted -= old.cost;
+            self.stats.invalidations = self.stats.invalidations.saturating_add(1);
         }
+        self.stats.misses = self.stats.misses.saturating_add(1);
         let bytes = bytes?;
         let doc = Arc::new(xml::parse(&xml::decode(&bytes)));
         if bypass {
@@ -123,9 +151,11 @@ impl DocumentCache {
         }
         let cost = entry_cost(&path, &bytes, &doc);
         if cost > self.max_bytes || self.max_documents == 0 {
+            self.stats.oversize = self.stats.oversize.saturating_add(1);
             return Some(doc);
         }
         while self.entries.len() >= self.max_documents || self.accounted > self.max_bytes - cost {
+            self.stats.evictions = self.stats.evictions.saturating_add(1);
             let old = self.entries.pop_front().expect("nonempty over-budget cache");
             self.accounted -= old.cost;
         }
@@ -263,5 +293,27 @@ mod tests {
         assert_eq!(ui.tile(root).children.len(), 1);
         assert!(ui.find_tile("M/Patch").is_none());
         assert!(Arc::ptr_eq(&raw, &src.parsed_doc("menus/prefabs/base.xml").unwrap()));
+    }
+}
+
+
+#[cfg(test)]
+mod inspector_stats_tests {
+    use super::*;
+    #[test]
+    fn unfiltered_uio_inspector_counts_cache_outcomes() {
+        let mut c = DocumentCache::new("[General]\nsDoNotCache=menus/live.xml");
+        c.max_documents = 1;
+        let xml = || Some(b"<rect/>".to_vec());
+        c.document("menus/a.xml", xml());
+        c.document("menus/a.xml", xml());
+        c.document("menus/a.xml", None);
+        c.document("menus/live.xml", xml());
+        c.document("menus/b.xml", xml());
+        c.document("menus/c.xml", xml());
+        let s = c.stats();
+        assert_eq!((s.hits, s.misses, s.invalidations, s.bypasses, s.evictions, s.documents),
+            (1, 5, 1, 1, 1, 1));
+        assert!(s.accounted_bytes > 0);
     }
 }
