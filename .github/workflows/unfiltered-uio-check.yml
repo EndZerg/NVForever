@@ -1,0 +1,31 @@
+name: Unfiltered UIO checks
+on:
+  push:
+    branches: [unfiltered/uio-compat-0.2.0]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fnv-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.revision == 'baseline' && '5b65c9fd22442187f6437f98d2b6eca138c59fbd' || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - name: Record source and toolchain
+        run: |
+          git rev-parse HEAD
+          rustc --version
+          cargo --version
+          grep -F 'version = "0.10.2"' Cargo.toml
+      - name: UI crate tests
+        run: cargo test -p fnv-ui --locked
