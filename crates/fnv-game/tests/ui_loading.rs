@@ -945,3 +945,39 @@ fn text_input_menu_loads_plugin_xml_and_syncs_traits_without_affecting_vanilla()
         Some("Now")
     );
 }
+
+
+#[test]
+fn unfiltered_uio_cache_mounted_source_reload_and_exclusion() {
+    let f = fixture();
+    let world = World::new(&f.forms, &f.refs, SimConfig::default());
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/uio-cache-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("menus")).unwrap();
+    std::fs::create_dir_all(dir.join("uio")).unwrap();
+    let menu = "<menu name='CacheProbe'><rect name='A'/></menu>";
+    std::fs::write(dir.join("menus/cache.xml"), menu).unwrap();
+    std::fs::write(dir.join("menus/live.xml"), menu).unwrap();
+    std::fs::write(dir.join("uio/settings.ini"), "[General]\nsDoNotCache=Data/Menus/Live.xml\n").unwrap();
+    let vfs = Arc::new(Vfs::open(&dir, &[]).unwrap());
+    let src = UiFiles::new(vfs.clone(), &world);
+    let first = src.parsed_doc("menus/cache.xml").unwrap();
+    assert!(Arc::ptr_eq(&first, &src.parsed_doc("MENUS/CACHE.XML").unwrap()));
+    let excluded = src.parsed_doc("menus/live.xml").unwrap();
+    assert!(!Arc::ptr_eq(&excluded, &src.parsed_doc("menus/live.xml").unwrap()));
+    let mut ui = fnv_ui::Ui::new();
+    let old = ui.load_menu(&src, "menus/cache.xml").unwrap();
+    assert!(ui.find_tile("CacheProbe/A").is_some());
+    std::fs::write(dir.join("menus/cache.xml"), "<menu name='CacheProbe'><rect name='B'/></menu>").unwrap();
+    let changed = src.parsed_doc("menus/cache.xml").unwrap();
+    assert!(!Arc::ptr_eq(&first, &changed));
+    let new = ui.load_menu(&src, "menus/cache.xml").unwrap();
+    assert_ne!(old, new);
+    assert!(!ui.tile(old).live);
+    assert!(ui.find_tile("CacheProbe/A").is_none());
+    assert!(ui.find_tile("CacheProbe/B").is_some());
+    std::fs::remove_file(dir.join("menus/cache.xml")).unwrap();
+    assert!(src.parsed_doc("menus/cache.xml").is_none());
+    let next = UiFiles::new(vfs, &world);
+    assert!(!Arc::ptr_eq(&excluded, &next.parsed_doc("menus/live.xml").unwrap()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
