@@ -289,17 +289,49 @@ pub struct Decision {
     pub reason: String,
 }
 
+/// [design] UIO's developer setting, snapshotted at configuration time.
+pub fn debug_mode(settings: &str) -> bool {
+    let mut general = false;
+    let mut enabled = false;
+    for line in settings.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if line.starts_with(';') || line.starts_with('#') { continue; }
+        if let Some(section) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            general = section.trim().eq_ignore_ascii_case("general");
+        } else if general {
+            if let Some((name, value)) = line.split_once('=') {
+                if name.trim().eq_ignore_ascii_case("bDebugMode") {
+                    let v = value.trim();
+                    enabled = v == "1" || v.eq_ignore_ascii_case("true");
+                }
+            }
+        }
+    }
+    enabled
+}
+
+#[derive(Clone, Debug)]
+pub struct Overwrite {
+    pub tile: String,
+    pub trait_name: String,
+}
+
 #[derive(Default, Debug)]
 pub struct Report {
     pub decisions: Vec<Decision>,
     pub duplicates: usize,
+    /// Suppressed active duplicates remain in decisions; exact list duplicates do not.
+    pub retained_duplicates: usize,
     pub warnings: Vec<String>,
+    pub debug: bool,
+    pub overwrites: Vec<Overwrite>,
+    pub dropped_overwrites: usize,
 }
 
 impl Report {
     pub fn read(src: &dyn Source, plugin: &dyn Fn(&str) -> bool) -> Self {
         let lists = Lists::read(src);
-        let mut out = Self { duplicates: lists.duplicates, warnings: lists.warnings, ..Self::default() };
+        let debug = src.read("uio/settings.ini").is_some_and(|b| debug_mode(&xml::decode(&b)));
+        let mut out = Self { duplicates: lists.duplicates, warnings: lists.warnings, debug, ..Self::default() };
         let mut enabled_targets = HashSet::new();
         for entry in lists.entries {
             if matches!(&entry.target, Target::Prefab(path) if !src.allows_uio_prefab_edits(path)) {
@@ -332,6 +364,7 @@ impl Report {
                 prefab_path(&entry.include), entry.target.clone(), entry.tile.clone()
             )) {
                 out.duplicates += 1;
+                out.retained_duplicates += 1;
                 (false, "duplicate enabled registration")
             } else {
                 (enabled, reason)
@@ -345,8 +378,29 @@ impl Report {
         self.decisions.iter().filter(|d| d.applied > 0).count()
     }
 
+    pub fn read_count(&self) -> usize {
+        self.decisions.len() + self.duplicates.saturating_sub(self.retained_duplicates)
+    }
+
+    /// Return true only if a detailed event can be retained; count dropped events
+    /// without constructing paths on the hot path after the bound.
+    pub fn wants_overwrite(&mut self) -> bool {
+        if !self.debug { return false; }
+        if self.overwrites.len() >= 512 {
+            self.dropped_overwrites = self.dropped_overwrites.saturating_add(1);
+            return false;
+        }
+        true
+    }
+
+    pub fn debug_summary(&self) -> Option<String> {
+        self.debug.then(|| format!("UIO debug: {} XML trait replacements recorded, {} additional events omitted",
+            self.overwrites.len(), self.dropped_overwrites))
+    }
+
     pub fn lines(&self) -> Vec<String> {
         let mut lines = self.warnings.clone();
+        lines.extend(self.debug_summary());
         lines.extend(self.decisions.iter().map(|d| {
             format!(
                 "{}: line {}: {} -> {:?}{}: {} ({} applications)",
@@ -1049,5 +1103,32 @@ mod unfiltered_uio_injection_tests {
         assert!(!report.decisions[2].enabled);
         assert_eq!(report.warnings.len(), 1);
         assert!(report.warnings[0].contains("mystery"));
+    }
+}
+
+
+#[cfg(test)]
+mod unfiltered_uio_inspector_debug_tests {
+    use super::*;
+    use crate::{MemSource, Ui};
+
+    #[test]
+    fn debug_mode_is_scoped_and_overwrites_are_bounded() {
+        assert!(debug_mode("\u{feff}[GENERAL]\nbDebugMode = TRUE"));
+        assert!(!debug_mode("[Other]\nbDebugMode=1"));
+        assert!(!debug_mode("[General]\nbDebugMode=1\nbDebugMode=0"));
+        let src = MemSource::default()
+            .with("uio/settings.ini", "[General]\nbDebugMode=1")
+            .with("menus/m.xml", "<menu name='M'><_x>1</_x><_x>2</_x></menu>");
+        let mut ui = Ui::new();
+        ui.configure_uio(&src, |_| false);
+        for _ in 0..520 { ui.load_menu(&src, "menus/m.xml").unwrap(); }
+        assert_eq!(ui.uio.overwrites.len(), 512);
+        assert!(ui.uio.dropped_overwrites >= 8);
+        assert!(ui.uio.overwrites.iter().any(|e| e.tile == "M" && e.trait_name == "_x"));
+        assert!(ui.uio.debug_summary().is_some());
+        let mut ui = Ui::new();
+        ui.load_menu(&src, "menus/m.xml").unwrap();
+        assert!(ui.uio.overwrites.is_empty());
     }
 }
