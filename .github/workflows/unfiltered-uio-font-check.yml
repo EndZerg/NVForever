@@ -64,4 +64,4 @@ jobs:
           cargo --version
           grep -F 'version = "0.10.2"' Cargo.toml
       - name: Mounted UI source regression
-        run: cargo test -p fnv-game --locked --test ui_loading
+        run: cargo test -p fnv-game --locked --test integration -- ui_loading
