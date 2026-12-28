@@ -45,4 +45,5 @@ jobs:
           grep -F 'version = "0.10.2"' engine/Cargo.toml
       - name: Focused native renderer and retained tile tests
         working-directory: engine
-        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support -- tiles::
+        run: |
+          cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support -- tiles::
