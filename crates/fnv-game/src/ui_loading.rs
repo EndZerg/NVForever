@@ -172,6 +172,7 @@ fn sync_open(game: &mut Game<'_>, open: BTreeSet<u16>, retire_closed: bool) -> L
         }
     }
     let warning_start = game.ui_tree.warnings.len();
+    let debug_before = (game.ui_tree.uio.overwrites.len(), game.ui_tree.uio.dropped_overwrites);
     let uio_before: Vec<_> = game.ui_tree.uio.decisions.iter().map(|d| d.applied).collect();
     for code in open {
         let text_input_mode = code == menus::NAME && game.text_input().is_some();
@@ -250,6 +251,9 @@ fn sync_open(game: &mut Game<'_>, open: BTreeSet<u16>, retire_closed: bool) -> L
             report.changes.push(format!("UIO {}:{}: {} applied ({} applications)", d.entry.list, d.entry.line, d.entry.include, d.applied));
         }
     }
+    if debug_before != (game.ui_tree.uio.overwrites.len(), game.ui_tree.uio.dropped_overwrites) {
+        report.changes.extend(game.ui_tree.uio.debug_summary());
+    }
     report
 }
 
@@ -278,6 +282,11 @@ impl UiFiles {
     /// The table `&-sName;` reads from.
     pub fn game_strings(&self) -> &GameStrings {
         &self.strings
+    }
+
+    /// Snapshot of the ordinary mounted source cache; not a process memory measurement.
+    pub fn xml_cache_stats(&self) -> fnv_ui::xml_cache::CacheStats {
+        self.xml_cache.lock().unwrap_or_else(|e| e.into_inner()).stats()
     }
 
     pub fn menu_paths(&self) -> Vec<String> {
