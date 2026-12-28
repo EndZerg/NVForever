@@ -43,3 +43,10 @@ Build the exact 0.7.0 branch: `cargo build -p fnvtool --locked`. Run the resulti
 ## Prior CI status
 
 0.3.0 and 0.4.0 renderer jobs have now completed successfully. 0.4.0 job 161647439430: 751 tests passed, including all three Unfiltered font tests; zero failed, 4141 filtered. 0.6.0 core 223 passed; game-source job 161658843696 passed 22 tests; Inspector job 161658843175 passed 2 tests including full synthetic report. 0.5.0 earlier game-source failure was corrected in subsequent runs. Other renderer jobs remained in progress at inspection. No Windows/game verification.
+
+
+## Validation record (2026-12-28)
+
+[documented: historical CI] 0.3.0 renderer job 161644666442 and 0.5.0 corrected integration revision f88687603725c587c530e765d6db58b843389048 renderer job 161651043258 each passed 751 tests, zero failed, 4141 filtered, all three Unfiltered font tests passed. 0.4.0 renderer likewise passed. The final 0.5.0 and 0.6.0 renderer jobs and some superseded 0.5.0 jobs remained in progress at inspection. No observed compiler errors requiring runtime patch; initial wrong integration test target already corrected.
+
+[documented: 0.7.0] Exact code/workflow revision 16efcfc262e627f897910bceaa6100aae589eb9d, run https://github.com/EndZerg/NVForever/actions/runs/52275380622: job 161662219246 passed 220 unit + 3 integration fnv-ui tests, zero failed, one existing ignored benchmark. Mod audit fixture is a new CLI regression test; Inspector job 161662219117, game-source 161662219255 and renderer 161662219260 remained in progress at inspection. No installed mod XML inspected or runtime compatibility asserted. Notes-only commits do not change Rust sources.
