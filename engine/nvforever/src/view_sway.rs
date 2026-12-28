@@ -471,8 +471,26 @@ fn pushed_target(accel: f32, omega: f32, peak_per_speed: f32) -> f32 {
     -peak_per_speed * omega * E * accel / (omega * omega)
 }
 
+/// User strengths relative to full procedural HIP motion.
+#[derive(Debug, Clone, Copy)]
+pub struct SwayStrengths {
+    pub hip: f32,
+    pub ads: f32,
+}
+impl Default for SwayStrengths {
+    fn default() -> Self { Self { hip: 1.0, ads: 0.05 } }
+}
+impl SwayStrengths {
+    fn at(self, aim: f32) -> f32 {
+        self.hip.clamp(0.0, 1.0) * (1.0 - aim) + self.ads.clamp(0.0, 1.0) * aim
+    }
+}
+
 impl ViewSway {
     pub fn update(&mut self, i: SwayInput) -> SwayPose {
+        self.update_with_strengths(i, None)
+    }
+    pub fn update_with_strengths(&mut self, i: SwayInput, strengths: Option<SwayStrengths>) -> SwayPose {
         let dt = i.dt.max(0.0);
         let follow = |t: f32| if dt <= 0.0 { 0.0 } else { 1.0 - (-dt / t).exp() };
         let heft = i.heft.max(1.0);
@@ -587,22 +605,22 @@ impl ViewSway {
         let pace = 1.0 + (EXERTED_PACE - 1.0) * exertion;
         self.breath_phase = (self.breath_phase + dt * pace / (BREATH_SECONDS * heft)).fract();
 
-        let g = self.gain;
         // The calmer shares down the sights and sneaking come and go on springs.
         let stance = omega_for(STANCE_SHARE_SECONDS * slow);
         self.sighted.step(f32::from(u8::from(i.sights)), stance, dt);
         self.crouched.step(f32::from(u8::from(i.sneaking)), stance, dt);
         let (a, n) = (self.sighted.value.clamp(0.0, 1.0), self.crouched.value.clamp(0.0, 1.0));
+        let g = self.gain * strengths.map_or(1.0, |s| s.at(a));
         let mix = |share: f32, by: f32| 1.0 + (share - 1.0) * by;
         // A held breath down the sights steadies their sway and breathing further (#6527).
-        let sights_sway = SIGHTS_SWAY * i.steady.clamp(0.0, 1.0);
+        let sights_sway = if strengths.is_some() { 1.0 } else { SIGHTS_SWAY } * i.steady.clamp(0.0, 1.0);
         let sway_share = g * mix(sights_sway, a);
-        let bob_calm = g * mix(SIGHTS_BOB, a) * mix(SNEAK_BOB, n);
+        let bob_calm = g * mix(if strengths.is_some() { 1.0 } else { SIGHTS_BOB }, a) * mix(SNEAK_BOB, n);
         let hush = 1.0 - smoothstep(LIFT_HUSH_FROM, LIFT_HUSH_FULL, -soft_clamp(self.lift.out.value, MAX_LIFT * heft));
         let (bob_share, bob_carried) = (bob_calm * self.bob.value * hush, bob_calm * self.bob_carry.value);
         let breath_calm = mix(SNEAK_BREATH, n);
         let breath_share = g * self.breath * heft * (1.0 + (EXERTED_SIZE - 1.0) * exertion) * (breath_calm + (sights_sway - breath_calm) * a);
-        let recoil_share = g * mix(SIGHTS_RECOIL, a);
+        let recoil_share = g * mix(if strengths.is_some() { 1.0 } else { SIGHTS_RECOIL }, a);
         let back = -soft_clamp(-self.recoil[0].value, MAX_RECOIL_BACK) * recoil_share;
         let kick_up = soft_clamp(self.recoil[1].value, MAX_RECOIL_UP) * recoil_share;
         let kick_side = soft_clamp(self.recoil[2].value, MAX_RECOIL_UP) * recoil_share;

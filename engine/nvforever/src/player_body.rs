@@ -2178,6 +2178,7 @@ pub struct PlayerBody {
     /// Weapon Inertia: the first-person arms and weapon lag, bob, dip, breathe and recoil,
     /// heavier weapons more (`view_sway.rs`; off with `--no-weapon-sway`, the settings page).
     pub weapon_sway: bool,
+    pub sway_strengths: crate::view_sway::SwayStrengths,
     /// Camera Motion: the first-person view bobs, breathes, gets out of breath and jolts when
     /// hit (`head_bob.rs`; off with `--no-head-bob`, the settings page).
     pub head_bob: bool,
@@ -6920,7 +6921,7 @@ fn drive_body(
     // two-handed weapon's rig, #7866) the ground covered.
     let stride_phase = body.first.as_ref().map(|f| m.stride.update(f.animator.phase, m.speed, fast, rig_dt));
     let sway = body.first.as_ref().map_or(SwayPose::NONE, |f| {
-        m.sway.update(SwayInput {
+        m.sway.update_with_strengths(SwayInput {
             // Down the sights while VATS mode marks, the sway and breathing at their usual pace.
             dt: if control.aiming { rig_dt.max(aim_dt) } else { rig_dt },
             heading: player.heading,
@@ -6953,7 +6954,7 @@ fn drive_body(
             sprint: sprint_share,
             // The player's held breath down a gun's sights (#6527, the Hold Breath tweak).
             steady: if live { 1.0 } else { nvf_play::tweaks::sights_steady() },
-        })
+        }, if live { None } else { Some(state.sway_strengths) })
     });
     let sway = crate::view_sway::rescale(sway, sway_share * if live { GLANCE_SWAY } else { 1.0 });
     let mut moved = [sway != SwayPose::NONE, false];

@@ -1734,6 +1734,7 @@ pub struct Combat {
     pub active_vats_weakpoint: Option<(u32, u64)>,
     cycle: Option<Cycle>,
     kick: Kick,
+    mw19_pattern: fnv_combat::unfiltered_recoil::PatternState,
     flying: Vec<Flying>,
     /// The shots that left this frame whose flight another player's game can draw, for
     /// co-op to send on ([`Combat::take_launched`]); bounded, the oldest go first.
@@ -1926,6 +1927,7 @@ impl Combat {
             active_vats_weakpoint: None,
             cycle: None,
             kick: Kick::default(),
+            mw19_pattern: Default::default(),
             flying: Vec::new(),
             launched: Vec::new(),
             remote: Default::default(),
@@ -4008,6 +4010,7 @@ fn sync_equipment(c: &mut Combat, sim: &mut SimState, anim: &mut WeaponAnim, kee
     c.mods = mods;
     let weapon = equipped.or(c.fists);
     c.weapon = weapon;
+    c.mw19_pattern.reset();
     c.cycle = None;
     c.ammo = None;
     c.melee = false;
@@ -4883,8 +4886,8 @@ pub(crate) fn fire(
     let pending = std::mem::take(&mut c.kick_left);
     let turned;
     (c.kick_left, turned) = ease_kick(&mut player, pending, kick_seconds, dt);
-    kick_back(&mut c.kick_back_goal, turned, soft);
-    let back_seconds = soft.then_some(crate::inertia::KICK_BACK_SECONDS);
+    kick_back(&mut c.kick_back_goal, turned, false);
+    let back_seconds = None;
     ease_back(&mut player, &mut c.kick_back_goal, &mut c.kick_back, back_seconds, dt);
     // Where the gun points: the view, turned by a 3D scope's sway (the view itself sways
     // otherwise).
@@ -5466,14 +5469,18 @@ pub(crate) fn fire(
                 // throw (a grenade has no recoil).
                 if vats_shot.is_none() && !c.no_spread && !c.self_ammo {
                     let rng = &mut c.kick_rng;
-                    let kick = c.kick.shot(&c.tuning, &w, cycle.timing.interval, &mut || rng.next_f32());
+                    let legacy = c.kick.shot(&c.tuning, &w, cycle.timing.interval, &mut || rng.next_f32());
+                    // Preserve bloom and existing RNG consumption, replace the camera impulse.
+                    let kick = c.mw19_pattern.next(&w, id.0, c.time, cycle.timing.interval, control.aiming);
+                    c.kick.climb_deg += kick.pitch_deg - legacy.pitch_deg;
+                    c.kick.climb_yaw_deg += kick.yaw_deg - legacy.yaw_deg;
                     // With soft recoil its first share shows this frame, the rest over the
                     // next ones; otherwise all at once, as the original.
                     let left = c.kick_left;
                     let (rest, turned) = ease_kick(&mut player, [kick.pitch_deg.to_radians(), kick.yaw_deg.to_radians()], kick_seconds, dt);
                     c.kick_left = [rest[0] + left[0], rest[1] + left[1]];
                     // A share of the turn the view then settles back down by (soft recoil).
-                    kick_back(&mut c.kick_back_goal, turned, soft);
+                    kick_back(&mut c.kick_back_goal, turned, false);
                     info!(
                         "combat: kick: shot {} in a row, bloom {:.2}, crosshair cone now {:.2} deg, view up {:.2} deg, sideways {:.2} deg",
                         c.kick.burst,
@@ -5517,6 +5524,7 @@ pub(crate) fn fire(
                 }
             }
             Event::ReloadStarted => {
+                c.mw19_pattern.reset();
                 anim.reloads += 1;
                 match cycle.timing.rounds {
                     Some(r) => info!("combat: reloading round by round (opens {:.2} s, {:.2} s a round, closes {:.2} s)", r.open, r.round, r.close),
@@ -10822,6 +10830,7 @@ mod tests {
             active_vats_weakpoint: None,
                 cycle: Some(cycle.clone()),
                 kick: Kick::default(),
+                mw19_pattern: Default::default(),
                 flying: Vec::new(),
             launched: Vec::new(),
             remote: Default::default(),
@@ -11111,6 +11120,7 @@ mod tests {
             active_vats_weakpoint: None,
                 cycle: None,
                 kick: Kick::default(),
+                mw19_pattern: Default::default(),
                 flying: Vec::new(),
             launched: Vec::new(),
             remote: Default::default(),
@@ -11506,6 +11516,7 @@ mod tests {
             active_vats_weakpoint: None,
                 cycle: None,
                 kick: Kick::default(),
+                mw19_pattern: Default::default(),
                 flying: Vec::new(),
             launched: Vec::new(),
             remote: Default::default(),
@@ -11856,6 +11867,7 @@ mod tests {
             active_vats_weakpoint: None,
                 cycle: None,
                 kick: Kick::default(),
+                mw19_pattern: Default::default(),
                 flying: Vec::new(),
             launched: Vec::new(),
             remote: Default::default(),

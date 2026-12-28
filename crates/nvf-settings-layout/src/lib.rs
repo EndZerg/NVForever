@@ -147,6 +147,8 @@ pub const NVF_FEATURES_KEYS: [&str; 28] = [
     "poker-tables",
     "PipBoyGlance",
     "weapon-inertia",
+    "weapon-sway-hip",
+    "weapon-sway-ads",
     "animation-smoothing",
     "camera-motion",
     // Third-person body motion, in Visual Only after Camera Motion [owner 2026-12-07, #6536].
@@ -384,7 +386,7 @@ pub const SECTIONS: &[Section] = &[
     section(NVF_FEATURES_TAB, Some("Gameplay"), &["movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "poker-tables", "PipBoyGlance"]),
     // Third-person body motion after Camera Motion: its main switch, the list, the switch,
     // then the sliders [owner 2026-12-07, #6536].
-    section(NVF_FEATURES_TAB, Some("Visual Only"), &["weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop"]),
+    section(NVF_FEATURES_TAB, Some("Visual Only"), &["weapon-inertia", "weapon-sway-hip", "weapon-sway-ads", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop"]),
     section(NVF_FEATURES_TAB, Some("World Interaction"), &["grass-fire", "light-campfires", "seamless-doors"]),
     // The Quick Loot menu (docs/design/quick-loot.md) [design, #2933].
     section(NVF_FEATURES_TAB, Some("Quick Loot"), &["quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight"]),

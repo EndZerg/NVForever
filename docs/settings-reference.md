@@ -3443,3 +3443,7 @@ asks for consent to the permission list. Load a game or start a new game to appl
 selection. Config rows for enabled packages come from their `config.toml`. Values are
 saved to `codemods.ini` and delivered to running mods when changed. Only the asset, shader and motion budget
 rows belong to the game-wide settings registry.
+
+## Fallout Unfiltered single-player prototype
+
+Weapon Sway HIP and Weapon Sway ADS are independent live sliders (0–100%), initially 100% and 5%. The original Weapon Inertia master switch still gates them. ADS strength blends with the existing aim transition; animations and scope sway are not replaced. The player-fired recoil impulse uses deterministic provisional EditorID-seeded curves. Advanced Recoil still controls easing, but automatic camera return is disabled. See docs/fallout-unfiltered/GUNPLAY-0.1.0.md.

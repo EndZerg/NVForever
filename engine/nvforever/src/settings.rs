@@ -183,6 +183,20 @@ pub fn register(app: &mut App) {
         );
         nvf_play::settings::set_older_key(app, "weapon-inertia", "weapon-sway");
         nvf_play::settings::set_older_split(app, "weapon-sway", |v| vec![("weapon-inertia", v.to_string())]);
+        add_setting(app, Setting::slider(
+            "weapon-sway-hip", GROUP_PICTURE, "Weapon Sway HIP",
+            "Strength of procedural weapon movement away from the sights.",
+            Slider { get: |w| w.resource::<PlayerBody>().sway_strengths.hip,
+                set: |w, v| w.resource_mut::<PlayerBody>().sway_strengths.hip = v,
+                min: 0.0, step: 0.01, shown: None },
+        ));
+        add_setting(app, Setting::slider(
+            "weapon-sway-ads", GROUP_PICTURE, "Weapon Sway ADS",
+            "Strength of procedural weapon movement while aiming, relative to full HIP motion.",
+            Slider { get: |w| w.resource::<PlayerBody>().sway_strengths.ads,
+                set: |w, v| w.resource_mut::<PlayerBody>().sway_strengths.ads = v,
+                min: 0.0, step: 0.01, shown: None },
+        ));
         add_setting(
             app,
             Setting {
