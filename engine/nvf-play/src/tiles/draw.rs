@@ -751,7 +751,7 @@ pub enum Look {
     Picture { name: String, source: Source, fit: Fit },
     /// At the font's own size, whatever the tile's `zoom` ([`layout::Text::zoom`]), times
     /// `scale`: 1.0 unless the engine marked the tile for zoom scaling
-    /// (`layout::text_scale`, marked mod tiles only).
+    /// (`layout::draw_text_scale`, general mod and marked condition text).
     Text { string: String, font: u8, wrap: Option<f64>, alignment: Alignment, scale: f32 },
     /// A `nif` tile's model, playing its `animation` (`super::model`), with the whole menu
     /// drawn only. Where it stands in its sequence is read by `super::model::animate`, so
@@ -1097,7 +1097,7 @@ fn piece_from_item(ui: &Ui, item: &layout::DrawItem, whole: bool, strip: bool, r
             Look::Picture { name: image.filename.trim().to_string(), source, fit }
         }
         Kind::Text(text) if !text.string.is_empty() => {
-            Look::Text { string: text.string.clone(), font: resolve_font(text.font), wrap: text.wrapwidth.filter(|w| *w > 0.0), alignment: text.alignment, scale: layout::text_scale(ui, item.tile, measure) as f32 }
+            Look::Text { string: text.string.clone(), font: resolve_font(text.font), wrap: text.wrapwidth.filter(|w| *w > 0.0), alignment: text.alignment, scale: layout::draw_text_scale(ui, item.tile, measure) as f32 }
         }
         // A model with the whole menu drawn (T12 leftovers, `super::model`); the mods'
         // nif tiles with the switch off are not drawn, as in T5 [design].
@@ -3318,6 +3318,90 @@ mod tests {
         assert_eq!(drawn[3].clip, Some(TileRect { left: 0.0, top: 0.0, width: 40.0, height: 40.0 }));
         assert_eq!(drawn[1].clip, None);
         assert_eq!(drawn[2].look, Look::Text { string: "x".into(), font: 1, wrap: None, alignment: Alignment::Left, scale: 1.0 });
+    }
+
+    // Unfiltered UIO 0.3.0: independent synthetic menu and font fixtures.
+    #[test]
+    fn unfiltered_uio_font_zoom_sources_and_overrides() {
+        let src = MemSource::default()
+            .with("stock.xml", r#"<menu name="Stock">
+                <text name="Native"><string>abc</string><zoom>75</zoom></text>
+                <text name="OptIn"><string>abc</string><zoom>150</zoom><_UnfilteredUIOTextZoom>1</_UnfilteredUIOTextZoom></text>
+            </menu>"#)
+            .with_loose("loose.xml", r#"<menu name="Loose">
+                <text name="Small"><string>abc</string><zoom>50</zoom></text>
+                <text name="Normal"><string>abc</string></text>
+                <text name="Off"><string>abc</string><zoom>200</zoom><_UnfilteredUIOTextZoom>0</_UnfilteredUIOTextZoom></text>
+            </menu>"#);
+        let mut ui = Ui::new();
+        let stock = ui.load_menu(&src, "stock.xml").unwrap();
+        let loose = ui.load_menu(&src, "loose.xml").unwrap();
+        assert!(ui.inject_text(&src, "Stock", r#"<text name="Injected"><string>abc</string><zoom>200</zoom></text>"#));
+        ui.update();
+        let scale = |p: &Piece| match &p.look { Look::Text { scale, .. } => *scale, _ => panic!("expected text") };
+        for (root, expected) in [(stock, [("Native", 1.0), ("OptIn", 1.5), ("Injected", 2.0)]),
+                                 (loose, [("Small", 0.5), ("Normal", 1.0), ("Off", 1.0)])] {
+            let (drawn, _) = pieces(&ui, root, &plain, Select::Whole { kept: &[], strip: None }, true);
+            for (name, want) in expected {
+                let p = drawn.iter().find(|p| ui.tile(p.tile).name == name).unwrap();
+                assert_eq!(scale(p), want, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn unfiltered_uio_font_zoom_updates_wrap_alignment_and_keeps_clip() {
+        let src = MemSource::default().with_loose("font.xml", r#"<menu name="FontZoom">
+            <_z>50</_z><rect name="Clip"><x>10</x><y>20</y><width>100</width><height>80</height><clips>&true;</clips>
+                <text name="Words"><x>60</x><width>60</width><height>20</height>
+                    <string>aa aa aa</string><font>1</font><justify>&center;</justify><wrapwidth>60</wrapwidth>
+                    <zoom><copy src="FontZoom" trait="_z"/></zoom></text>
+            </rect></menu>"#);
+        let mut ui = Ui::new();
+        let root = ui.load_menu(&src, "font.xml").unwrap();
+        let font = crate::interface::plain_font(20.0, 10.0);
+        let mut previous_lines = 0;
+        for (percent, factor) in [(50.0, 0.5_f32), (100.0, 1.0), (200.0, 2.0)] {
+            assert!(ui.set_float("FontZoom/_z", percent));
+            ui.update();
+            let (drawn, _) = pieces(&ui, root, &plain, Select::Whole { kept: &[], strip: None }, true);
+            let p = drawn.iter().find(|p| ui.tile(p.tile).name == "Words").unwrap();
+            assert!(matches!(&p.look, Look::Text { scale, .. } if *scale == factor));
+            assert_eq!(p.rect.width, 60.0);
+            assert_eq!(p.rect.left, 40.0);
+            assert_eq!(p.clip, Some(TileRect { left: 10.0, top: 20.0, width: 100.0, height: 80.0 }));
+            let lines = piece_lines(p, &font);
+            assert!(!lines.is_empty());
+            if previous_lines > 0 { assert!(lines.len() > previous_lines, "zoom {percent}"); }
+            previous_lines = lines.len();
+            for (line, x, _) in lines {
+                assert!((x + line.width * factor / 2.0 - 30.0).abs() < 0.001);
+            }
+            assert_eq!(ui.get_float("FontZoom/Clip/Words/width"), Some(60.0));
+            assert_eq!(ui.get_float("FontZoom/Clip/Words/height"), Some(20.0));
+        }
+    }
+
+    #[test]
+    fn unfiltered_uio_font_zoom_leaves_measured_dimensions_and_bounds_finite() {
+        let src = MemSource::default().with_loose("metric.xml", r#"<menu name="Metric">
+            <text name="Words"><string>abc</string><zoom>75</zoom></text>
+        </menu>"#);
+        let mut ui = Ui::new();
+        let root = ui.load_menu(&src, "metric.xml").unwrap();
+        ui.update();
+        let mut last = super::super::menus::SizesWritten::new();
+        assert_eq!(super::super::menus::write_text_sizes(&mut ui, root, &mut last, &plain), 1);
+        let t = ui.find_tile("Metric/Words").unwrap();
+        for (zoom, factor) in [(0.0, 1.0), (-1.0, 1.0), (f64::NAN, 1.0), (f64::INFINITY, 1.0),
+                               (0.001, 0.01), (1e300, 100.0), (150.0, 1.5)] {
+            ui.set_trait(t, "zoom", Value::Num(zoom));
+            ui.update();
+            assert_eq!(layout::draw_text_scale(&ui, t, &plain), factor);
+            assert_eq!(super::super::menus::write_text_sizes(&mut ui, root, &mut last, &plain), 0);
+            assert_eq!(ui.get_float("Metric/Words/width"), Some(30.0));
+            assert_eq!(ui.get_float("Metric/Words/height"), Some(20.0));
+        }
     }
 
     #[test]
