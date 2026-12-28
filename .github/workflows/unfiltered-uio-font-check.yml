@@ -23,6 +23,8 @@ jobs:
           cargo --version
           grep -F 'version = "0.10.2"' Cargo.toml
       - run: cargo test -p fnv-ui --locked
+      - name: Synthetic cache workload (informational timings)
+        run: cargo test -p fnv-ui --locked unfiltered_uio_cache_workload -- --nocapture
   renderer:
     runs-on: ubuntu-latest
     timeout-minutes: 75
