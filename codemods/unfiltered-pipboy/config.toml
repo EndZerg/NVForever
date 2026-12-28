@@ -1,0 +1,4 @@
+[open_preview]
+type = "bool"
+default = false
+description = "Open separate read-only preview on initialization or after changing this setting. Close via panel; toggle off and on to reopen. Native Pip-Boy stays untouched."

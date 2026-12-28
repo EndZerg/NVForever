@@ -63,3 +63,6 @@ Decision date: 2026-12-27. Target: NVForever 0.10.2, Fallout: New Vegas with all
 4. Resolve missing masters, file and record conflicts (including leveled lists, perks, GMST, recipes, equipment, UI XML); determine actual plugin order from installed archives. Do not treat this manifest as a final load order.
 5. Test in staged batches on a new disposable save; document actual functionality and failures per version. Do not mark untested mods as working; roll back failing batches.
 6. Finalize exact download links, dependencies (yes/no/unknown), patches, INI configuration and load order after audit.
+
+### Unfiltered Pip-Boy development milestone
+[0.1.0 read-only opt-in preview](../../codemods/unfiltered-pipboy/README.md) and [implementation audit](PIPBOY-IMPLEMENTATION-0.1.md): five-section navigation, pure inventory model, aggregate live-data adapter source, XML subset checks and offline tests. Standalone panel only; native wrist renderer and actions remain unmodified. Keep existing UI mods. Exact NVForever 0.10.2 only.
