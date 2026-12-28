@@ -91,9 +91,8 @@ pub enum Alignment {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
     pub string: String,
-    /// The `zoom` trait as read, a fraction (1 without one): not applied to the text's
-    /// box or glyphs [hypothesis: menu-xml.md §3.1.3, the Hardcore words' zoom 75 left
-    /// them as tall and their tiles as wide as at 100 on the original, T12e].
+    /// The zoom trait as read, a fraction (1 without one). General mod drawing
+    /// uses draw_text_scale; legacy script-visible metrics are retained.
     pub zoom: f64,
     pub font: f64,
     /// [design] Numeric view retained unchanged; named constants also set alignment.
@@ -317,6 +316,52 @@ pub(super) fn text_scale(ui: &Ui, id: TileId, measure: &Measure<'_>) -> f64 {
         })
         .sum();
     if width > available { authored * available / width } else { authored }
+}
+
+/// A local, opt-in/out override for general UIO text rendering; separate from
+/// the existing engine condition-meter mark and its measured dimensions.
+pub const UIO_TEXT_ZOOM: &str = "_UnfilteredUIOTextZoom";
+
+fn mod_text_zoom_source(ui: &Ui, id: TileId) -> bool {
+    let tile = ui.tile(id);
+    match &tile.origin {
+        fnv_ui::Origin::Injected | fnv_ui::Origin::File { loose: true, .. } => true,
+        fnv_ui::Origin::File { .. } => ui.mod_tile_drawn(id, None),
+        // A stock template is not evidence of mod provenance. Look for an
+        // explicitly mod-origin ancestor rather than enabling every template.
+        fnv_ui::Origin::Template => {
+            let mut parent = tile.parent;
+            while let Some(p) = parent {
+                let t = ui.tile(p);
+                match &t.origin {
+                    fnv_ui::Origin::Injected | fnv_ui::Origin::File { loose: true, .. } => return true,
+                    fnv_ui::Origin::File { .. } if ui.mod_tile_drawn(p, None) => return true,
+                    _ => {}
+                }
+                parent = t.parent;
+            }
+            false
+        }
+        fnv_ui::Origin::Code => false,
+    }
+}
+
+/// [design] UIO's documented text zoom is a glyph multiplier. General mod
+/// text uses it without changing script-visible dimensions or ancestor clips.
+/// The pre-existing ConditionInfo path still controls its own fitted scale.
+/// See docs/spec-notes/unfiltered-uio-font-scaling.md.
+pub(super) fn draw_text_scale(ui: &Ui, id: TileId, measure: &Measure<'_>) -> f64 {
+    let tile = ui.tile(id);
+    if zoom_scaled_text(tile) {
+        return text_scale(ui, id, measure);
+    }
+    if tile.kind != "text" {
+        return 1.0;
+    }
+    let enabled = tile.get(UIO_TEXT_ZOOM)
+        .map(Value::truthy)
+        .unwrap_or_else(|| mod_text_zoom_source(ui, id));
+    if enabled { text_zoom(tile).clamp(0.01, 100.0) } else { 1.0 }
 }
 
 fn text_zoom(tile: &Tile) -> f64 {
