@@ -208,6 +208,7 @@ mod tests {
         let mut c = DocumentCache::new("");
         let start = std::time::Instant::now();
         let first = c.document("menus/work.xml", bytes(&xml)).unwrap();
+        std::hint::black_box((*first).clone());
         let mut hits = 0;
         for _ in 1..rounds {
             let doc = c.document("menus/work.xml", bytes(&xml)).unwrap();
@@ -216,8 +217,9 @@ mod tests {
         }
         let cached = start.elapsed();
         let start = std::time::Instant::now();
-        for _ in 1..rounds {
-            std::hint::black_box(xml::parse(&xml::decode(xml.as_bytes())));
+        for _ in 0..rounds {
+            let current = bytes(&xml).unwrap();
+            std::hint::black_box(xml::parse(&xml::decode(&current)));
         }
         let uncached = start.elapsed();
         assert_eq!(hits, rounds - 1);
