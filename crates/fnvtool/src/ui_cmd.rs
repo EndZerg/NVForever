@@ -79,6 +79,7 @@ struct Files {
     overlays: Vec<PathBuf>,
     paths: Vec<String>,
     cache: Option<Mutex<DocumentCache>>,
+    plugins: Vec<String>,
 }
 
 impl Files {
@@ -162,7 +163,7 @@ fn open(a: &UiSourceArgs) -> anyhow::Result<(Files, Ui)> {
     }
     paths.sort();
     paths.dedup();
-    let files = Files { vfs, overlays: a.overlay.clone(), paths, cache: None };
+    let files = Files { vfs, overlays: a.overlay.clone(), paths, cache: None, plugins: plugins.clone() };
     let mut ui = Ui::new();
     ui.configure_uio(&files, |name| plugins.iter().any(|p| p.eq_ignore_ascii_case(name)));
     ui.load_globals(&files);
@@ -175,7 +176,7 @@ fn open(a: &UiSourceArgs) -> anyhow::Result<(Files, Ui)> {
 
 /// The menu files: the archives' and the overlays' `menus\*.xml` but the prefabs.
 fn menu_files(files: &Files) -> Vec<String> {
-    files.list("menus").into_iter().filter(|p| p.ends_with(".xml") && !p.starts_with("menus\\prefabs\\")).collect()
+    files.list("menus").into_iter().filter(|p| p.ends_with(".xml") && !p.starts_with("menus\\prefabs\\") && p != "menus\\globals.xml").collect()
 }
 
 fn overlay_paths(root: &Path, dir: &Path, paths: &mut Vec<String>) -> std::io::Result<()> {
@@ -293,6 +294,38 @@ fn inspect_tree(ui: &Ui, root: TileId) -> Value {
     json!({"operators": ops, "font_metadata": fonts, "duplicate_siblings": duplicates})
 }
 
+/// Provenance uses exactly the same lookup as the source, without exposing
+/// absolute paths or reading/exporting shadowed mod bytes.
+fn source_candidates(files: &Files, path: &str) -> Vec<Value> {
+    let path = fnv_vfs::normalize(path);
+    let mut candidates = Vec::new();
+    if let Some(source) = files.vfs.source_of(&path) {
+        candidates.push(json!({"layer": "base", "source": source}));
+    }
+    let rel = path.replace('\\', "/");
+    for (i, dir) in files.overlays.iter().enumerate() {
+        if find_ci(dir, &rel).is_some() {
+            candidates.push(json!({"layer": "overlay", "index": i + 1,
+                "name": dir.file_name().map(|n| n.to_string_lossy())}));
+        }
+    }
+    candidates
+}
+
+fn shadowed_ui_paths(files: &Files) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for path in &files.paths {
+        let relevant = (path.starts_with("menus\\") && path.ends_with(".xml"))
+            || (path.starts_with("uio\\") && (path.ends_with(".txt") || path.ends_with(".ini")));
+        if !relevant { continue; }
+        let candidates = source_candidates(files, path);
+        if candidates.len() > 1 {
+            rows.push(json!({"path": path, "winner": candidates.last(), "candidates": candidates}));
+        }
+    }
+    rows
+}
+
 fn inspector(src: &UiSourceArgs, menu: Option<&str>, repeat: u8, debug: bool) -> anyhow::Result<Value> {
     anyhow::ensure!((1..=10).contains(&repeat), "--repeat must be 1..10");
     let (mut files, mut ui) = open(src)?;
@@ -320,6 +353,7 @@ fn inspector(src: &UiSourceArgs, menu: Option<&str>, repeat: u8, debug: bool) ->
         warnings.sort();
         warnings.dedup();
         result["file"] = json!(path);
+        result["file_sources"] = json!(source_candidates(&files, &path));
         result["unknown_operator_warnings"] = json!(warnings.iter().filter(|w| w.contains("is no operator")).collect::<Vec<_>>());
         result["warnings"] = json!(warnings);
         menus.push(result);
@@ -335,10 +369,18 @@ fn inspector(src: &UiSourceArgs, menu: Option<&str>, repeat: u8, debug: bool) ->
         if d.enabled {
             destinations.entry((format!("{kind}:{target}"), d.entry.tile.clone())).or_default().push(i);
         }
+        let include = fnv_ui::tree::prefab_path(&d.entry.include);
+        let observation = if !d.enabled { "disabled" }
+            else if d.applied > 0 { "applied" }
+            else if d.reason == "target missing" { "not_observed_in_scan" }
+            else { "enabled_unapplied" };
         decisions.push(json!({"index": i, "list": d.entry.list, "line": d.entry.line,
-            "include": fnv_ui::tree::prefab_path(&d.entry.include), "target_kind": kind,
+            "list_sources": source_candidates(&files, &d.entry.list),
+            "include_sources": source_candidates(&files, &include),
+            "include": include, "target_kind": kind,
             "target": target, "tile": d.entry.tile, "condition": format!("{:?}", d.entry.condition),
-            "enabled": d.enabled, "applications": d.applied, "reason": d.reason}));
+            "enabled": d.enabled, "applications": d.applied, "reason": d.reason,
+            "observation": observation}));
     }
     let overlaps: Vec<_> = destinations.into_iter().filter(|(_, v)| v.len() > 1)
         .map(|((target, tile), entries)| json!({"target": target, "tile": tile, "decisions": entries})).collect();
@@ -349,6 +391,9 @@ fn inspector(src: &UiSourceArgs, menu: Option<&str>, repeat: u8, debug: bool) ->
     let catalog: Vec<_> = operator_tags.iter().map(|tag| json!({"tag": tag, "recognized": OpKind::from_tag(tag).is_some()})).collect();
     Ok(json!({"schema": "unfiltered.uio.inspector/1", "engine": "0.10.2", "repeat": repeat,
         "plugin_selection": if src.plugin.is_empty() { "inferred_from_files" } else { "explicit" },
+        "active_plugin_names": files.plugins.iter().map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p)).collect::<Vec<_>>(),
+        "scan_scope": if menu.is_some() { "selected_menu" } else { "discovered_menus" },
+        "shadowed_ui_paths": shadowed_ui_paths(&files),
         "debug": {"enabled": report.debug, "xml_replacements": overwrites, "omitted": report.dropped_overwrites},
         "registrations": {"read": report.read_count(), "duplicates": report.duplicates,
             "applied": report.applied(), "decisions": decisions, "warnings": report.warnings},
@@ -357,7 +402,9 @@ fn inspector(src: &UiSourceArgs, menu: Option<&str>, repeat: u8, debug: bool) ->
             "bypasses": cache.bypasses, "evictions": cache.evictions, "oversize": cache.oversize,
             "documents": cache.documents, "accounted_bytes": cache.accounted_bytes, "excluded": cache.excluded},
         "limitations": ["loaded trees only; not all dormant templates", "font metadata is not rendered pixel validation",
-            "overlaps and replacements are not necessarily errors", "cache statistics belong to this inspection, not the running game"]}))
+            "overlaps and replacements are not necessarily errors", "cache statistics belong to this inspection, not the running game",
+            "source candidates show the winning base VFS layer and explicit overlays, not all archive or MO2 layers",
+            "not_observed_in_scan does not establish a missing target"]}))
 }
 
 pub fn run(cmd: UiCmd) -> anyhow::Result<Value> {
@@ -522,5 +569,51 @@ mod unfiltered_inspector_tests {
         assert!(report["cache"]["hits"].as_u64().unwrap() >= 2);
         assert_eq!(report["cache"]["bypasses"], 2);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod unfiltered_mod_audit_tests {
+    use super::*;
+    #[test]
+    fn unfiltered_mod_audit_reports_winning_overlay_and_scan_scope() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/uio-mod-audit-{}", std::process::id()));
+        let data = root.join("Data");
+        let a = root.join("First");
+        let b = root.join("Second");
+        for dir in [&data, &a, &b] {
+            std::fs::create_dir_all(dir.join("menus/prefabs")).unwrap();
+            std::fs::create_dir_all(dir.join("uio/public")).unwrap();
+        }
+        std::fs::write(data.join("menus/globals.xml"), "<rect name='Strings'><_x>1</_x></rect>").unwrap();
+        std::fs::write(data.join("menus/m.xml"), "<menu name='M'/>").unwrap();
+        std::fs::write(a.join("uio/public/shared.txt"), "a.xml::M\ntrue").unwrap();
+        std::fs::write(b.join("uio/public/shared.txt"), "b.xml::M\ntrue\nb.xml::Other\ntrue").unwrap();
+        std::fs::write(a.join("menus/prefabs/b.xml"), "<rect name='Old'/>").unwrap();
+        std::fs::write(b.join("menus/prefabs/B.XML"), "<rect name='Winner'/>").unwrap();
+        let args = UiSourceArgs { data, overlay: vec![a,b], plugin: vec!["FalloutNV.esm".into()], screen: "800x600".into() };
+        let report = inspector(&args, None, 1, false).unwrap();
+        assert_eq!(report["menus"].as_array().unwrap().len(), 1);
+        assert_eq!(report["menus"][0]["menu"], "M");
+        assert_eq!(report["scan_scope"], "discovered_menus");
+        assert_eq!(report["active_plugin_names"][0], "FalloutNV.esm");
+        let shadowed = report["shadowed_ui_paths"].as_array().unwrap();
+        assert_eq!(shadowed.len(), 2);
+        for row in shadowed {
+            assert_eq!(row["winner"]["index"], 2);
+            assert_eq!(row["candidates"].as_array().unwrap().len(), 2);
+        }
+        let decisions = report["registrations"]["decisions"].as_array().unwrap();
+        assert_eq!(decisions.len(), 2);
+        assert_eq!(decisions[0]["observation"], "applied");
+        assert_eq!(decisions[0]["list_sources"][1]["name"], "Second");
+        assert_eq!(decisions[0]["include_sources"][1]["index"], 2);
+        assert_eq!(decisions[1]["observation"], "not_observed_in_scan");
+        let (files, mut ui) = open(&args).unwrap();
+        ui.load_menu(&files, "menus/m.xml").unwrap();
+        assert!(ui.find_tile("M/Winner").is_some());
+        assert!(ui.find_tile("M/Old").is_none());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
