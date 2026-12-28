@@ -200,6 +200,35 @@ mod tests {
     }
 
     #[test]
+    fn unfiltered_uio_cache_workload_reports_parse_reuse_and_accounted_memory() {
+        let xml = format!("<menu name='Synthetic'>{}</menu>",
+            (0..256).map(|i| format!("<text name='T{i}'><string>sample {i}</string><zoom>75</zoom></text>"))
+                .collect::<Vec<_>>().join(""));
+        let rounds = 100;
+        let mut c = DocumentCache::new("");
+        let start = std::time::Instant::now();
+        let first = c.document("menus/work.xml", bytes(&xml)).unwrap();
+        let mut hits = 0;
+        for _ in 1..rounds {
+            let doc = c.document("menus/work.xml", bytes(&xml)).unwrap();
+            hits += usize::from(Arc::ptr_eq(&first, &doc));
+            std::hint::black_box((*doc).clone());
+        }
+        let cached = start.elapsed();
+        let start = std::time::Instant::now();
+        for _ in 1..rounds {
+            std::hint::black_box(xml::parse(&xml::decode(xml.as_bytes())));
+        }
+        let uncached = start.elapsed();
+        assert_eq!(hits, rounds - 1);
+        assert_eq!(c.entries.len(), 1);
+        assert!(c.accounted <= MAX_ACCOUNTED_BYTES);
+        // Informational only: timings depend on runner load and are not an FPS gate.
+        println!("UIO_CACHE_WORKLOAD rounds={rounds} hits={hits} source_bytes={} accounted_bytes={} cached_us={} uncached_us={}",
+            xml.len(), c.accounted, cached.as_micros(), uncached.as_micros());
+    }
+
+    #[test]
     fn unfiltered_uio_cache_repeated_menu_builds_never_mutate_raw_documents() {
         struct Cached { src: MemSource, cache: RefCell<DocumentCache> }
         impl Source for Cached {
