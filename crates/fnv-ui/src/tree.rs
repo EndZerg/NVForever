@@ -3415,6 +3415,8 @@ fn integer_extra(kind: OpKind, acc: Value, arg: Value) -> Value {
     let (Some(x), Some(y)) = (to_i32(&acc), to_i32(&arg)) else { return acc };
     let result = match kind {
         OpKind::BitAnd => Some(x & y),
+        // [design] Same signed conversion policy; see unfiltered-uio-seven-operators.md.
+        OpKind::BitOr => Some(x | y),
         OpKind::ShiftLeft if y < 0 => None,
         OpKind::ShiftLeft if y >= 32 => Some(0),
         OpKind::ShiftLeft => Some(x.wrapping_shl(y as u32)),
@@ -3459,6 +3461,24 @@ fn apply(kind: OpKind, acc: Value, a: Value, me: TileId, k: usize) -> Value {
         OpKind::Cos => finite_extra(y.to_radians().cos()),
         OpKind::Log => finite_extra(y.ln()),
         OpKind::Pow => finite_extra(x.powf(y)),
+        // [documented/design: unfiltered-uio-seven-operators.md] The new unary
+        // operators replace the accumulator. Do not feed nonfinite inputs to math.
+        OpKind::Sqrt | OpKind::Tan | OpKind::Asin | OpKind::Acos | OpKind::Atan | OpKind::Recipr => {
+            if !y.is_finite() {
+                return num(0.0);
+            }
+            finite_extra(match kind {
+                OpKind::Sqrt => y.sqrt(),
+                // [design] Exact odd multiples of 90 degrees are undefined.
+                OpKind::Tan if y.rem_euclid(180.0) == 90.0 => 0.0,
+                OpKind::Tan => y.to_radians().tan(),
+                OpKind::Asin => y.asin().to_degrees(),
+                OpKind::Acos => y.acos().to_degrees(),
+                OpKind::Atan => y.atan().to_degrees(),
+                OpKind::Recipr => 1.0 / y,
+                _ => unreachable!(),
+            })
+        }
         // [documented: ui-bit-test-operator.md] The argument selects one bit.
         // Limit conversion to consecutive exactly representable nonnegative
         // integers. Native signed/coercion/width behavior remains unobserved.
@@ -3467,7 +3487,7 @@ fn apply(kind: OpKind, acc: Value, a: Value, me: TileId, k: usize) -> Value {
                 && x.fract() == 0.0 && y.is_finite() && y >= 0.0 && y.fract() == 0.0;
             Value::from_bool(valid && y <= 53.0 && (x as u64 & (1_u64 << y as u32)) != 0)
         }
-        OpKind::BitAnd | OpKind::ShiftLeft | OpKind::ShiftRight => integer_extra(kind, acc, a),
+        OpKind::BitAnd | OpKind::BitOr | OpKind::ShiftLeft | OpKind::ShiftRight => integer_extra(kind, acc, a),
         // A whole number from 0 below the argument, the same for this tile and operator
         // every time [design: when the original draws is not known].
         OpKind::Rand => {
