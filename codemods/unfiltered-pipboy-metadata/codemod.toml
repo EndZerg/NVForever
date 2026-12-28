@@ -1,0 +1,11 @@
+id = "unfiltered-pipboy-metadata"
+name = "Unfiltered Pip-Boy Metadata Bridge"
+version = "0.2.0"
+api = "0.3"
+runtime = "wasm"
+component = "mod.wasm"
+authors = ["Fallout Unfiltered"]
+license = "GPL-3.0-or-later"
+description = "Read-only form metadata provider for Unfiltered Pip-Boy on NVForever 0.10.2."
+permissions = ["game.read", "interop.export"]
+function-prefix = "UnfilteredPipMeta_"

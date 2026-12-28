@@ -1,0 +1,21 @@
+[package]
+name = "unfiltered-pipboy-metadata"
+version = "0.2.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+nvforever-codemod = { git = "https://github.com/LootJunkieAzza/NVForever.git", tag = "v0.10.2" }
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = "s"
+panic = "abort"
+strip = "debuginfo"
+
+[workspace]

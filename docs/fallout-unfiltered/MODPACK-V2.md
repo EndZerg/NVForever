@@ -66,3 +66,6 @@ Decision date: 2026-12-27. Target: NVForever 0.10.2, Fallout: New Vegas with all
 
 ### Unfiltered Pip-Boy development milestone
 [0.1.0 read-only opt-in preview](../../codemods/unfiltered-pipboy/README.md) and [implementation audit](PIPBOY-IMPLEMENTATION-0.1.md): five-section navigation, pure inventory model, aggregate live-data adapter source, XML subset checks and offline tests. Standalone panel only; native wrist renderer and actions remain unmodified. Keep existing UI mods. Exact NVForever 0.10.2 only.
+
+### Pip-Boy 0.2.0 milestone
+[Metadata client and XML comparison](../../codemods/unfiltered-pipboy/README.md), [optional Rust/Wasm provider source](../../codemods/unfiltered-pipboy-metadata/README.md), [audit](PIPBOY-IMPLEMENTATION-0.2.md). Lua/Python offline tests pass; Rust build and actual interop/wrist testing pending. Keep native menus and UI mods; exact stable 0.10.2 only.
