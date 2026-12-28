@@ -300,6 +300,7 @@ impl Report {
     pub fn read(src: &dyn Source, plugin: &dyn Fn(&str) -> bool) -> Self {
         let lists = Lists::read(src);
         let mut out = Self { duplicates: lists.duplicates, warnings: lists.warnings, ..Self::default() };
+        let mut enabled_targets = HashSet::new();
         for entry in lists.entries {
             if matches!(&entry.target, Target::Prefab(path) if !src.allows_uio_prefab_edits(path)) {
                 out.decisions.push(Decision {
@@ -323,6 +324,17 @@ impl Report {
                 (false, "file missing")
             } else {
                 (true, "target missing")
+            };
+            // A registration is an operation on a resolved file and destination.
+            // Different true conditions must not repeat that operation. Preserve
+            // the first enabled rule, and retain later decisions for diagnostics.
+            let (enabled, reason) = if enabled && !enabled_targets.insert((
+                prefab_path(&entry.include), entry.target.clone(), entry.tile.clone()
+            )) {
+                out.duplicates += 1;
+                (false, "duplicate enabled registration")
+            } else {
+                (enabled, reason)
             };
             out.decisions.push(Decision { entry, enabled, applied: 0, reason: reason.into() });
         }
@@ -965,5 +977,77 @@ mod tests {
         ui.add_code_tile_from_template(&src, "MapMenu/ListHost", "RowTemplate", Some("Row0")).unwrap();
         ui.update();
         assert_eq!(ui.get_float("MapMenu/ListHost/Row0/RowExtra/systemcolor"), Some(4.0));
+    }
+}
+
+
+#[cfg(test)]
+mod unfiltered_uio_injection_tests {
+    use super::*;
+    use crate::{MemSource, Ui};
+
+    #[test]
+    fn overlapping_conditions_and_path_aliases_apply_once_per_destination() {
+        let src = MemSource::default()
+            .with("menus/hud.xml", r#"<menu name="HUD"><rect name="Left"/><rect name="Right"/></menu>"#)
+            .with("menus/prefabs/add.xml", r#"<text name="Added"><string>test</string></text>"#)
+            .with("uio/supported.txt", "add.xml::HUD\n?Absent.esp\nadd.xml::HUD\n?Present.esp")
+            .with("uio/public/z.txt", "add.xml::HUD\ntrue\n../prefabs/add.xml::HUD\ntrue\nadd.xml::HUD::Left\ntrue\nadd.xml::HUD::Right\ntrue");
+        let mut ui = Ui::new();
+        ui.configure_uio(&src, |p| p == "present.esp");
+        assert_eq!(ui.uio.duplicates, 2);
+        assert_eq!(ui.uio.decisions.iter().map(|d| d.reason.as_str()).collect::<Vec<_>>(),
+            ["condition false", "target missing", "duplicate enabled registration",
+             "duplicate enabled registration", "target missing", "target missing"]);
+        for _ in 0..2 {
+            let root = ui.load_menu(&src, "menus/hud.xml").unwrap();
+            assert_eq!(ui.tile(root).children.iter().filter(|&&c| ui.tile(c).name == "Added").count(), 1);
+            for name in ["Left", "Right"] {
+                let t = ui.find_tile(&format!("HUD/{name}")).unwrap();
+                assert_eq!(ui.tile(t).children.len(), 1);
+                assert_eq!(ui.tile(ui.tile(t).children[0]).name, "Added");
+            }
+        }
+        assert_eq!(ui.uio.applied(), 3);
+        assert_eq!(ui.uio.decisions[1].applied, 2);
+        assert_eq!(ui.uio.decisions[2].applied, 0);
+    }
+
+    #[test]
+    fn prefab_and_menu_conflicts_keep_stable_order_and_distinct_targets() {
+        let src = MemSource::default()
+            .with("menus/hud.xml", r#"<menu name="HUD"><include src="base.xml"/></menu>"#)
+            .with("menus/other.xml", r#"<menu name="Other"><rect name="Slot"/></menu>"#)
+            .with("menus/prefabs/base.xml", r#"<rect name="Slot"><_v>0</_v></rect>"#)
+            .with("menus/prefabs/first.xml", "<_v>1</_v>")
+            .with("menus/prefabs/second.xml", "<_v>2</_v>")
+            .with("menus/prefabs/third.xml", "<_v>3</_v>")
+            .with("uio/supported.txt", "first.xml::@Prefabs/base.xml::Slot\ntrue")
+            .with("uio/public/z.txt", "third.xml::HUD::Slot\ntrue\nfirst.xml::Other::Slot\ntrue")
+            .with("uio/public/a.txt", "second.xml::HUD::Slot\ntrue\nfirst.xml::@prefabs/base.xml::Slot\n!false");
+        let mut ui = Ui::new();
+        ui.configure_uio(&src, |_| false);
+        assert_eq!(ui.uio.duplicates, 1);
+        ui.load_menu(&src, "menus/hud.xml").unwrap();
+        ui.load_menu(&src, "menus/other.xml").unwrap();
+        ui.update();
+        assert_eq!(ui.get_float("HUD/Slot/_v"), Some(3.0));
+        assert_eq!(ui.get_float("Other/Slot/_v"), Some(1.0));
+        assert_eq!(ui.uio.applied(), 4);
+    }
+
+    #[test]
+    fn ui_detection_keeps_dual_markers_and_unknown_diagnostics_explicit() {
+        let src = MemSource::default()
+            .with("menus/prefabs/vui+/settings.xml", "")
+            .with("menus/prefabs/darn/text_box.xml", "")
+            .with("menus/prefabs/add.xml", "<rect name=\"Added\"/>")
+            .with("uio/public/test.txt", "add.xml::HUD\nvui+ && darnui\nadd.xml::Other\n!vui+ && !darn\nadd.xml::Third\nfalse && mystery");
+        let report = Report::read(&src, &|_| false);
+        assert!(report.decisions[0].enabled);
+        assert!(!report.decisions[1].enabled);
+        assert!(!report.decisions[2].enabled);
+        assert_eq!(report.warnings.len(), 1);
+        assert!(report.warnings[0].contains("mystery"));
     }
 }
