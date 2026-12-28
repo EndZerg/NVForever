@@ -1378,6 +1378,10 @@ impl Ui {
         let mut out = Vec::new();
         for n in nodes {
             match n {
+                Node::Element(e) if e.is("include") && depth >= MAX_INCLUDE_DEPTH => {
+                    let file = e.attr("src").unwrap_or("");
+                    self.warnings.push(format!("include {file}: nested too deep; left out"));
+                }
                 Node::Element(e) if e.is("include") && depth < MAX_INCLUDE_DEPTH => {
                     let file = e.attr("src").unwrap_or("");
                     let path = prefab_path(file);
@@ -3743,5 +3747,27 @@ mod unfiltered_uio_parity_rand_tests {
         for bound in [0.0, -0.0, -3.0, 0.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert_eq!(rand_extra(bound, tile, 4), 0.0);
         }
+    }
+}
+
+
+#[cfg(test)]
+mod unfiltered_uio_template_depth_tests {
+    use super::*;
+
+    #[test]
+    fn template_expansion_drops_over_depth_include_before_instantiation() {
+        let mut src = MemSource::default()
+            .with("menus/template.xml", r#"<menu name="Depth"><template name="Row"><rect name="Row"><include src="level0.xml"/></rect></template></menu>"#);
+        for i in 0..MAX_INCLUDE_DEPTH {
+            src = src.with(&format!("menus/prefabs/level{i}.xml"),
+                &format!(r#"<include src="level{}.xml"/>"#, i + 1));
+        }
+        src = src.with(&format!("menus/prefabs/level{MAX_INCLUDE_DEPTH}.xml"), r#"<text name="TooDeep"/>"#);
+        let mut ui = Ui::new();
+        ui.load_menu(&src, "menus/template.xml").unwrap();
+        assert!(ui.warnings.iter().any(|w| w.contains("nested too deep")));
+        ui.add_from_template(&src, "Depth", "Row", Some("Made")).unwrap();
+        assert!(ui.find_tile("Depth/Made/TooDeep").is_none());
     }
 }
