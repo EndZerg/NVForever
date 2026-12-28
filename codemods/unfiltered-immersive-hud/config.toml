@@ -1,7 +1,7 @@
 [enabled]
 type = "bool"
 default = true
-description = "Enable custom diagnostic overlay; never changes native HUD."
+description = "Enable custom overlay; never changes native HUD."
 [show_vitals]
 type = "bool"
 default = true
@@ -13,7 +13,7 @@ description = "Show camera heading scale."
 [show_weapon]
 type = "bool"
 default = true
-description = "Show weapon telemetry in Extended mode."
+description = "Show the condition of the equipped weapon in Extended mode."
 [condition_bar]
 type = "bool"
 default = true

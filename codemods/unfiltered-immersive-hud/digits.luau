@@ -3,14 +3,14 @@
 UF_DIGITS = {}
 local D = UF_DIGITS
 D.SLICES = 12
-D.CAPS = {hp_label=15, ap_label=15, ammo=23, ammo_name=12, mode=1, cnd=5, heading=4}
+D.CAPS = {hp_label=15, ap_label=15, cnd=5, heading=4}
 function D.cap(key) return D.CAPS[key] or 3 end
 function D.active(s) return s.tilt_digits and s.tilt > 0 end
 local function chars(s)
     if utf8 and utf8.len then return utf8.len(s) or #s end
     return #s
 end
--- Worst case: 36 bars + 75 explicit slots + five 3-slot compass ticks = 126.
+-- Worst case: 36 bar strips + 39 readout slots + 15 compass tick slots = 90.
 function D.layout(key, value, x, y, align, s)
     if value == nil then return {} end
     local cap = D.cap(key)
@@ -29,12 +29,13 @@ function D.layout(key, value, x, y, align, s)
     local k=s.scale
     local units=0
     for _,p in ipairs(parts) do
-        p.units=p.digit and 1 or chars(p.text)*0.82
+        p.units=p.digit and 1 or chars(p.text)*0.68
         units=units+p.units
     end
     local limit=align=="center" and (key=="heading" and 0.12 or 0.075) or 0.36
-    local step=math.min(0.012*k,limit/math.max(units,1))
-    local h=0.024*k*math.min(1,step/(0.012*k))
+    local step=math.min(0.011*k,limit/math.max(units,1))
+    local fit=math.min(1,step/(0.011*k))
+    local h=0.024*k*fit
     local width=units*step
     local left=align=="right" and x-width or (align=="center" and x-width/2 or x)
     local slope=(side=="r" and 1 or -1)*0.036/0.23*s.tilt
@@ -45,7 +46,7 @@ function D.layout(key, value, x, y, align, s)
     for _,p in ipairs(parts) do
         p.x,p.y=cursor,y+(cursor-x)*slope+shift
         p.w,p.h=step,h
-        p.font=math.max(8,16*k*math.min(1,step/(0.012*k)))
+        p.font=math.max(8,16*k*fit)
         if p.digit then p.asset="assets/digits/"..side..p.digit..".png" end
         cursor=cursor+p.units*step
     end

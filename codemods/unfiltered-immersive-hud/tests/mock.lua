@@ -2,12 +2,11 @@
 local values, bases = { Health = 185, ActionPoints = 70 }, { Health = 200, ActionPoints = 80 }
 local live, next_id, draws, updates, calls = {}, 0, 0, 0, 0
 local reject_update, reject_release, dead, deny_mod = false, false, false, false
-local ammo_form, rounds, carried, condition = {form = 42}, 12, 20, 85
+local condition, skill = 85, 'Guns'
 local subscriptions = {}
 local opts = {animate_bars=false, condition_bar=false, tilt_digits=false}
 config = {get_float=function(k) return opts[k] end, get_bool=function(k) return opts[k] end}
 local yaw, pitch, projection_missing, singular = 0, 0, false, false
-local weapon, declared_ammo, regen, automatic = {form=99}, {form=42}, 0, 1
 local function project(p)
     if projection_missing then return nil end
     if singular and p.z == 4096 then return nil end
@@ -39,22 +38,15 @@ mod_scope = { release_handle = function(id)
 end }
 events = { subscribe = function(kind) subscriptions[kind] = true end }
 log = { info = function() end, warn = function() end }
-inventory = { count = function(id, form) assert(id == 0x14 and form == 42); return carried end }
 script = { call = function(name, subject, args)
     calls = calls + 1
-    if name == "GetActorValueModifier" then
-        assert(subject == 0x14 and args[2] == 3)
+    assert(subject == 0x14)
+    if name == "GetPermanentActorValue" then
         if deny_mod then error("denied") end
-        if args[1] == 16 then return 25 end
-        assert(args[1] == 12); return 10
-    elseif name == "GetPlayerCurrentAmmo" then assert(subject == nil); return ammo_form
-    elseif name == "GetPlayerCurrentAmmoRounds" then assert(subject == nil); return rounds
-    elseif name == "GetWeaponHealthPerc" then assert(subject == 0x14); return condition
-    elseif name == "GetEquippedObject" then assert(subject == 0x14 and args[1] == 5); return weapon
-    elseif name == "GetWeaponAmmo" then assert(args[1].form == 99); return declared_ammo
-    elseif name == "GetWeaponRegenRate" then assert(args[1].form == 99); return regen
-    elseif name == "GetName" then assert(args[1].form == 42); return "10mm Round"
-    elseif name == "GetWeaponIsAutomatic" then assert(args[1].form == 99); return automatic end
+        if args[1] == "Health" then return 225 end
+        assert(args[1] == "ActionPoints"); return 90
+    elseif name == "GetWeaponHealthPerc" then return condition
+    elseif name == "IsWeaponSkillType" then return args[1] == skill and 1 or 0 end
     error("Unexpected command: " .. name)
 end }
 local function count()
@@ -96,7 +88,7 @@ assert(UF_TELEMETRY.compass(359.9).label=="000 N")
 UF_EXTENDED = nil; dofile("main.luau"); on_init()
 assert(subscriptions.tick and subscriptions["game-loaded"] and subscriptions["new-game"])
 assert(count() == 56 and draws == 56 and calls == 0)
-assert(find_text("HP 185 (base 200)") and find_text("AP 70 (base 80)"))
+assert(find_text("HP 185 / 200 BASE") and find_text("AP 70 / 80 BASE"))
 check_bar(true, 185/200); check_bar(false, 70/80)
 tick(); assert(updates == 0 and calls == 0)
 yaw=91; tick(); assert(find_text("091 E"))
@@ -108,30 +100,26 @@ values.ActionPoints = 100; tick(); check_bar(false, 1)
 reject_update = true; reject_release = true; values.Health = 101; tick()
 local saved_draws = draws; tick(); assert(draws == saved_draws and count() == 56)
 reject_update = false; reject_release = false; tick(); assert(count() == 56)
-bases.Health = 0; tick(); assert(count() == 0)
+bases.Health = 0; tick(); assert(count() == 32 and find_text("HP 101"))
+values.Health = nil; tick(); assert(count() == 31 and not find_text("HP "))
+values.Health = 101
 bases.Health = 200; tick(); assert(count() == 56)
 dead = true; tick(); assert(count() == 0); dead = false; tick(); assert(count() == 56)
 on_event("game-loaded", {}); assert(count() == 56)
 on_shutdown(); tick(); assert(count() == 0 and calls == 0)
 values.Health = 185; values.ActionPoints = 70
 UF_EXTENDED = true; dofile("main.luau"); on_init()
-assert(count()==60 and find_text("HP 185 (calc 225)") and find_text("AP 70 (calc 90)"))
+assert(count()==57 and find_text("HP 185 / 225 PERM") and find_text("AP 70 / 90 PERM"))
 check_bar(true, 185/225); check_bar(false, 70/90)
-assert(find_text("MAG 12 | RES 8 (calc)") and find_text("CND 85%"))
-assert(find_text("AMMO 10mm Round") and find_text("AUTO FLAG"))
-regen=2; rounds=12; carried=4; tick(); assert(find_text("MAG 12 | RES 4 (calc)"))
-regen=0; tick(); assert(find_text("MAG 4 | RES 0 (calc)"))
-declared_ammo={form=100}; tick(); assert(find_text("MAG 12 | INV? 4") and find_text("AMMO? 10mm Round"))
-automatic=0; tick(); assert(find_text("NONAUTO FLAG"))
-condition=200; tick(); assert(not find_text("CND") and count()==59)
-condition=50; tick(); assert(find_text("CND 50%") and count()==60)
-ammo_form=nil; tick(); assert(count()==57 and not find_text("MAG") and find_text("CND 50%"))
-weapon=nil; tick(); assert(count()==56 and not find_text("CND"))
-weapon={form=99}; ammo_form={form=42}; rounds=-1; tick(); assert(count()==59 and not find_text("MAG"))
-rounds=5; deny_mod=true; tick(); assert(count()==60 and find_text("HP 185 (base 200)"))
-on_event("new-game", {}); assert(count()==60)
+assert(find_text("CND 85%"))
+condition=200; tick(); assert(not find_text("CND") and count()==56)
+condition=50; tick(); assert(find_text("CND 50%") and count()==57)
+condition=100; skill=nil; tick(); assert(count()==56 and not find_text("CND"))
+skill="MeleeWeapons"; tick(); assert(count()==57 and find_text("CND 100%"))
+deny_mod=true; tick(); assert(count()==57 and find_text("HP 185 / 200 BASE"))
+on_event("new-game", {}); assert(count()==57)
 on_shutdown(); tick(); assert(count()==0)
-print("PASS: default/extended, compass projection/cardinals/wrap/pitch/fallback, ammo direct/list/regen/empty, flags, CND, pool, dirty updates, failure cleanup, reload and shutdown")
+print("PASS: live readings and safe references, equipped and melee CND, unarmed fallback, compass, cleanup, reload and shutdown")
 
 -- New presentation tests; existing regression runs with animation/CND bar off.
 local P = UF_PRESENTATION
@@ -141,7 +129,7 @@ assert(P.approach(1,0,cfg)==0.65 and P.approach(nil,0.2,cfg)==0.2)
 opts = {tilt_digits=false, animate_bars=true, condition_bar=true, response=0.5, opacity=0.6, scale=1.2}
 values.Health=200; values.ActionPoints=80; deny_mod=true; condition=80
 UF_EXTENDED=true; dofile("main.luau"); on_init()
-assert(count()==84)
+assert(count()==81)
 values.Health=0; tick(); check_bar(true,0.5); assert(find_text("HP 0"))
 tick(); check_bar(true,0.25)
 for i=1,20 do tick() end; check_bar(true,0)
@@ -155,10 +143,10 @@ end
 assert(#right==24); table.sort(right,function(a,b) return a.x<b.x end)
 assert(right[1].y<right[24].y)
 opts.show_compass=false; opts.show_vitals=false; opts.tilt=0; on_config_changed("tilt"); tick()
-assert(count()==28 and not find_text("HP "))
-for _,spec in pairs(live) do if spec.value~=nil then assert(math.abs(spec.y-(0.65+0.17*1.2))<1e-8) end end
+assert(count()==25 and not find_text("HP "))
+for _,spec in pairs(live) do if spec.value~=nil then assert(math.abs(spec.y-(0.65+0.07*1.2))<1e-8) end end
 opts.enabled=false; on_config_changed("enabled"); tick(); assert(count()==0)
-opts.enabled=true; on_config_changed("enabled"); tick(); assert(count()==28)
+opts.enabled=true; on_config_changed("enabled"); tick(); assert(count()==25)
 opts.show_weapon=false; on_config_changed("show_weapon"); tick(); assert(count()==0)
 on_shutdown(); assert(count()==0)
 print("PASS: configuration bounds, animation, mirrored CND, opacity, scale, live configuration, component toggles")
@@ -174,16 +162,19 @@ local function assert_rotated()
             icons=icons+1
         end
     end
-    assert(icons>0 and count()<=126)
+    assert(icons>0 and count()<=90)
 end
 opts={tilt_digits=true,animate_bars=false,condition_bar=true}
 values.Health=185; values.ActionPoints=70; bases.Health=200; bases.ActionPoints=80
-rounds=12; carried=20; condition=85; yaw=91; deny_mod=false
+condition=85; yaw=91; deny_mod=false
 UF_EXTENDED=true; dofile("main.luau"); on_init()
 assert_rotated()
-local n=draws; tick(); assert(draws==n)
-values.Health=9; rounds=1; yaw=359; tick(); assert_rotated()
-rounds=4294967295; carried=4294967295; regen=2; tick(); assert_rotated()
+local n, layouts = draws, 0
+local layout = UF_DIGITS.layout
+UF_DIGITS.layout = function(...) layouts=layouts+1; return layout(...) end
+tick(); assert(draws==n and layouts==0)
+values.Health=9; condition=1; yaw=359; tick(); assert_rotated()
+UF_DIGITS.layout = layout
 reject_icon=true; values.Health=55; tick(); assert(count()==0)
 reject_icon=false; tick(); assert_rotated()
 opts.tilt=0; on_config_changed("tilt"); tick(); assert(find_text("HP 55"))
@@ -191,7 +182,7 @@ opts.tilt=1; on_config_changed("tilt"); tick(); assert_rotated()
 opts.enabled=false; on_config_changed("enabled"); tick(); assert(count()==0)
 opts.enabled=true; on_config_changed("enabled"); tick(); assert_rotated()
 on_shutdown(); assert(count()==0)
-print("PASS: integrated mock tilted HUD, icon failure, maximum ammo, config transitions and shutdown")
+print("PASS: integrated mock tilted HUD, icon failure, condition changes, config transitions and shutdown")
 
 -- Default-on tilted mode needs no script.call and animates the 12-strip bars.
 opts={response=0.5}; UF_EXTENDED=nil; values.Health=200; values.ActionPoints=80

@@ -1,0 +1,17 @@
+# Unfiltered Immersive HUD 0.5.0 candidate
+
+Target release **NVForever 0.10.2 for Windows**, Code Mod API **0.2**. The official release ZIP and both installed executables matched their SHA-256 counterparts. The HUD changes build on the latest HUD commit before this candidate, `100538c88`, on branch `modpack/fallout-unfiltered-v2`. The reference commit `dbf3a0fc` is in its history.
+
+## Evidence
+
+- **Offline**. Lua 5.4 passed the host mock, presentation, resource lifecycle and bitmap layout tests. Python passed the 20 texture regeneration and manifest checks. Bundled `fnvtool codemod check` passed both manifests, with game-file comparison for the installed payload. The installer was exercised with default install, Extended upgrade and backup-based uninstall in a separate home.
+- **Engine**. Standard discovery from `<home>/codemods/` initialized the API 0.2 runtime after the exact approved permission string was recorded in `codemods.ini`. The game's log reports `Unfiltered Immersive HUD 0.5.0 candidate: API 0.2; extended=true`. The bundled `fnvtool codemod list` reads the legacy enable table on this release. The game log is the activation check for `codemods.ini`.
+- **Display**. Window captures exercised 1280 × 720, 1920 × 1080, 2560 × 1440, 3840 × 2160 and 2520 × 1080 (21:9) on the 0.5.0 candidate. The monitor itself runs at 1920 × 1080. The larger sizes used the game's window and capture settings.
+- **Profile**. The tested load order included the local Millenia weapons and add-on, More Perks Reimagined, Sweet 6 Shooter Perk Pack and their supporting mods. Bodycam, Vanilla UI Plus, PipBoy UI Tweaks, ySI, Consistent Pip-Boy Icons, B42 Descriptions, Menu Search and MCM were absent from the active profile checked. The base engine's Camera Motion was enabled in the profile.
+- **Limits**. Candidate status remains pending longer play and an A/B frametime comparison. Menu input, VATS AP reservation, weapon firing, reload and ammunition switching need hands-on acceptance. HUD menus share the host's `HudView.shown` gate. The hand-built native HUD's Hide HUD Key toggles whole corners, including compass markers or weapon information. It does not support selectively removing proven duplicate readings in both native HUD renderers.
+
+## API findings
+
+The Windows 0.10.2 Luau host reported `unknown gameplay function` for `GetActorValueModifier`, `GetEquippedObject`, `GetPlayerCurrentAmmo` and `GetPlayerCurrentAmmoRounds` while verifying the old Extended path. Their implementation for native scripts does not make them callable through `script.call` on this release. This candidate uses `GetPermanentActorValue`, `GetWeaponHealthPerc` and `IsWeaponSkillType`. Extended uses `game.write` for those reads. Base and permanent values are labeled on screen because an effective maximum can include temporary effects. An unrecognized weapon with a 100% read is omitted because 100% is also the engine's empty-slot result. The native weapon readout and full native compass stay available.
+
+See the [tagged Luau declarations](https://github.com/LootJunkieAzza/NVForever/blob/v0.10.2/crates/fnv-codemod/assets/nvforever.d.luau), [native getter implementations](https://github.com/LootJunkieAzza/NVForever/blob/v0.10.2/crates/fnv-game/src/functions/items.rs) and [approval matching](https://github.com/LootJunkieAzza/NVForever/blob/v0.10.2/engine/nvf-play/src/codemods/preferences.rs).

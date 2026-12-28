@@ -55,7 +55,7 @@ for entry in config.values():
     else: raise AssertionError('unexpected config type')
 for name,extended in [('codemod.toml',False),('codemod.extended.toml',True)]:
     m=tomllib.loads((root/name).read_text())
-    assert m['version']=='0.4.0' and m['api']=='0.2' and m['runtime']=='luau'
+    assert m['version']=='0.5.0' and m['api']=='0.2' and m['runtime']=='luau'
     assert m['scripts'][-2:]==['digits.luau','main.luau']
     assert m['permissions']==m['script-permissions']
     assert ('game.write' in m['permissions'])==extended

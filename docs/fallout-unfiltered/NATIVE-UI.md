@@ -1,6 +1,6 @@
 # Fallout Unfiltered V2 — Native UI
 
-Status: approved visual concept; diagnostic HUD 0.4.0 source implemented, Lua 5.4 regression/config tests and TOML validation passed; actual NVForever host/game tests pending. See [0.4 audit](HUD-IMPLEMENTATION-0.4.md), [package](../../codemods/unfiltered-immersive-hud/README.md) and [initial Pip-Boy exact-tag audit](PIPBOY-API-AUDIT-0.10.2.md).
+Status: approved visual concept. HUD 0.5.0 is a candidate verified with the official NVForever 0.10.2 Luau host. See the [0.5.0 report](HUD-IMPLEMENTATION-0.5.md) and [installation](../../codemods/unfiltered-immersive-hud/README.md).
 
 ## A — Immersive HUD
 - Player HP: continuous red bar, current/max numeric readout; AP: continuous amber bar.

@@ -6,13 +6,6 @@ local atan2 = math.atan2 or math.atan
 local function finite(n)
     return type(n) == "number" and n == n and math.abs(n) < math.huge
 end
-local function integer(n)
-    return finite(n) and n >= 0 and n % 1 == 0 and n <= 4294967295
-end
-local function form_id(v)
-    return type(v) == "table" and integer(v.form) and v.form > 0 and v.form or nil
-end
-
 -- The tagged engine returns signed camera-forward depth even off screen.
 -- Depth(P+d)-Depth(P-d) = 2*d dot camera_forward. Game +Y is north, +X east.
 function T.heading(project)
@@ -49,43 +42,15 @@ function T.compass(heading)
     return {label=string.format("%03d %s", h, cardinals[(math.floor((h+22.5)/45)*45)%360]), ticks=ticks}
 end
 
--- The script-facing ammo selector may be a first-carried fallback, not the live
--- Combat selection. Only a direct WEAP ammo form matching the query supports
--- the normal/recharging reserve formula. Even then label CALC until runtime parity.
-function T.weapon(query, count)
-    local weapon = query("GetEquippedObject", 0x14, {5})
-    local wid = form_id(weapon)
-    if not wid then return {} end
-    local result = {}
-    local cnd = query("GetWeaponHealthPerc", 0x14, {})
-    if finite(cnd) and cnd >= 0 and cnd <= 100 then
-        result.cnd = string.format("CND %.0f%%",cnd)
-        result.cnd_fraction = cnd/100
+-- GetWeaponHealthPerc returns 100 for an empty equipment slot.
+-- Require a recognized equipped weapon skill before showing that specific value.
+local WEAPON_SKILLS = {"Guns", "EnergyWeapons", "MeleeWeapons", "Unarmed", "Explosives", "BigGuns"}
+function T.weapon_condition(query)
+    local condition = query("GetWeaponHealthPerc")
+    if not finite(condition) or condition < 0 or condition > 100 then return nil end
+    if condition < 100 then return condition end
+    for _, skill in ipairs(WEAPON_SKILLS) do
+        if query("IsWeaponSkillType", {skill}) == 1 then return condition end
     end
-    local ammo = query("GetPlayerCurrentAmmo", nil, {})
-    local aid = form_id(ammo)
-    if not aid then return result end
-    local rounds = query("GetPlayerCurrentAmmoRounds", nil, {})
-    local total = count(0x14, aid)
-    local declared = form_id(query("GetWeaponAmmo", nil, {weapon}))
-    local regen = query("GetWeaponRegenRate", nil, {weapon})
-    local direct = declared == aid
-    if integer(rounds) and integer(total) then
-        if direct and finite(regen) and regen >= 0 then
-            local mag = regen > 0 and rounds or math.min(rounds,total)
-            local reserve = regen > 0 and total or math.max(0,total-rounds)
-            result.ammo = string.format("MAG %.0f | RES %.0f (calc)", mag, reserve)
-        else
-            result.ammo = string.format("MAG %.0f | INV? %.0f",rounds,total)
-        end
-    end
-    local name = query("GetName", nil, {ammo})
-    -- Do not truncate arbitrary UTF-8 by bytes; omit excessively long names.
-    if type(name) == "string" and #name > 0 and #name <= 96 and not name:find("[%c]") then
-        result.name = (direct and "AMMO " or "AMMO? ") .. name
-    end
-    local automatic = query("GetWeaponIsAutomatic", nil, {weapon})
-    if automatic == 1 then result.mode = "AUTO FLAG" end
-    if automatic == 0 then result.mode = "NONAUTO FLAG" end
-    return result
+    return nil
 end
