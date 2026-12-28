@@ -3069,3 +3069,71 @@ fn unfiltered_uio_seven_existing_operators_and_unknown_tag_regression() {
     assert_eq!(ui.warnings.len(), 1, "{:?}", ui.warnings);
     assert!(ui.warnings[0].contains("<lor_typo> is no operator; ignored"));
 }
+
+
+// Unfiltered UIO 0.2.0: independent synthetic numeric contracts.
+#[test]
+fn unfiltered_uio_parity_large_degree_offsets_preserve_phase() {
+    let source = MemSource::default().with("owned-period.xml", r#"<menu name="OwnedPeriod">
+        <_angle>30</_angle>
+        <_sin><sin src="me()" trait="_angle"/></_sin>
+        <_cos><cos src="me()" trait="_angle"/></_cos>
+        <_tan><tan src="me()" trait="_angle"/></_tan>
+    </menu>"#);
+    let mut ui = Ui::new();
+    ui.load_menu(&source, "owned-period.xml").unwrap();
+    let offset = 360_000_000_000_000.0;
+    for (angle, expected_sin, expected_cos, expected_tan) in [
+        (offset + 30.0, 0.5, 0.8660254037844386, 0.5773502691896257),
+        (-offset - 30.0, -0.5, 0.8660254037844386, -0.5773502691896257),
+        (offset + 90.0, 1.0, 0.0, 0.0),
+        (-offset - 90.0, -1.0, 0.0, 0.0),
+    ] {
+        assert!(ui.set_float("OwnedPeriod/_angle", angle));
+        ui.update();
+        for (name, expected) in [("_sin", expected_sin), ("_cos", expected_cos), ("_tan", expected_tan)] {
+            let got = ui.get_float(&format!("OwnedPeriod/{name}")).unwrap();
+            assert!((got - expected).abs() < 1e-10, "{name}: {got} != {expected}");
+        }
+    }
+}
+
+#[test]
+fn unfiltered_uio_parity_measured_integer_domain_and_design_boundaries() {
+    let source = MemSource::default().with("owned-integer.xml", r#"<menu name="OwnedInteger">
+        <_land_signed><copy>-1</copy><land>255</land></_land_signed>
+        <_land_fraction><copy>3.7</copy><land>255</land></_land_fraction>
+        <_shl_signed><copy>-5</copy><shl>2</shl></_shl_signed>
+        <_shl_fraction><copy>3.7</copy><shl>1</shl></_shl_fraction>
+        <_shl_32><copy>1</copy><shl>32</shl></_shl_32>
+        <_shr_signed><copy>-8</copy><shr>1</shr></_shr_signed>
+        <_bt_set><copy>5</copy><bt>2</bt></_bt_set>
+        <_bt_clear><copy>5</copy><bt>1</bt></_bt_clear>
+        <_bt_negative_index><copy>5</copy><bt>-1</bt></_bt_negative_index>
+        <_bt_exact><copy>9007199254740992</copy><bt>53</bt></_bt_exact>
+        <_bt_out><copy>9007199254740992</copy><bt>54</bt></_bt_out>
+        <_lor><copy>16711680</copy><lor>32768</lor><lor>64</lor></_lor>
+        <_shr_32><copy>-8</copy><shr>32</shr></_shr_32>
+        <_shl_negative><copy>7</copy><shl>-1</shl></_shl_negative>
+        <_and_half><copy>2.5</copy><land>7</land></_and_half>
+        <_ln_unknown><copy>17</copy><ln>2</ln></_ln_unknown>
+        <_pow_invalid><copy>-2</copy><pow>0.5</pow></_pow_invalid>
+        <_pow_overflow><copy>10</copy><pow>400</pow></_pow_overflow>
+    </menu>"#);
+    let mut ui = Ui::new();
+    ui.load_menu(&source, "owned-integer.xml").unwrap();
+    ui.update();
+    for (name, expected) in [
+        ("_land_signed", 255.0), ("_land_fraction", 4.0), ("_shl_signed", -20.0),
+        ("_shl_fraction", 8.0), ("_shl_32", 0.0), ("_shr_signed", -4.0),
+        ("_bt_set", 1.0), ("_bt_clear", 0.0), ("_bt_negative_index", 0.0),
+        // The following controls preserve design policy, not native captures.
+        ("_bt_exact", 1.0), ("_bt_out", 0.0), ("_lor", 16744512.0),
+        ("_shr_32", 0.0), ("_shl_negative", 7.0), ("_and_half", 3.0),
+        ("_ln_unknown", 17.0), ("_pow_invalid", 0.0), ("_pow_overflow", 0.0),
+    ] {
+        assert_eq!(ui.get_float(&format!("OwnedInteger/{name}")), Some(expected), "{name}");
+    }
+    assert_eq!(ui.warnings.len(), 1, "{:?}", ui.warnings);
+    assert!(ui.warnings[0].contains("<ln> is no operator; ignored"));
+}
