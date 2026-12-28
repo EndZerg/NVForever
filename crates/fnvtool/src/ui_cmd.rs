@@ -7,10 +7,25 @@ use clap::Subcommand;
 use fnv_ui::{Origin, Source, TileId, Ui, Value as UiValue};
 use fnv_vfs::Vfs;
 use serde_json::{json, Map, Value};
-use std::path::{Path, PathBuf};
+use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}, collections::BTreeMap};
+use fnv_ui::{expr::{Arg, Op, OpKind}, xml_cache::DocumentCache};
 
 #[derive(Subcommand)]
 pub enum UiCmd {
+    /// Unfiltered UIO compatibility inspector; JSON diagnostics, no game writes.
+    Inspector {
+        #[command(flatten)]
+        src: UiSourceArgs,
+        /// Inspect one menu file instead of all discovered menus.
+        #[arg(long)]
+        menu: Option<String>,
+        /// Number of menu builds (1–10), for cache/reload diagnostics.
+        #[arg(long, default_value_t = 1)]
+        repeat: u8,
+        /// Record detailed XML trait replacements even if bDebugMode is off.
+        #[arg(long)]
+        debug: bool,
+    },
     /// Every menu file under `menus\` built into the tree and worked out: tiles, traits,
     /// expressions, what the reader mended, includes not found (fnv.ui.menus/1).
     Menus {
@@ -63,6 +78,7 @@ struct Files {
     vfs: Vfs,
     overlays: Vec<PathBuf>,
     paths: Vec<String>,
+    cache: Option<Mutex<DocumentCache>>,
 }
 
 impl Files {
@@ -107,6 +123,12 @@ impl Source for Files {
         self.vfs.read(path)?.ok()
     }
 
+    fn parsed_doc(&self, path: &str) -> Option<Arc<fnv_ui::xml::Doc>> {
+        let cache = self.cache.as_ref()?;
+        let bytes = self.read(path);
+        cache.lock().unwrap_or_else(|e| e.into_inner()).document(path, bytes)
+    }
+
     /// [design] The archives alone: what an overlay's or Data's loose file replaced.
     fn read_archived(&self, path: &str) -> Option<Vec<u8>> {
         self.vfs.read_archived(path)?.ok()
@@ -140,7 +162,7 @@ fn open(a: &UiSourceArgs) -> anyhow::Result<(Files, Ui)> {
     }
     paths.sort();
     paths.dedup();
-    let files = Files { vfs, overlays: a.overlay.clone(), paths };
+    let files = Files { vfs, overlays: a.overlay.clone(), paths, cache: None };
     let mut ui = Ui::new();
     ui.configure_uio(&files, |name| plugins.iter().any(|p| p.eq_ignore_ascii_case(name)));
     ui.load_globals(&files);
@@ -177,7 +199,7 @@ fn uio_json(ui: &Ui) -> Value {
             *skipped.entry(&d.reason).or_default() += 1;
         }
     }
-    json!({ "read": r.decisions.len() + r.duplicates, "entries": r.decisions.len(), "duplicates": r.duplicates,
+    json!({ "read": r.read_count(), "entries": r.decisions.len(), "duplicates": r.duplicates,
         "applied": r.applied(), "skipped": r.decisions.len() - r.applied(), "skip_reasons": skipped,
         "warnings": r.warnings, "decisions": r.lines() })
 }
@@ -218,8 +240,129 @@ fn tree_json(ui: &Ui, t: TileId) -> Value {
     })
 }
 
+fn count_uio_ops(ops: &[Op], counts: &mut BTreeMap<&'static str, usize>) {
+    for op in ops {
+        let name = match op.kind {
+            OpKind::Sqrt => "sqrt", OpKind::Pow => "pow", OpKind::Sin => "sin",
+            OpKind::Cos => "cos", OpKind::Tan => "tan", OpKind::Asin => "asin",
+            OpKind::Acos => "acos", OpKind::Atan => "atan", OpKind::Log => "log",
+            OpKind::BitAnd => "land", OpKind::BitOr => "lor", OpKind::ShiftLeft => "shl",
+            OpKind::ShiftRight => "shr", OpKind::BitTest => "bt", OpKind::Recipr => "recipr",
+            OpKind::Neg => "neg", OpKind::Rand => "rand", _ => "",
+        };
+        if !name.is_empty() { *counts.entry(name).or_default() += 1; }
+        if let Arg::Seq(nested) = &op.arg { count_uio_ops(nested, counts); }
+    }
+}
+
+fn inspect_tree(ui: &Ui, root: TileId) -> Value {
+    let mut ops = BTreeMap::new();
+    let mut fonts = Vec::new();
+    let mut duplicates = Vec::new();
+    let mut stack = vec![root];
+    while let Some(t) = stack.pop() {
+        let tile = ui.tile(t);
+        if !tile.live { continue; }
+        for tr in &tile.traits {
+            if let Some(expr) = &tr.expr { count_uio_ops(expr, &mut ops); }
+        }
+        let mut names = BTreeMap::<String, usize>::new();
+        for &c in &tile.children {
+            *names.entry(ui.tile(c).name.to_ascii_lowercase()).or_default() += 1;
+        }
+        for (name, count) in names.into_iter().filter(|(_, n)| *n > 1) {
+            duplicates.push(json!({"parent": ui.path_of(t), "name": name, "count": count}));
+        }
+        if tile.kind.eq_ignore_ascii_case("text") {
+            let origin = match &tile.origin {
+                Origin::File { path, loose } => json!({"file": path, "loose": loose}),
+                Origin::Injected => json!("injected"),
+                Origin::Template => json!("template"),
+                Origin::Code => json!("code"),
+            };
+            let trait_num = |name| tile.get(name).map(UiValue::num);
+            let zoom = trait_num("zoom");
+            fonts.push(json!({"tile": ui.path_of(t), "origin": origin, "font": trait_num("font"),
+                "zoom": zoom, "invalid_zoom": zoom.is_some_and(|z| !z.is_finite() || z <= 0.0),
+                "wrapwidth": trait_num("wrapwidth"), "zoom_override": trait_num("_UnfilteredUIOTextZoom"),
+                "condition_mark": trait_num("_NVFZoomScaleText"),
+                "mod_tile": ui.mod_tile_drawn(t, None)}));
+        }
+        stack.extend(tile.children.iter().rev().copied());
+    }
+    json!({"operators": ops, "font_metadata": fonts, "duplicate_siblings": duplicates})
+}
+
+fn inspector(src: &UiSourceArgs, menu: Option<&str>, repeat: u8, debug: bool) -> anyhow::Result<Value> {
+    anyhow::ensure!((1..=10).contains(&repeat), "--repeat must be 1..10");
+    let (mut files, mut ui) = open(src)?;
+    let settings = files.read("uio/settings.ini").map(|b| fnv_ui::xml::decode(&b)).unwrap_or_default();
+    files.cache = Some(Mutex::new(DocumentCache::new(&settings)));
+    ui.uio.debug |= debug;
+    let globals_warnings = std::mem::take(&mut ui.warnings);
+    let paths = menu.map(|p| vec![p.to_owned()]).unwrap_or_else(|| menu_files(&files));
+    let mut menus = Vec::new();
+    for path in paths {
+        let mut result = Value::Null;
+        let mut warnings = Vec::new();
+        for _ in 0..repeat {
+            ui.warnings.clear();
+            match ui.load_menu(&files, &path) {
+                Ok(root) => {
+                    ui.update();
+                    result = inspect_tree(&ui, root);
+                    result["menu"] = json!(ui.tile(root).name);
+                }
+                Err(e) => result = json!({"error": e}),
+            }
+            warnings.extend(ui.warnings.iter().cloned());
+        }
+        warnings.sort();
+        warnings.dedup();
+        result["file"] = json!(path);
+        result["unknown_operator_warnings"] = json!(warnings.iter().filter(|w| w.contains("is no operator")).collect::<Vec<_>>());
+        result["warnings"] = json!(warnings);
+        menus.push(result);
+    }
+    let report = &ui.uio;
+    let mut destinations = BTreeMap::<(String, Option<String>), Vec<usize>>::new();
+    let mut decisions = Vec::new();
+    for (i, d) in report.decisions.iter().enumerate() {
+        let (kind, target) = match &d.entry.target {
+            fnv_ui::uio::Target::Menu(n) => ("menu", n),
+            fnv_ui::uio::Target::Prefab(n) => ("prefab", n),
+        };
+        if d.enabled {
+            destinations.entry((format!("{kind}:{target}"), d.entry.tile.clone())).or_default().push(i);
+        }
+        decisions.push(json!({"index": i, "list": d.entry.list, "line": d.entry.line,
+            "include": fnv_ui::tree::prefab_path(&d.entry.include), "target_kind": kind,
+            "target": target, "tile": d.entry.tile, "condition": format!("{:?}", d.entry.condition),
+            "enabled": d.enabled, "applications": d.applied, "reason": d.reason}));
+    }
+    let overlaps: Vec<_> = destinations.into_iter().filter(|(_, v)| v.len() > 1)
+        .map(|((target, tile), entries)| json!({"target": target, "tile": tile, "decisions": entries})).collect();
+    let overwrites: Vec<_> = report.overwrites.iter().map(|e| json!({"tile": e.tile, "trait": e.trait_name})).collect();
+    let cache = files.cache.as_ref().expect("inspector cache enabled").lock().unwrap_or_else(|e| e.into_inner()).stats();
+    let operator_tags = ["sqrt", "pow", "sin", "cos", "tan", "asin", "acos", "atan", "log",
+        "land", "lor", "shl", "shr", "bt", "recipr", "neg", "rand"];
+    let catalog: Vec<_> = operator_tags.iter().map(|tag| json!({"tag": tag, "recognized": OpKind::from_tag(tag).is_some()})).collect();
+    Ok(json!({"schema": "unfiltered.uio.inspector/1", "engine": "0.10.2", "repeat": repeat,
+        "plugin_selection": if src.plugin.is_empty() { "inferred_from_files" } else { "explicit" },
+        "debug": {"enabled": report.debug, "xml_replacements": overwrites, "omitted": report.dropped_overwrites},
+        "registrations": {"read": report.read_count(), "duplicates": report.duplicates,
+            "applied": report.applied(), "decisions": decisions, "warnings": report.warnings},
+        "potential_overlaps": overlaps, "operator_catalog": catalog, "globals_warnings": globals_warnings,
+        "menus": menus, "cache": {"hits": cache.hits, "misses": cache.misses, "invalidations": cache.invalidations,
+            "bypasses": cache.bypasses, "evictions": cache.evictions, "oversize": cache.oversize,
+            "documents": cache.documents, "accounted_bytes": cache.accounted_bytes, "excluded": cache.excluded},
+        "limitations": ["loaded trees only; not all dormant templates", "font metadata is not rendered pixel validation",
+            "overlaps and replacements are not necessarily errors", "cache statistics belong to this inspection, not the running game"]}))
+}
+
 pub fn run(cmd: UiCmd) -> anyhow::Result<Value> {
     match cmd {
+        UiCmd::Inspector { src, menu, repeat, debug } => inspector(&src, menu.as_deref(), repeat, debug),
         UiCmd::Menus { src } => {
             let (files, mut ui) = open(&src)?;
             let globals_warnings = ui.warnings.len();
@@ -347,5 +490,37 @@ mod tests {
         ] {
             std::fs::remove_dir(path).unwrap();
         }
+    }
+}
+
+
+#[cfg(test)]
+mod unfiltered_inspector_tests {
+    use super::*;
+    #[test]
+    fn inspector_reports_registered_overlaps_operators_fonts_and_cache() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/uio-inspector-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("menus/prefabs")).unwrap();
+        std::fs::create_dir_all(dir.join("uio/public")).unwrap();
+        std::fs::write(dir.join("menus/m.xml"), "<menu name='M'><text name='T'><font>3</font><zoom>75</zoom><_n><sqrt>81</sqrt><add><neg>2</neg></add></_n></text><rect name='Same'/><rect name='Same'/></menu>").unwrap();
+        std::fs::write(dir.join("menus/prefabs/a.xml"), "<zoom>100</zoom>").unwrap();
+        std::fs::write(dir.join("menus/prefabs/b.xml"), "<zoom>200</zoom>").unwrap();
+        std::fs::write(dir.join("uio/public/list.txt"), "a.xml::M::T\ntrue\nb.xml::M::T\ntrue\na.xml::M::T\n!false").unwrap();
+        std::fs::write(dir.join("uio/settings.ini"), "[General]\nbDebugMode=1\nsDoNotCache=menus/prefabs/b.xml").unwrap();
+        let args = UiSourceArgs { data: dir.clone(), overlay: vec![], plugin: vec![], screen: "800x600".into() };
+        let report = run(UiCmd::Inspector { src: args, menu: Some("menus/m.xml".into()), repeat: 2, debug: false }).unwrap();
+        assert_eq!(report["schema"], "unfiltered.uio.inspector/1");
+        assert_eq!(report["registrations"]["read"], 3);
+        assert_eq!(report["registrations"]["duplicates"], 1);
+        assert_eq!(report["potential_overlaps"].as_array().unwrap().len(), 1);
+        assert_eq!(report["menus"][0]["operators"]["sqrt"], 1);
+        assert_eq!(report["menus"][0]["operators"]["neg"], 1);
+        assert_eq!(report["menus"][0]["font_metadata"][0]["zoom"], 200.0);
+        assert_eq!(report["menus"][0]["duplicate_siblings"][0]["count"], 2);
+        assert_eq!(report["debug"]["enabled"], true);
+        assert!(report["debug"]["xml_replacements"].as_array().unwrap().len() >= 4);
+        assert!(report["cache"]["hits"].as_u64().unwrap() >= 2);
+        assert_eq!(report["cache"]["bypasses"], 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
