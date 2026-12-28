@@ -256,6 +256,7 @@ fn sync_open(game: &mut Game<'_>, open: BTreeSet<u16>, retire_closed: bool) -> L
 pub struct UiFiles {
     vfs: Arc<Vfs>,
     strings: GameStrings,
+    xml_cache: Mutex<fnv_ui::xml_cache::DocumentCache>,
 }
 
 impl UiFiles {
@@ -268,7 +269,10 @@ impl UiFiles {
             Some(Setting::Str(value)) => Some((name.as_str(), value.clone())),
             _ => None,
         }));
-        Self { vfs, strings }
+        let settings = vfs.read("uio/settings.ini").and_then(Result::ok)
+            .map(|bytes| fnv_ui::xml::decode(&bytes)).unwrap_or_default();
+        let xml_cache = Mutex::new(fnv_ui::xml_cache::DocumentCache::new(&settings));
+        Self { vfs, strings, xml_cache }
     }
 
     /// The table `&-sName;` reads from.
@@ -292,6 +296,11 @@ impl Source for UiFiles {
 
     fn read(&self, path: &str) -> Option<Vec<u8>> {
         self.vfs.read(path)?.ok()
+    }
+
+    fn parsed_doc(&self, path: &str) -> Option<Arc<fnv_ui::xml::Doc>> {
+        let bytes = self.read(path);
+        self.xml_cache.lock().unwrap_or_else(|e| e.into_inner()).document(path, bytes)
     }
 
     fn read_archived(&self, path: &str) -> Option<Vec<u8>> {
