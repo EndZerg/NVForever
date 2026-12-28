@@ -2929,7 +2929,7 @@ fn unfiltered_uio_seven_literal_argument_and_accumulator_contracts() {
         <_recipr><copy>99</copy><recipr>-4</recipr></_recipr>
         <_lor><copy>10</copy><lor>5</lor></_lor>
         <_signed><copy>-8</copy><lor>3</lor></_signed>
-        <_nested><sqrt><copy>7</copy><add>9</add></sqrt><recipr>2</recipr><mul>8</mul></_nested>
+        <_nested><sqrt><copy>7</copy><add>9</add></sqrt><mul><recipr>2</recipr></mul><add>1</add></_nested>
         <_nested_or><copy>8</copy><lor><copy>1</copy><shl>2</shl></lor><add>1</add></_nested_or>
     </menu>"#);
     let mut ui = Ui::new();
@@ -2938,7 +2938,7 @@ fn unfiltered_uio_seven_literal_argument_and_accumulator_contracts() {
     for (name, expected) in [
         ("_sqrt", 9.0), ("_tan", -1.0), ("_asin", 30.0), ("_acos", 120.0),
         ("_atan", -45.0), ("_recipr", -0.25), ("_lor", 15.0),
-        ("_signed", -5.0), ("_nested", 4.0), ("_nested_or", 13.0),
+        ("_signed", -5.0), ("_nested", 3.0), ("_nested_or", 13.0),
     ] {
         let actual = ui.get_float(&format!("OwnedUio/{name}")).unwrap();
         assert!((actual - expected).abs() < 1e-10, "{name}: {actual} != {expected}");
