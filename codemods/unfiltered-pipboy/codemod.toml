@@ -1,12 +1,12 @@
 id = "unfiltered-pipboy"
 name = "Unfiltered Pip-Boy Preview"
-version = "0.1.0"
+version = "0.2.0"
 api = "0.3"
 runtime = "luau"
-scripts = ["model.luau", "main.luau"]
+scripts = ["model.luau", "metadata.luau", "main.luau"]
 authors = ["Fallout Unfiltered"]
 license = "GPL-3.0-or-later"
 description = "Opt-in standalone read-only preview for NVForever 0.10.2; does not replace wrist UI."
-permissions = ["ui.menus", "events", "game.read", "config"]
-script-permissions = ["ui.menus", "events", "game.read", "config"]
+permissions = ["ui.menus", "events", "game.read", "config", "interop.call"]
+script-permissions = ["ui.menus", "events", "game.read", "config", "interop.call"]
 function-prefix = "UnfilteredPip_"

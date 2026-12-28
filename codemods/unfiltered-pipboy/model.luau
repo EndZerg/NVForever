@@ -45,7 +45,7 @@ end
 function M.view(rows,category,query,sort,desc,page,size)
     local q=string.lower(str(query)); local found={}
     for _,r in ipairs(rows) do
-        if (category=="All" or category==r.category or (category=="Aid" and (r.category=="Medicine" or r.category=="Chems" or r.category=="Food & water"))) and string.find(string.lower(r.name),q,1,true) then found[#found+1]=r end
+        if (category=="All" or category==r.category or (category=="Aid" and (r.category=="Medicine" or r.category=="Chems" or r.category=="Food & water"))) and (string.find(string.lower(r.name),q,1,true) or string.find(string.format("%08x",r.item),q,1,true)) then found[#found+1]=r end
     end
     table.sort(found,function(a,b)
         local x,y=M.metric(a,sort),M.metric(b,sort)

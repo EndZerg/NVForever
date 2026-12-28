@@ -1,6 +1,9 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Standalone diagnostic panel, NOT a wrist display replacement.
 local M=assert(UF_PIP)
+local B=assert(UF_PIP_META)
+local metadata_ready=false
+local stack_totals=false
 local amber={r=1,g=0.741,b=0.314,a=1}
 local panel,retired,pending,blocked=nil,false,false,false
 local rows,shown,category,query,page,selected={}, {}, "All","",1,nil
@@ -33,30 +36,32 @@ local function status()
 end
 local function inventory_snapshot()
     local source=M.read(inventory.items,20)
-    -- Stable Luau declares only item/count. Never invent metadata or instance identity.
-    rows=M.normalize(source); selected=nil
+    local enriched; enriched,metadata_ready=B.enrich(source,mod_interop and mod_interop.call_mod)
+    rows=M.normalize(enriched); selected=nil
 end
 local function inventory_view()
     local p=pref(); local pages,total
+    if not metadata_ready and p.sort~="name" and p.sort~="quantity" then p.sort="name" end
     shown,page,pages,total=M.view(rows,category,query,p.sort,p.desc,page,40)
     local cats={}; for i,k in ipairs(M.categories) do cats[i]={id=k:gsub("[^%w]","_"),label=k} end
     list("categories",1,20,1,cats,category:gsub("[^%w]","_"),280)
     local items,detail={},nil
     for i,r in ipairs(shown) do
-        items[i]={id=r.id,label=r.name,sublabel="DMG -- | WGT -- | VAL --",badge="x"..r.quantity}
+        items[i]={id=r.id,label=r.name,sublabel="DMG -- | WGT "..M.number(r.weight and r.weight*(stack_totals and r.quantity or 1)).." | VAL "..M.number(r.value and r.value*(stack_totals and r.quantity or 1)),badge="x"..r.quantity}
         if r.id==selected then detail=r end
     end
     if not detail then selected=nil end
     list("items",1,21,1,items,selected,280)
-    label("item_detail",1,22,1,detail and (detail.name.."\nQuantity "..detail.quantity.."\nCND --\nRead-only aggregate stack") or "ITEM DETAILS\nSelect an item.\nNo equipment actions.")
+    label("item_detail",1,22,1,detail and (detail.name.."\nQuantity "..detail.quantity.."\nUnit value "..M.number(detail.value).." | Unit weight "..M.number(detail.weight).."\nValue/weight "..M.number(M.metric(detail,"value_weight")).."\nCND --\nRead-only aggregate stack") or "ITEM DETAILS\nSelect an item.\nNo equipment actions.")
     label("paging",1,30,1,string.format("%d items | page %d/%d",total,page,pages))
     button("prev",1,31,1,"Previous",page>1); button("next",1,32,1,"Next",page<pages)
     button("sort",1,40,1,"Sort: "..p.sort); button("direction",1,41,1,p.desc and "Descending" or "Ascending")
-    label("limits",1,42,1,"Weight -- | Caps --\nNative inventory for actions")
+    button("totals",1,42,1,stack_totals and "Display: stack" or "Display: unit")
+    label("limits",1,43,3,(metadata_ready and "Base form metadata" or "Metadata unavailable - ID/count only").." | Sort uses unit values. Native inventory for actions.")
 end
 local function build()
     if panel or retired or blocked then return end
-    panel=assert(ui_menus.create_panel({panel_key="uf_pip_preview",title="UNFILTERED PIP-BOY 0.1.0 / READ-ONLY PREVIEW",x=0.08,y=0.08,w=0.84,h=0.84,modal=true,layout="grid",grid_columns=3,bg_color={r=0.025,g=0.021,b=0.014,a=0.98},border_color=amber,accent_color=amber,visible=true}))
+    panel=assert(ui_menus.create_panel({panel_key="uf_pip_preview",title="UNFILTERED PIP-BOY 0.2.0 / READ-ONLY PREVIEW",x=0.08,y=0.08,w=0.84,h=0.84,modal=true,layout="grid",grid_columns=3,bg_color={r=0.025,g=0.021,b=0.014,a=0.98},border_color=amber,accent_color=amber,visible=true}))
     put({widget_id="tabs",kind="tabs",order=0,grid_span=3,labels=M.tabs,active_index=0})
     status(); inventory_snapshot()
     put({widget_id="search",kind="text-input",parent_tab=1,order=10,grid_span=3,label="Search inventory",placeholder="Name or form ID",text=query,max_len=80})
@@ -98,7 +103,8 @@ function on_event_v03(ev,data)
         elseif id=="items" and k=="list-selected" then selected=ev.text_value
         elseif k=="clicked" and id=="prev" then page=page-1
         elseif k=="clicked" and id=="next" then page=page+1
-        elseif k=="clicked" and id=="sort" then local p=pref(); p.sort=p.sort=="name" and "quantity" or "name"; page=1
+        elseif k=="clicked" and id=="sort" then local p=pref(); local options=metadata_ready and B.sorts or {"name","quantity"}; local i=1; for j,k in ipairs(options) do if k==p.sort then i=j; break end end; p.sort=options[i%#options+1]; page=1
+        elseif k=="clicked" and id=="totals" then stack_totals=not stack_totals
         elseif k=="clicked" and id=="direction" then local p=pref(); p.desc=not p.desc; page=1
         else return end
         inventory_view()

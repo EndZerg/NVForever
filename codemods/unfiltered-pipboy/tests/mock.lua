@@ -1,4 +1,5 @@
 dofile("model.luau")
+dofile("metadata.luau")
 local M=UF_PIP
 assert(M.route("MAP","Local")=="Data")
 local p,t=M.route("RADIO"); assert(p=="Data" and t==4)
@@ -33,3 +34,14 @@ fail=true; event("direction","clicked"); assert(not live); fail=false
 on_config_changed("open_preview"); on_event("tick"); assert(live)
 on_event("game-loaded"); assert(not live); on_shutdown(); assert(opens==destroys)
 print("PASS: model routes, sorting, unknowns, pagination, read-only panel, events, failures, cleanup")
+-- Metadata-enabled panel integration, using the same read-only interface.
+raw={{item=1,count=2},{item=2,count=1}}
+mod_interop={call_mod=function(_,_,q) assert(q=="1,2"); return "v1\n1\tWEAP\t20\t2.5\t506973746f6c\n2\tAMMO\t0\t0\t526f756e64" end}
+dofile("main.luau"); on_init(); assert(live and live.items.items[1].label=="Pistol")
+event("sort","clicked"); event("sort","clicked"); assert(live.sort.label=="Sort: value" and live.items.items[1].label=="Round")
+event("direction","clicked"); assert(live.items.items[1].label=="Pistol")
+event("totals","clicked"); assert(live.items.items[1].sublabel:find("WGT 5 | VAL 40",1,true))
+event("categories","list-selected","Weapons"); assert(#live.items.items==1)
+event("search","text-submitted","00000001"); assert(#live.items.items==1)
+on_shutdown(); assert(not live)
+print("PASS metadata-enabled panel sorting, stack totals, categories and form-ID search")
