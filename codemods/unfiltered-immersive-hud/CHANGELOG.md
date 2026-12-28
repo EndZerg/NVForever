@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 candidate
+
+- Replace the separated tilted digits, text and stair-step bars with upright amber readouts on one baseline above the native gauges.
+- Rely on native meters, ammunition and compass markers. Add only exact numerical values.
+- Remove the obsolete overlay assets and controls. Keep the existing install/rollback workflow and the same permissions.
+
 ## 0.5.0 candidate
 
 - Validated against the official NVForever 0.10.2 Windows binaries and the bundled Luau host.

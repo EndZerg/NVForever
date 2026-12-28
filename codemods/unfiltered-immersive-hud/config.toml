@@ -1,77 +1,42 @@
 [enabled]
 type = "bool"
 default = true
-description = "Enable custom overlay; never changes native HUD."
+description = "Show exact readings above the native gauges."
+
 [show_vitals]
 type = "bool"
 default = true
-description = "Show HP and AP."
-[show_compass]
-type = "bool"
-default = true
-description = "Show camera heading scale."
+description = "Show numeric HP and AP."
+
 [show_weapon]
 type = "bool"
 default = true
 description = "Show the condition of the equipped weapon in Extended mode."
-[condition_bar]
-type = "bool"
-default = true
-description = "Show mirrored condition bar in Extended mode."
-[animate_bars]
-type = "bool"
-default = true
-description = "Interpolate bar fill on simulation updates; numeric labels remain immediate."
+
 [scale]
 type = "float"
 default = 1.0
 min = 0.75
 max = 1.25
 description = "Overlay size relative to default."
+
 [opacity]
 type = "float"
-default = 1.0
+default = 0.95
 min = 0.2
 max = 1.0
 description = "Opacity of custom overlay."
+
 [side_margin]
 type = "float"
-default = 0.035
+default = 0.04
 min = 0.02
-max = 0.14
+max = 0.10
 description = "Horizontal margin as fraction of viewport."
-[left_y]
-type = "float"
-default = 0.63
-min = 0.48
-max = 0.68
-description = "Left panel top as fraction of viewport."
-[right_y]
-type = "float"
-default = 0.65
-min = 0.48
-max = 0.68
-description = "Right panel top as fraction of viewport."
-[compass_y]
-type = "float"
-default = 0.045
-min = 0.02
-max = 0.16
-description = "Compass top as fraction of viewport."
-[tilt]
-type = "float"
-default = 1.0
-min = 0.0
-max = 1.5
-description = "Segmented inward slant intensity, not degrees or 3D perspective."
-[response]
-type = "float"
-default = 0.35
-min = 0.1
-max = 1.0
-description = "Fraction of remaining bar difference closed per update."
 
-[tilt_digits]
-type = "bool"
-default = true
-description = "Use physically pre-rotated bitmap digits for all ASCII numeric readouts; tilt=0 disables this mode. Fixed mirrored 12-degree glyph rotation, adjustable row slope. Reduces bars to 12 strips to respect the overlay limit."
+[panel_y]
+type = "float"
+default = 0.805
+min = 0.70
+max = 0.82
+description = "Shared readout row above the native gauges, as a fraction of viewport height."

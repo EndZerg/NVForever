@@ -1,12 +1,12 @@
 id = "unfiltered-immersive-hud"
 name = "Unfiltered Immersive HUD"
-version = "0.5.0"
+version = "0.5.1"
 api = "0.2"
 runtime = "luau"
-scripts = ["telemetry.luau", "presentation.luau", "digits.luau", "main.luau"]
+scripts = ["telemetry.luau", "presentation.luau", "main.luau"]
 authors = ["Fallout Unfiltered"]
 license = "GPL-3.0-or-later"
-description = "Slanted HP/AP readings and camera heading for NVForever 0.10.2."
+description = "Flat HP/AP numbers alongside the native gauges in NVForever 0.10.2."
 permissions = ["game.read", "events", "ui.overlay", "config"]
 script-permissions = ["game.read", "events", "ui.overlay", "config"]
 function-prefix = "UnfilteredHud_"

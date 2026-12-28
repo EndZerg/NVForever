@@ -33,14 +33,13 @@ $backup = Join-Path $work $id
 $staged = Join-Path $work 'staged'
 if (-not $Uninstall) {
     New-Item -ItemType Directory -Path $staged,$codeMods -Force | Out-Null
-    $scripts = @('telemetry.luau','presentation.luau','digits.luau','main.luau','config.toml')
+    $scripts = @('telemetry.luau','presentation.luau','main.luau','config.toml')
     if ($Extended) { $scripts += 'extended.luau' }
     foreach ($script in $scripts) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination $staged
     }
     $manifest = if ($Extended) { 'codemod.extended.toml' } else { 'codemod.toml' }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $manifest) -Destination (Join-Path $staged 'codemod.toml')
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets') -Destination $staged -Recurse
 }
 if ($existing) {
     Move-Item -LiteralPath $target -Destination $backup

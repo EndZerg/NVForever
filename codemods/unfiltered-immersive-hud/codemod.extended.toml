@@ -1,12 +1,12 @@
 id = "unfiltered-immersive-hud"
 name = "Unfiltered Immersive HUD"
-version = "0.5.0"
+version = "0.5.1"
 api = "0.2"
 runtime = "luau"
-scripts = ["extended.luau", "telemetry.luau", "presentation.luau", "digits.luau", "main.luau"]
+scripts = ["extended.luau", "telemetry.luau", "presentation.luau", "main.luau"]
 authors = ["Fallout Unfiltered"]
 license = "GPL-3.0-or-later"
-description = "Optional permanent HP/AP references and equipped-weapon condition for NVForever 0.10.2."
+description = "Flat HP/AP numbers and exact equipped-weapon condition for NVForever 0.10.2."
 permissions = ["game.read", "events", "ui.overlay", "config", "game.write"]
 script-permissions = ["game.read", "events", "ui.overlay", "config", "game.write"]
 function-prefix = "UnfilteredHud_"
