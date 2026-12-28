@@ -3428,6 +3428,29 @@ fn integer_extra(kind: OpKind, acc: Value, arg: Value) -> Value {
     result.map(|value| Value::Num(f64::from(value))).unwrap_or(acc)
 }
 
+/// [design] Keep the v0.10.2 stable narrow-range mapping; widen its reachable
+/// output for large bounds without changing evaluation scheduling.
+/// See docs/spec-notes/unfiltered-uio-operator-parity.md.
+fn rand_extra(p: f64, me: TileId, k: usize) -> f64 {
+    if !p.is_finite() || p <= 0.0 {
+        return 0.0;
+    }
+    const NARROW: u64 = 1 << 31;
+    const EXACT: u64 = 1 << 53;
+    let n = p.trunc().clamp(1.0, EXACT as f64) as u64;
+    let h = (me.index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (k as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    if n <= NARROW {
+        return ((h >> 33) % n) as f64;
+    }
+    // Mix all 64 bits before integer range mapping. No lossy f64 modulo.
+    let mut z = h;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z % n) as f64
+}
+
 fn apply(kind: OpKind, acc: Value, a: Value, me: TileId, k: usize) -> Value {
     let (x, y) = (acc.num(), a.num());
     let num = Value::Num;
@@ -3457,8 +3480,10 @@ fn apply(kind: OpKind, acc: Value, a: Value, me: TileId, k: usize) -> Value {
         OpKind::Neg => num(-y),
         // UIO's unary arguments and accumulated exponentiation. Only the added
         // operators use this finite-output policy; existing arithmetic is unchanged.
-        OpKind::Sin => finite_extra(y.to_radians().sin()),
-        OpKind::Cos => finite_extra(y.to_radians().cos()),
+        // [design] Reduce in degrees before converting; avoids losing phase for
+        // large finite angles. See unfiltered-uio-operator-parity.md.
+        OpKind::Sin => finite_extra((y % 360.0).to_radians().sin()),
+        OpKind::Cos => finite_extra((y % 360.0).to_radians().cos()),
         OpKind::Log => finite_extra(y.ln()),
         OpKind::Pow => finite_extra(x.powf(y)),
         // [documented/design: unfiltered-uio-seven-operators.md] The new unary
@@ -3470,8 +3495,8 @@ fn apply(kind: OpKind, acc: Value, a: Value, me: TileId, k: usize) -> Value {
             finite_extra(match kind {
                 OpKind::Sqrt => y.sqrt(),
                 // [design] Exact odd multiples of 90 degrees are undefined.
-                OpKind::Tan if y.rem_euclid(180.0) == 90.0 => 0.0,
-                OpKind::Tan => y.to_radians().tan(),
+                OpKind::Tan if (y % 180.0).abs() == 90.0 => 0.0,
+                OpKind::Tan => (y % 180.0).to_radians().tan(),
                 OpKind::Asin => y.asin().to_degrees(),
                 OpKind::Acos => y.acos().to_degrees(),
                 OpKind::Atan => y.atan().to_degrees(),
@@ -3488,13 +3513,8 @@ fn apply(kind: OpKind, acc: Value, a: Value, me: TileId, k: usize) -> Value {
             Value::from_bool(valid && y <= 53.0 && (x as u64 & (1_u64 << y as u32)) != 0)
         }
         OpKind::BitAnd | OpKind::BitOr | OpKind::ShiftLeft | OpKind::ShiftRight => integer_extra(kind, acc, a),
-        // A whole number from 0 below the argument, the same for this tile and operator
-        // every time [design: when the original draws is not known].
-        OpKind::Rand => {
-            let n = y.max(1.0) as u64;
-            let h = (me.index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (k as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
-            num((h >> 33) as f64 % n as f64)
-        }
+        // [design] Preserve deterministic evaluation; native redraw timing unknown.
+        OpKind::Rand => num(rand_extra(y, me, k)),
         OpKind::Eq => Value::from_bool(acc.same(&a)),
         OpKind::Neq => Value::from_bool(!acc.same(&a)),
         OpKind::Lt => Value::from_bool(x < y),
@@ -3677,6 +3697,51 @@ mod write_serial_tests {
             if i != 5 && i != 19 {
                 assert_eq!(ui.tile(root).get(&format!("User{i}")), Some(&Value::Num(i as f64)));
             }
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod unfiltered_uio_parity_rand_tests {
+    use super::*;
+
+    #[test]
+    fn rand_preserves_narrow_range_and_repeatability() {
+        for index in 0..64 {
+            let tile = TileId { tree: 1, index, gen: 0 };
+            for k in 0..8 {
+                let h = (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ (k as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+                for bound in [1.0_f64, 2.0, 10.0, 10.9, 65536.0, 2147483648.0] {
+                    let old = ((h >> 33) as f64) % bound.floor();
+                    assert_eq!(rand_extra(bound, tile, k), old);
+                    assert_eq!(rand_extra(bound, tile, k), rand_extra(bound, tile, k));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rand_wide_bound_is_integer_and_reaches_above_old_ceiling() {
+        for bound in [1099511627776.0, 9007199254740992.0, 1e100] {
+            let mut above_old_ceiling = false;
+            for index in 1..128 {
+                let tile = TileId { tree: 1, index, gen: 0 };
+                let result = rand_extra(bound, tile, 3);
+                assert!(result >= 0.0 && result < bound.min(9007199254740992.0));
+                assert_eq!(result.fract(), 0.0);
+                above_old_ceiling |= result >= 2147483648.0;
+            }
+            assert!(above_old_ceiling, "bound {bound}");
+        }
+    }
+
+    #[test]
+    fn rand_invalid_bounds_are_explicit_zero() {
+        let tile = TileId { tree: 1, index: 42, gen: 0 };
+        for bound in [0.0, -0.0, -3.0, 0.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(rand_extra(bound, tile, 4), 0.0);
         }
     }
 }
