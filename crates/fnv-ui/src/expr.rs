@@ -102,6 +102,14 @@ pub enum OpKind {
     Cos,
     Log,
     Pow,
+    /// Remaining UIO operators (unfiltered-uio-seven-operators.md).
+    Sqrt,
+    Tan,
+    Asin,
+    Acos,
+    Atan,
+    Recipr,
+    BitOr,
     /// UIO accumulated bit test (ui-bit-test-operator.md).
     BitTest,
     /// Bounded exact-integer operations (mcm-rgb-integer-consumers.md).
@@ -147,6 +155,13 @@ impl OpKind {
             "cos" => OpKind::Cos,
             "log" => OpKind::Log,
             "pow" => OpKind::Pow,
+            "sqrt" => OpKind::Sqrt,
+            "tan" => OpKind::Tan,
+            "asin" => OpKind::Asin,
+            "acos" => OpKind::Acos,
+            "atan" => OpKind::Atan,
+            "recipr" => OpKind::Recipr,
+            "lor" => OpKind::BitOr,
             "bt" => OpKind::BitTest,
             "land" => OpKind::BitAnd,
             "shl" => OpKind::ShiftLeft,
