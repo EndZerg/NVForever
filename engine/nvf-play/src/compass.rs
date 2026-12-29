@@ -1143,12 +1143,16 @@ fn unfiltered_mark_node(offset: f32, mark: Mark, height_bar: bool, rise: i8) -> 
     let x = (offset / COMPASS_VISIBLE).clamp(-1.0, 1.0);
     let actor = matches!(mark, Mark::Actor | Mark::Hostile | Mark::Companion);
     let y = unfiltered_arc_y(x) + if actor {35.0}else{58.0};
+    let icon_height=if actor {1.0}else{2.2};
     let width = if height_bar { 0.52 } else if actor { 0.58 } else { 2.0 };
+    // Parent height is 5vh. Keep the below marker entirely below the
+    // actual icon, even when the icon is taller than an actor tick.
+    let rise_offset=if rise>0 {-9.0}else{icon_height*20.0+4.0};
     Node { position_type: PositionType::Absolute,
         left: Val::Percent(50.0 + 48.0*x), margin: UiRect::left(Val::Vh(-width/2.0)),
-        top: Val::Percent(y + if height_bar { if rise > 0 { -9.0 } else { 27.0 } } else { 0.0 }),
+        top: Val::Percent(y + if height_bar {rise_offset}else{0.0}),
         width: Val::Vh(width),
-        height: Val::Vh(if height_bar { 0.25 } else if actor { 1.0 } else { 2.2 }),
+        height: Val::Vh(if height_bar {0.25}else{icon_height}),
         ..default() }
 }
 
@@ -1210,7 +1214,9 @@ fn unfiltered_marks(
             Mark::Companion => crate::tweaks::companion_colour(tweaks.as_deref()).unwrap_or_else(|| amber(255.0)),
             _ => amber(255.0),
         };
-        let distance_alpha = alpha.0.get(i).copied().unwrap_or(1.0).clamp(0.0,1.0);
+        let raw_alpha=alpha.0.get(i).copied().unwrap_or(1.0);
+        ready.0 &= raw_alpha.is_finite();
+        let distance_alpha=if raw_alpha.is_finite(){raw_alpha.clamp(0.0,1.0)}else{0.0};
         let fade = if tweaks.as_ref().is_some_and(|t| t.compass_fade_left)
             && !matches!(mark, Mark::Quest | Mark::Player) { left_fade(offset) } else { 1.0 };
         colour = colour.with_alpha(colour.alpha()*distance_alpha*fade);
@@ -1255,6 +1261,15 @@ mod unfiltered_marker_tests {
         assert_eq!(unfiltered_arc_y(-0.5),unfiltered_arc_y(0.5));
         assert_ne!(unfiltered_mark_node(0.0, Mark::Quest, true, -1).top,
             unfiltered_mark_node(0.0, Mark::Quest, true, 1).top);
+        for mark in [Mark::Quest,Mark::Actor,Mark::Door,Mark::Hostile] {
+            let icon=unfiltered_mark_node(0.0,mark,false,0);
+            let above=unfiltered_mark_node(0.0,mark,true,1);
+            let below=unfiltered_mark_node(0.0,mark,true,-1);
+            let (Val::Percent(top),Val::Vh(height),Val::Percent(up),Val::Percent(down))=
+                (icon.top,icon.height,above.top,below.top) else{panic!("unexpected units")};
+            assert!(up+5.0<=top);
+            assert!(down>=top+height*20.0);
+        }
     }
 }
 
