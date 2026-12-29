@@ -647,6 +647,7 @@ fn gather(
         now.weapon = c.hud_weapon(&sim);
         if let Some(v) = vitals.as_deref_mut() {
             v.magazine_capacity = c.unfiltered_magazine_capacity();
+            v.weapon = c.unfiltered_weapon_identity();
         }
         if let Some(v) = &vats {
             now.weapon.ammo = v.displayed_ammo(now.weapon.ammo);
