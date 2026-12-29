@@ -2425,7 +2425,7 @@ mod tests {
     }
 
     #[test]
-    fn refresh_open_rebuilds_recipe_rows_and_preserves_selected_recipe() {
+    fn unfiltered_and_stock_refresh_preserve_recipe_identity_and_cancel_stale_quantity() {
         fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
             let mut out = Vec::with_capacity(6 + data.len());
             out.extend_from_slice(sig);
@@ -2519,7 +2519,27 @@ mod tests {
         assert_eq!(open.selected, 1, "selection stays on Beta Brew after Alpha Brew sorts above it");
         let after = view(rt, &mut sim, &open);
         assert_eq!(after.rows.iter().map(|r| (r.recipe, r.ready)).collect::<Vec<_>>(), vec![(FormId(RCPE_A), true), (FormId(RCPE_B), true)]);
-        assert_eq!(after.rows[after.selected].recipe, FormId(RCPE_B));
+        assert_eq!(after.rows[after.selected].recipe,FormId(RCPE_B));
+
+        // Use the same parsed records for a modern prompt. The selected
+        // recipe is pinned even when its current row is not the first row.
+        open.modern.snapshot.active=true;
+        open.drawn=None;
+        sim.world.add_item(FormId::PLAYER_REF,FormId(ING),1).unwrap();
+        open.modern.quantity_recipe=selected_recipe(rt.game.data,FormId(RCPE_A),&open.modern);
+        assert!(open.modern.quantity_recipe.is_some());
+        open.quantity=Some((2,2));
+        let modern=view(rt,&mut sim,&open);
+        assert_eq!(modern.rows[modern.selected].recipe,FormId(RCPE_A));
+        assert_eq!(modern.modern_max,2);
+        open.drawn=Some(modern);
+        sim.world.remove_item(FormId::PLAYER_REF,FormId(ING),1).unwrap();
+        refresh_open(rt,&mut sim,&mut open);
+        assert!(open.quantity.is_none(),"changed capacity cancels rather than clamps");
+        assert!(open.modern.quantity_recipe.is_none());
+        let next=view(rt,&mut sim,&open);
+        assert_eq!(next.rows[next.selected].recipe,FormId(RCPE_A));
+        assert_eq!(next.modern_max,1);
     }
 
     #[test]
