@@ -51,6 +51,16 @@ struct SalvageView {
     message:String,
     armed:bool,
     missing:usize,
+    batch:Vec<salvage::Selection>,
+    batch_labels:Vec<String>,
+}
+impl SalvageView {
+    fn plan(&self)->Vec<salvage::Selection> {
+        if self.batch.is_empty(){self.selected.into_iter().collect()}else{self.batch.clone()}
+    }
+}
+fn same_group(a:salvage::Selection,b:salvage::Selection)->bool {
+    a.item==b.item && a.extra==b.extra
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -95,7 +105,7 @@ pub(super) struct Filter {
     families:BTreeMap<FormId,FormId>,
     catalog:Option<salvage::ResolvedCatalog>,
     catalog_error:Option<salvage::Error>,
-    armed:Option<(salvage::Selection,salvage::PlayerPreview)>,
+    armed:Option<(Vec<salvage::Selection>,salvage::PlayerPreview)>,
     salvage_notice:String,
 }
 impl Filter {
@@ -258,7 +268,7 @@ fn search_matches(query: &str, values: &[String]) -> bool {
 
 #[derive(Component, Clone, Copy)]
 pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab), AmmoMode(AmmoMode),
-    SalvageRow(usize), SalvagePage(i32), SalvageAmount(i32), SalvageMax, SalvageArm, SalvageConfirm, SalvageCancel }
+    SalvageRow(usize), SalvagePage(i32), SalvageAmount(i32), SalvageMax, SalvageQueue, SalvageRemove, SalvageClear, SalvageArm, SalvageConfirm, SalvageCancel }
 
 const SALVAGE_PAGE:usize=7;
 
@@ -271,13 +281,26 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
     let previous=filter.snapshot.salvage.clone();
     let mut wanted=previous.selected;
     let mut page=previous.page;
+    let mut batch=previous.batch.clone();
     let mut confirm=false;
     match action {
         Some(ModernButton::SalvageRow(index))=>{wanted=previous.rows.get(index).map(|r|r.selection);filter.armed=None;}
         Some(ModernButton::SalvagePage(by))=>{page=page.saturating_add_signed(by as isize);filter.armed=None;}
         Some(ModernButton::SalvageAmount(by))=>{if let Some(s)=wanted.as_mut(){s.quantity=s.quantity.saturating_add_signed(by).max(1);}filter.armed=None;}
         Some(ModernButton::SalvageMax)=>{if let Some(s)=wanted.as_mut(){s.quantity=u32::MAX;}filter.armed=None;}
-        Some(ModernButton::SalvageArm)=>{filter.armed=previous.selected.zip(previous.preview.clone());}
+        Some(ModernButton::SalvageQueue)=>{
+            if let Some(selected)=wanted {
+                if let Some(row)=batch.iter_mut().find(|row|same_group(**row,selected)){*row=selected;}
+                else {batch.push(selected);}
+            }
+            filter.armed=None;
+        }
+        Some(ModernButton::SalvageRemove)=>{
+            if let Some(selected)=wanted {batch.retain(|row|!same_group(*row,selected));}
+            filter.armed=None;
+        }
+        Some(ModernButton::SalvageClear)=>{batch.clear();filter.armed=None;}
+        Some(ModernButton::SalvageArm)=>{filter.armed=previous.preview.clone().map(|p|(previous.plan(),p));}
         Some(ModernButton::SalvageConfirm)=>{confirm=true;}
         Some(ModernButton::SalvageCancel)=>{filter.armed=None;}
         _=>{}
@@ -286,7 +309,7 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
     let next=crate::script::with_world(rt,sim,|rt|{
         let repair=fnv_game::functions::actor_value_capped(&mut rt.game,FormId::PLAYER_REF,fnv_game::actor_values::REPAIR) as f32;
         let world=&rt.game.world;
-        let mut view=SalvageView {missing:catalog.missing_materials().len(),..Default::default()};
+        let mut view=SalvageView {missing:catalog.missing_materials().len(),batch,..Default::default()};
         let Ok(inv)=world.inspect_inventory(FormId::PLAYER_REF) else {view.message="Inventory unavailable".into();return view;};
         for (id,extra,count) in inv.groups() {
             if count<=0 || !catalog.profiles.contains_key(&id) {continue;}
@@ -300,7 +323,15 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
         if let Some(row)=wanted.and_then(|s|view.rows.iter().find(|r|r.selection.item==s.item && r.selection.extra==s.extra)) {
             let selection=salvage::Selection {quantity:wanted.map_or(1,|s|s.quantity.min(row.owned).max(1)),..row.selection};
             view.selected=Some(selection);
-            match salvage::preview_player(play,world,hotkeys,catalog,&[selection],repair) {
+        }
+        view.batch_labels=view.batch.iter().map(|s|{
+            let name=crate::menu::model::display_name(world,s.item);
+            let condition=s.extra.condition.map_or("".into(),|c|format!(" CND {:.0}%",c*100.0));
+            format!("{name} x{}{condition} M{}",s.quantity,s.extra.mods)
+        }).collect();
+        let plan=view.plan();
+        if !plan.is_empty() {
+            match salvage::preview_player(play,world,hotkeys,catalog,&plan,repair) {
                 Ok(preview)=>{
                     view.recovered=preview.recovery.materials.iter().chain(&preview.recovery.attachments)
                         .map(|(&id,&n)|(crate::menu::model::display_name(world,id),n)).collect();
@@ -309,18 +340,18 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
                 Err(error)=>view.message=format!("Unavailable: {error:?}"),
             }
         }
-        if view.rows.is_empty() {view.message="No mapped inventory items".into();}
+        if view.rows.is_empty() && plan.is_empty() {view.message="No mapped inventory items".into();}
         if confirm {
-            if let (Some((selection,expected)),Some(current),Some(preview))=(filter.armed.take(),view.selected,view.preview.as_ref()) {
-                if selection==current && &expected==preview && view.recovered.len()<=8 {
-                    match salvage::commit_player(play,&mut rt.game,hotkeys,catalog,&[selection],repair,&expected,true) {
-                        Ok(_)=>{filter.salvage_notice="Dismantled".into();view.selected=None;view.preview=None;view.recovered.clear();view.rows.clear();}
+            if let (Some((selections,expected)),Some(preview))=(filter.armed.take(),view.preview.as_ref()) {
+                if selections==plan && &expected==preview && view.recovered.len()<=8 && view.batch.len()<=4 {
+                    match salvage::commit_player(play,&mut rt.game,hotkeys,catalog,&plan,repair,&expected,true) {
+                        Ok(_)=>{filter.salvage_notice="Dismantled".into();view.selected=None;view.preview=None;view.recovered.clear();view.rows.clear();view.batch.clear();view.batch_labels.clear();}
                         Err(error)=>filter.salvage_notice=format!("Refused: {error:?}"),
                     }
                 } else {filter.salvage_notice="Inventory or preview changed; select again".into();}
             }
         }
-        view.armed=filter.armed.as_ref().is_some_and(|(s,p)|view.selected==Some(*s) && view.preview.as_ref()==Some(p));
+        view.armed=filter.armed.as_ref().is_some_and(|(s,p)|*s==view.plan() && view.preview.as_ref()==Some(p));
         if !view.armed {filter.armed=None;}
         if !filter.salvage_notice.is_empty() {view.message=filter.salvage_notice.clone();}
         view
@@ -450,7 +481,8 @@ pub(super) fn input(
     if before.tab!=filter.snapshot.tab || before.query!=filter.snapshot.query {
         filter.armed=None;
         filter.salvage_notice.clear();
-        filter.snapshot.salvage=SalvageView::default();
+        let batch=if before.tab==filter.snapshot.tab {std::mem::take(&mut filter.snapshot.salvage.batch)}else{Vec::new()};
+        filter.snapshot.salvage=SalvageView {batch,..Default::default()};
     }
     if salvage_action_count>1 {
         salvage_action=None;
@@ -646,10 +678,11 @@ fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,
     text(root,&look.row,&format!("Inventory {}/{}",v.page+1,v.rows.len().div_ceil(SALVAGE_PAGE).max(1)),80.0,182.0,INK);
     for (i,row) in v.rows.iter().enumerate().skip(v.page*SALVAGE_PAGE).take(SALVAGE_PAGE) {
         let y=224.0+(i-v.page*SALVAGE_PAGE) as f32*58.0;
-        let selected=v.selected.is_some_and(|s|s.item==row.selection.item && s.extra==row.selection.extra);
+        let selected=v.selected.is_some_and(|s|same_group(s,row.selection));
+        let queued=v.batch.iter().any(|s|same_group(*s,row.selection));
         root.spawn((Button,ModernButton::SalvageRow(i),Node {overflow:Overflow::clip(),..panel(24.0,y,447.0,54.0)},
             BorderColor::all(if selected {INK}else{TRACK}),BackgroundColor(if selected {TRACK}else{Color::NONE})))
-            .with_children(|p|{text(p,&look.row,&format!("{}  x{}",row.name,row.owned),8.0,2.0,INK);
+            .with_children(|p|{text(p,&look.row,&format!("{}{}  x{}",if queued {"* "}else{""},row.name,row.owned),8.0,2.0,INK);
                 let condition=row.selection.extra.condition.map_or("".into(),|c|format!("CND {:.0}%",c*100.0));
                 text(p,&look.row,&condition,8.0,25.0,MUTED);});
     }
@@ -668,12 +701,27 @@ fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,
         salvage_button(root,look,ModernButton::SalvageAmount(1),(710.0,218.0,50.0),"+");
         salvage_button(root,look,ModernButton::SalvageMax,(770.0,218.0,86.0),"MAX");
         text(root,&look.row,&format!("{}",s.quantity),580.0,224.0,INK);
-        text(root,&look.row,"Recovery preview",508.0,282.0,INK);
+        salvage_button(root,look,ModernButton::SalvageQueue,(508.0,267.0,170.0),"Add/update");
+        salvage_button(root,look,ModernButton::SalvageRemove,(685.0,267.0,148.0),"Remove");
+    }
+    if !v.batch.is_empty(){
+        salvage_button(root,look,ModernButton::SalvageClear,(180.0,665.0,230.0),"Clear batch");
+        text(root,&look.row,&format!("Batch ({})",v.batch.len()),844.0,320.0,INK);
+        for (i,label) in v.batch_labels.iter().take(4).enumerate(){
+            root.spawn(Node {overflow:Overflow::clip(),..at(844.0,352.0+i as f32*46.0,285.0,45.0)})
+                .with_children(|p|{wrapped(p,&look.row,label,0.0,0.0,280.0,INK);});
+        }
+    }
+    if !v.plan().is_empty(){
+        let recovery_width=if v.batch.is_empty(){620.0}else{330.0};
+        text(root,&look.row,"Recovery preview",508.0,320.0,INK);
         for (i,(name,n)) in v.recovered.iter().take(8).enumerate() {
-            root.spawn(Node {overflow:Overflow::clip(),..at(508.0,320.0+i as f32*32.0,620.0,30.0)})
+            root.spawn(Node {overflow:Overflow::clip(),..at(508.0,352.0+i as f32*29.0,recovery_width,28.0)})
                 .with_children(|p|text(p,&look.row,&format!("{name}  +{n}"),0.0,0.0,GOOD));
         }
-        let fits=v.recovered.len()<=8 && v.recovered.iter().all(|(name,n)|look.row.width(&format!("{name}  +{n}"))<=620.0);
+        let fits=v.recovered.len()<=8 && v.batch.len()<=4
+            && v.batch_labels.iter().all(|label|look.row.width(label)<=560.0)
+            && v.recovered.iter().all(|(name,n)|look.row.width(&format!("{name}  +{n}"))<=recovery_width);
         if v.preview.is_some() && fits {
             if v.armed {
                 let label=if v.preview.as_ref().is_some_and(|p|p.requires_unique_confirmation) {"Confirm unique"}else{"Confirm"};
@@ -681,7 +729,7 @@ fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,
                 salvage_button(root,look,ModernButton::SalvageCancel,(704.0,665.0,160.0),"Cancel");
                 salvage_button(root,look,ModernButton::SalvageConfirm,(880.0,665.0,250.0),label);
             } else {salvage_button(root,look,ModernButton::SalvageArm,(880.0,665.0,250.0),"Dismantle");}
-        } else if v.preview.is_some(){text(root,&look.row,"Recovery too large to confirm here",508.0,600.0,BAD);}
+        } else if v.preview.is_some(){text(root,&look.row,"Batch or recovery too large; split selection",508.0,600.0,BAD);}
     }
     if !v.message.is_empty(){wrapped(root,&look.row,&v.message,508.0,566.0,620.0,BAD);}
 }
@@ -724,6 +772,16 @@ mod tests {
         assert_eq!(filter.apply_skill(changed).skill,recipe.skill);
         filter.snapshot.active=false;
         assert_eq!(filter.apply_skill(recipe.clone()).skill,recipe.skill);
+    }
+    #[test]
+    fn salvage_batch_is_explicit_and_never_implicitly_includes_selected_row() {
+        let selection=salvage::Selection {item:FormId(1),extra:Default::default(),quantity:2};
+        let other=salvage::Selection {item:FormId(2),..selection};
+        let view=SalvageView {selected:Some(selection),batch:vec![other],..Default::default()};
+        assert_eq!(view.plan(),vec![other]);
+        assert_eq!(SalvageView {selected:Some(selection),..Default::default()}.plan(),vec![selection]);
+        assert!(same_group(selection,salvage::Selection {quantity:1,..selection}));
+        assert!(!same_group(selection,other));
     }
     #[test]
     fn ammo_family_requires_unique_loaded_list_membership() {
