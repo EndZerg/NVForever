@@ -1,0 +1,304 @@
+//! Opt-in native Modern Workbench first slice: actual station recipes, verified
+//! WMI compatibility search, native input/quantity/transaction path. Repair and
+//! salvage are not yet wired and stay visibly disabled.
+use super::{at, recipe_window, spawn_prompt, text, wrapped, RecipeButton, RecipeLook, RecipeMenu, RecipeRoot, View};
+use crate::unfiltered_ui::{INK, PANEL, TRACK};
+use crate::ui_pointer::{Button, PointerState};
+use bevy::input::{ButtonState, keyboard::KeyboardInput};
+use bevy::prelude::*;
+use fnv_game::crafting::RecipeDef;
+use fnv_sim::{FormId, forms::FormStore};
+use nvf_assets::GameData;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tab { Weapons, Ammo, Gear, Repair, Salvage }
+impl Tab {
+    const ALL: [Self; 5] = [Self::Weapons, Self::Ammo, Self::Gear, Self::Repair, Self::Salvage];
+    fn name(self) -> &'static str {
+        match self { Self::Weapons => "Weapons", Self::Ammo => "Ammo", Self::Gear => "Gear",
+            Self::Repair => "Repair", Self::Salvage => "Salvage" }
+    }
+    fn enabled(self) -> bool { matches!(self, Self::Weapons | Self::Ammo | Self::Gear) }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Snapshot {
+    pub(super) active: bool,
+    tab: Option<Tab>,
+    query: String,
+    editing: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Filter {
+    pub(super) snapshot: Snapshot,
+    pub(super) consumed: bool,
+    aliases: BTreeMap<FormId, Vec<String>>,
+}
+impl Filter {
+    pub(super) fn editing(&self) -> bool { self.snapshot.editing }
+
+    /// The winning WMI1–3 records explicitly link these mods and weapons.
+    /// No caliber/name-only inference is accepted as compatibility.
+    pub(super) fn rebuild(&mut self, forms: &FormStore) {
+        self.aliases.clear();
+        if self.snapshot.query.is_empty() { return; }
+        for (&id, base) in &forms.bases {
+            if &base.sig != b"WEAP" { continue; }
+            let Some(item) = forms.item(id) else { continue; };
+            let Some(weapon) = item.weapon_traits.as_ref() else { continue; };
+            let Some(form) = forms.get(id) else { continue; };
+            let mut names: Vec<String> = form.name.iter().chain(form.edid.iter()).cloned().collect();
+            // NAM0 is either a real ammo form or a list. Only a verified direct AMMO
+            // reference contributes an alias; form-list expansion is a later task.
+            if let Some(ammo) = weapon.ammo.filter(|id| forms.sig(*id) == Some(*b"AMMO")) {
+                if let Some(ammo) = forms.get(ammo) {
+                    names.extend(ammo.name.iter().chain(ammo.edid.iter()).cloned());
+                }
+            }
+            for modification in weapon.mods.iter().flatten() {
+                if forms.sig(*modification) == Some(*b"IMOD") {
+                    self.aliases.entry(*modification).or_default().extend(names.iter().cloned());
+                }
+            }
+        }
+    }
+
+    pub(super) fn matches(&self, recipe: &RecipeDef, forms: &FormStore) -> bool {
+        if !self.snapshot.active { return true; }
+        if let Some(tab) = self.snapshot.tab {
+            if !recipe.outputs.iter().any(|(id, _)| output_tab(forms.sig(*id)) == Some(tab)) { return false; }
+        }
+        let query = self.snapshot.query.trim();
+        if query.is_empty() { return true; }
+        let mut words = vec![recipe.name.clone()];
+        for (id, _) in &recipe.outputs {
+            if let Some(form) = forms.get(*id) {
+                words.extend(form.name.iter().chain(form.edid.iter()).cloned());
+            }
+            if let Some(aliases) = self.aliases.get(id) { words.extend(aliases.iter().cloned()); }
+        }
+        search_matches(query, &words)
+    }
+}
+
+fn output_tab(sig: Option<[u8; 4]>) -> Option<Tab> {
+    match sig.as_ref() {
+        Some(b"WEAP" | b"IMOD") => Some(Tab::Weapons),
+        Some(b"AMMO") => Some(Tab::Ammo),
+        Some(b"ARMO" | b"MISC" | b"ALCH" | b"BOOK") => Some(Tab::Gear),
+        _ => None,
+    }
+}
+
+fn normalize(value: &str) -> String {
+    value.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+fn search_matches(query: &str, values: &[String]) -> bool {
+    let hay: Vec<_> = values.iter().map(|s| normalize(s)).collect();
+    query.split_whitespace().map(normalize).filter(|s| !s.is_empty())
+        .all(|q| hay.iter().any(|s| s.contains(&q)))
+}
+
+#[derive(Component, Clone, Copy)]
+pub(super) enum ModernButton { Search, Clear, Tab(Tab) }
+
+/// Search owns the physical input while focused, preventing W/A/S/E/Enter from
+/// navigating, crafting or closing the recipe menu while typing. The original
+/// menu continues to own all actual crafting.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn input(
+    mut menu: ResMut<RecipeMenu>,
+    sim: Res<crate::sim::SimState>,
+    tiles: Option<Res<crate::tiles::vanilla::TileMenus>>,
+    tiled: Option<Res<crate::tiles::recipe_menu::RecipeTiles>>,
+    console: Option<Res<crate::console::Console>>,
+    mut events: MessageReader<KeyboardInput>,
+    buttons: Query<(&PointerState, &ModernButton), Changed<PointerState>>,
+    mut enabled: Local<Option<bool>>,
+) {
+    let events: Vec<_> = events.read().collect();
+    let Some(open) = menu.0.as_mut() else { return; };
+    let active = *enabled.get_or_insert_with(|| std::env::var("NVF_UNFILTERED_WORKBENCH_PREVIEW").as_deref() == Ok("1"))
+        && tiles.as_ref().is_some_and(|t| !t.recipe) && tiled.as_ref().is_none_or(|t| t.menu.is_none());
+    let filter = &mut open.modern;
+    filter.consumed = false;
+    if filter.snapshot.active != active {
+        *filter = Filter::default();
+        filter.snapshot.active = active;
+        open.selected = 0;
+        open.first = 0;
+        open.quantity = None;
+        open.drawn = None;
+    }
+    if !active || open.quantity.is_some() || !crate::console::no_console(console) { return; }
+    let before = filter.snapshot.clone();
+    for (state, button) in &buttons {
+        if *state != PointerState::Pressed { continue; }
+        filter.consumed = true;
+        match *button {
+            ModernButton::Search => filter.snapshot.editing = true,
+            ModernButton::Clear => {
+                filter.snapshot.query.clear();
+                filter.snapshot.editing = false;
+            }
+            ModernButton::Tab(tab) if tab.enabled() => {
+                filter.snapshot.tab = if filter.snapshot.tab == Some(tab) { None } else { Some(tab) };
+                filter.snapshot.editing = false;
+                open.filter = 0;
+            }
+            ModernButton::Tab(_) => {}
+        }
+    }
+    if filter.snapshot.editing {
+        filter.consumed = true;
+        for event in events {
+            if event.state != ButtonState::Pressed { continue; }
+            match event.key_code {
+                KeyCode::Escape | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Tab => {
+                    filter.snapshot.editing = false;
+                    break;
+                }
+                KeyCode::Backspace => { filter.snapshot.query.pop(); }
+                _ => if let Some(chars) = event.text.as_deref() {
+                    let room = 96usize.saturating_sub(filter.snapshot.query.chars().count());
+                    filter.snapshot.query.extend(chars.chars().filter(|c| !c.is_control()).take(room));
+                },
+            }
+        }
+    }
+    if before.query != filter.snapshot.query || before.tab != filter.snapshot.tab {
+        filter.rebuild(sim.forms);
+        open.selected = 0;
+        open.first = 0;
+        open.pointer_pick = false;
+    }
+    if before != filter.snapshot { open.drawn = None; }
+}
+
+const GOOD: Color = Color::srgb(0.47, 0.72, 0.45);
+const BAD: Color = Color::srgb(0.82, 0.35, 0.29);
+const MUTED: Color = Color::srgb(0.49, 0.43, 0.32);
+const W: f32 = 1160.0;
+const H: f32 = 740.0;
+fn panel(x: f32, y: f32, w: f32, h: f32) -> Node {
+    Node { border: UiRect::all(crate::interface::u(1.0)), ..at(x, y, w, h) }
+}
+fn quantity_need(need: u32, amount: u32) -> u64 { u64::from(need) * u64::from(amount) }
+fn tint(have: u32, need: u64) -> Color {
+    if u64::from(have) >= need { GOOD } else { BAD }
+}
+
+/// All row/action IDs refer to the unchanged native View and normal-service guard.
+/// Oversized ingredient lists retain stock UI instead of clipping required data.
+pub(super) fn supports_layout(v: &View) -> bool { v.ingredients.len() <= 7 }
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn(
+    commands: &mut Commands, look: &RecipeLook, v: &View,
+    guard: crate::menu::normal_services::Guard, words: &[String;2],
+    kit: &mut crate::menu::look::Kit, data: Option<&GameData>, images: &mut Assets<Image>,
+    bc: bool, glyphs: &crate::pad::PadGlyphs,
+) {
+    let u = crate::interface::u;
+    let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
+    let sheet = Node { position_type: PositionType::Absolute, left: Val::Percent(50.0),
+        margin: UiRect::left(u(-W/2.0)), top: crate::interface::from_top((960.0-H)/2.0, 0.5),
+        width: u(W), height: u(H), border: UiRect::all(u(1.0)), ..default() };
+    commands.spawn((RecipeRoot, crate::menu::normal_services::Rendered::new(guard, look.row.scale), full,
+        GlobalZIndex(crate::interface::TOP_MENU_Z))).with_children(|root| {
+        root.spawn((sheet, BackgroundColor(PANEL.with_alpha(0.88)), BorderColor::all(INK))).with_children(|m| {
+            text(m, &look.title, "Unfiltered Modern Workbench", 24.0, 12.0, INK);
+            for (i, tab) in Tab::ALL.into_iter().enumerate() {
+                let active = v.modern.tab == Some(tab);
+                let node = panel(24.0 + i as f32 * 222.0, 65.0, 216.0, 42.0);
+                let color = if tab.enabled() { INK } else { MUTED };
+                let mut entity = m.spawn((node, BorderColor::all(if active { INK } else { TRACK }),
+                    BackgroundColor(if active { TRACK } else { Color::NONE })));
+                if tab.enabled() { entity.insert((Button, ModernButton::Tab(tab))); }
+                entity.with_children(|b| text(b, &look.row, tab.name(), 14.0, 5.0, color));
+            }
+            let query = if v.modern.query.is_empty() { "Search recipes or compatible weapons" } else { &v.modern.query };
+            m.spawn((Button, ModernButton::Search, panel(24.0, 124.0, 397.0, 43.0),
+                BorderColor::all(if v.modern.editing { INK } else { TRACK }))).with_children(|b|
+                    text(b, &look.row, query, 8.0, 4.0, INK));
+            m.spawn((Button, ModernButton::Clear, panel(427.0, 124.0, 44.0, 43.0), BorderColor::all(TRACK)))
+                .with_children(|b| text(b, &look.row, "X", 12.0, 4.0, INK));
+            m.spawn((Button, RecipeButton::Left, panel(24.0, 177.0, 42.0, 35.0), BorderColor::all(TRACK)))
+                .with_children(|b| text(b, &look.row, "<", 10.0, 0.0, INK));
+            wrapped(m, &look.row, &v.title, 75.0, 180.0, 340.0, INK);
+            m.spawn((Button, RecipeButton::Right, panel(427.0, 177.0, 44.0, 35.0), BorderColor::all(TRACK)))
+                .with_children(|b| text(b, &look.row, ">", 12.0, 0.0, INK));
+            let shown = recipe_window(look, v, false);
+            let mut y = 224.0;
+            let pitch = (420.0 / shown.len().max(1) as f32).min(60.0);
+            for i in shown {
+                let r = &v.rows[i];
+                let selected = i == v.selected;
+                let node = Node { overflow: Overflow::clip(), ..panel(24.0, y, 447.0, pitch - 3.0) };
+                m.spawn((Button, RecipeButton::Row(i), node,
+                    BorderColor::all(if selected { INK } else { TRACK }),
+                    BackgroundColor(if selected { TRACK } else { Color::NONE }))).with_children(|row|
+                        { wrapped(row, &look.row, &r.label, 12.0, 5.0, 425.0, if r.ready { INK } else { MUTED }); });
+                y += pitch;
+            }
+            if v.rows.is_empty() { text(m, &look.row, "No recipes match", 36.0, 240.0, MUTED); }
+            m.spawn((at(486.0, 120.0, 1.0, 550.0), BackgroundColor(TRACK)));
+            if let Some(row) = v.rows.get(v.selected) {
+                wrapped(m, &look.title, &row.label, 508.0, 128.0, 620.0, INK);
+                if let Some(icon) = v.icon.as_deref() {
+                    let path = format!("textures\\{}", icon.trim_start_matches("textures\\").trim_start_matches("Textures\\"));
+                    if let Some((img, _)) = data.and_then(|d| crate::interface::texture(&path, d, images, bc)) {
+                        m.spawn((at(770.0, 181.0, 125.0, 125.0), ImageNode { color: INK, ..ImageNode::new(img) }));
+                    }
+                }
+                text(m, &look.row, "Materials", 508.0, 319.0, INK);
+                text(m, &look.row, "Skill Requirements", 883.0, 319.0, INK);
+                let amount = v.quantity.map_or(1, |(amount, _)| amount.max(1) as u32);
+                for (i, (_, name, have, need)) in v.ingredients.iter().enumerate() {
+                    let total = quantity_need(*need, amount);
+                    let value = format!("{name}  {have}/{total}");
+                    let top = 357.0 + i as f32 * 40.0;
+                    m.spawn(Node { overflow: Overflow::clip(), ..at(508.0, top, 365.0, 39.0) })
+                        .with_children(|p| { wrapped(p, &look.row, &value, 0.0, 0.0, 355.0, tint(*have, total)); });
+                }
+                if let Some((name, have, need)) = &v.skill {
+                    wrapped(m, &look.row, &format!("{name} {have}/{need}"), 883.0, 357.0, 253.0, tint(*have, u64::from(*need)));
+                } else { text(m, &look.row, "None", 883.0, 357.0, MUTED); }
+                if let Some((amount, most)) = v.quantity {
+                    text(m, &look.row, &format!("Quantity {amount}/{most}"), 508.0, 665.0, INK);
+                } else {
+                    text(m, &look.row, "Quantity: select Craft", 508.0, 665.0, INK);
+                }
+                let mut action = m.spawn((panel(910.0, 654.0, 222.0, 55.0), BorderColor::all(if row.ready { INK } else { TRACK }),
+                    BackgroundColor(if row.ready { TRACK } else { Color::NONE })));
+                if row.ready { action.insert((Button, RecipeButton::Accept)); }
+                action.with_children(|b| text(b, &look.row, "Craft", 65.0, 12.0, if row.ready { INK } else { MUTED }));
+            }
+            m.spawn((Button, RecipeButton::Exit, panel(24.0, 665.0, 150.0, 44.0), BorderColor::all(TRACK)))
+                .with_children(|b| text(b, &look.row, "Exit", 32.0, 5.0, INK));
+        });
+        if let Some(quantity) = v.quantity { spawn_prompt(root, quantity, words, kit, data, images, bc, glyphs); }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn search_ignores_spaces_and_case_without_guessing_compatibility() {
+        assert!(search_matches("10mm", &["10 mm Pistol".into()]));
+        assert!(search_matches("10mm scope", &["Scope".into(), "10 mm Pistol".into()]));
+        assert!(!search_matches("10mm", &["Unrelated Scope".into()]));
+        assert_eq!(output_tab(Some(*b"IMOD")), Some(Tab::Weapons));
+        assert_eq!(output_tab(Some(*b"AMMO")), Some(Tab::Ammo));
+        assert_eq!(output_tab(None), None);
+        assert!(!Tab::Repair.enabled() && !Tab::Salvage.enabled());
+    }
+    #[test]
+    fn quantity_totals_do_not_overflow() {
+        assert_eq!(quantity_need(u32::MAX, u32::MAX), u64::from(u32::MAX).pow(2));
+        assert_eq!(quantity_need(3, 5), 15);
+    }
+}
