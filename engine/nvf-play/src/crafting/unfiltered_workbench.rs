@@ -397,7 +397,7 @@ fn repair_view(previous:&RepairView,query:&str,game:&mut fnv_game::Game<'_>,hotk
     }
     if game.tweaks.repair_needs_weapon_skill && game.world.forms.sig(target.item)==Some(*b"WEAP"){
         let Some(weapon)=combat.and_then(|c|c.forms.weapons.get(&target.item)) else {view.message="Weapon skill requirement unavailable".into();return view;};
-        view.need=weapon.skill_req as u32;
+        view.need=weapon.skill_req;
     }
     view.donor_page=donor_page.min(offer.parts.len().saturating_sub(1)/5);
     view.donor=donor.filter(|d|offer.parts.contains(d));
