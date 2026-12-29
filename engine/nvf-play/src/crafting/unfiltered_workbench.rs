@@ -771,10 +771,11 @@ fn tint(have: u32, need: u64) -> Color {
 
 const MATERIAL_PAGE:usize=7;
 const OUTPUT_PAGE:usize=4;
+fn detail_page_count(ingredients:usize,outputs:usize)->usize{
+    ingredients.div_ceil(MATERIAL_PAGE).max(outputs.div_ceil(OUTPUT_PAGE)).max(1)
+}
 fn detail_pages(v:&View)->usize{
-    let ingredients=v.ingredients.len().div_ceil(MATERIAL_PAGE);
-    let outputs=if v.modern.tab==Some(Tab::Ammo){v.modern_outputs.len().div_ceil(OUTPUT_PAGE)}else{0};
-    ingredients.max(outputs).max(1)
+    detail_page_count(v.ingredients.len(),if v.modern.tab==Some(Tab::Ammo){v.modern_outputs.len()}else{0})
 }
 
 /// All row/action IDs refer to the unchanged native View and normal-service guard.
@@ -1138,6 +1139,42 @@ mod tests {
         assert_eq!(ammo_mode(&recipe,sig),Some(AmmoMode::Breakdown));
         recipe.ingredients.push((part,1));
         assert_eq!(ammo_mode(&recipe,sig),None);
+    }
+    #[test]
+    fn unfiltered_tabs_classify_actual_record_signatures_and_do_not_repeat_breakdown() {
+        let mut forms=FormStore::default();
+        for (id,sig) in [(FormId(1),*b"AMMO"),(FormId(2),*b"MISC"),(FormId(3),*b"IMOD"),(FormId(4),*b"ARMO")]{
+            forms.sigs.insert(id,sig);
+        }
+        let breakdown=RecipeDef{ingredients:vec![(FormId(1),1)],outputs:vec![(FormId(2),1)],..Default::default()};
+        let weapon=RecipeDef{ingredients:vec![(FormId(2),1)],outputs:vec![(FormId(3),1)],..Default::default()};
+        let gear=RecipeDef{ingredients:vec![(FormId(2),1)],outputs:vec![(FormId(4),1)],..Default::default()};
+        let mut filter=Filter::default();
+        filter.snapshot.active=true;
+        filter.snapshot.tab=Some(Tab::Gear);
+        assert!(filter.matches(&gear,&forms));
+        assert!(!filter.matches(&breakdown,&forms));
+        assert!(!filter.matches(&weapon,&forms));
+        filter.snapshot.tab=Some(Tab::Weapons);
+        assert!(filter.matches(&weapon,&forms));
+        assert!(!filter.matches(&gear,&forms));
+        filter.snapshot.tab=Some(Tab::Ammo);
+        filter.snapshot.ammo_mode=AmmoMode::Breakdown;
+        assert!(filter.matches(&breakdown,&forms));
+        filter.snapshot.ammo_mode=AmmoMode::Manufacture;
+        assert!(!filter.matches(&breakdown,&forms));
+        for tab in [Tab::Repair,Tab::Salvage]{
+            filter.snapshot.tab=Some(tab);
+            assert!(!filter.matches(&gear,&forms));
+        }
+    }
+    #[test]
+    fn unfiltered_recipe_detail_pages_cover_full_material_and_output_lists(){
+        assert_eq!(detail_page_count(0,0),1);
+        assert_eq!(detail_page_count(7,4),1);
+        assert_eq!(detail_page_count(8,4),2);
+        assert_eq!(detail_page_count(7,9),3);
+        assert_eq!(detail_page_count(25,1),4);
     }
     #[test]
     fn basic_skill_override_is_explicit_and_does_not_apply_to_changed_recipe() {
