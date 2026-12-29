@@ -40,6 +40,23 @@ struct SalvageRow {
     owned:u32,
     name:String,
     icon:Option<String>,
+    value:Option<i32>,
+}
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+enum SalvageSort {#[default] Name,Condition,Value}
+impl SalvageSort {
+    fn next(self)->Self {match self{Self::Name=>Self::Condition,Self::Condition=>Self::Value,Self::Value=>Self::Name}}
+    fn label(self)->&'static str {match self{Self::Name=>"Name",Self::Condition=>"CND",Self::Value=>"Value"}}
+}
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+enum SalvageCategory {#[default] All,Weapons,Armor,Junk,Mods}
+impl SalvageCategory {
+    fn next(self)->Self {match self{Self::All=>Self::Weapons,Self::Weapons=>Self::Armor,Self::Armor=>Self::Junk,Self::Junk=>Self::Mods,Self::Mods=>Self::All}}
+    fn label(self)->&'static str {match self{Self::All=>"All",Self::Weapons=>"Weapons",Self::Armor=>"Armor",Self::Junk=>"Junk",Self::Mods=>"Mods"}}
+    fn accepts(self,sig:Option<[u8;4]>)->bool {match self{
+        Self::All=>true,Self::Weapons=>sig==Some(*b"WEAP"),Self::Armor=>sig==Some(*b"ARMO"),
+        Self::Junk=>sig==Some(*b"MISC"),Self::Mods=>sig==Some(*b"IMOD")
+    }}
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 struct SalvageView {
@@ -55,6 +72,9 @@ struct SalvageView {
     batch_labels:Vec<String>,
     review_page:usize,
     reviewed:usize,
+    sort:SalvageSort,
+    category:SalvageCategory,
+    value_audit:Option<(u64,u64)>,
 }
 impl SalvageView {
     fn plan(&self)->Vec<salvage::Selection> {
@@ -283,7 +303,7 @@ fn search_matches(query: &str, values: &[String]) -> bool {
 
 #[derive(Component, Clone, Copy)]
 pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab), AmmoMode(AmmoMode),
-    SalvageRow(usize), SalvagePage(i32), SalvageAmount(i32), SalvageMax, SalvageQueue, SalvageRemove, SalvageClear, SalvageArm, SalvageConfirm, SalvageCancel, SalvageReview(i32), RepairTarget(usize), RepairDonor(usize), RepairPage(i32), RepairDonorPage(i32), RepairApply }
+    SalvageRow(usize), SalvagePage(i32), SalvageAmount(i32), SalvageMax, SalvageQueue, SalvageRemove, SalvageClear, SalvageArm, SalvageConfirm, SalvageCancel, SalvageReview(i32), SalvageSort, SalvageCategory, RepairTarget(usize), RepairDonor(usize), RepairPage(i32), RepairDonorPage(i32), RepairApply }
 
 const SALVAGE_PAGE:usize=7;
 const REVIEW_ROWS:usize=8;
@@ -352,7 +372,7 @@ fn repair_view(previous:&RepairView,query:&str,game:&mut fnv_game::Game<'_>,hotk
         if !matches!(item.kind,fnv_sim::forms::ItemKind::Weapon|fnv_sim::forms::ItemKind::Armor) || item.health.is_none_or(|h|h<=0){continue;}
         let name=crate::menu::model::display_name(&game.world,id);
         if search_matches(query,std::slice::from_ref(&name)){
-            view.rows.push(SalvageRow {selection:salvage::Selection {item:id,extra,quantity:1},owned:count as u32,name,icon:item.icon.clone()});
+            view.rows.push(SalvageRow {selection:salvage::Selection {item:id,extra,quantity:1},owned:count as u32,name,icon:item.icon.clone(),value:item.value});
         }
     }
     view.rows.sort_by(|a,b|a.name.cmp(&b.name).then(a.selection.item.cmp(&b.selection.item)));
@@ -419,10 +439,14 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
     let mut wanted=previous.selected;
     let mut page=previous.page;
     let mut batch=previous.batch.clone();
+    let mut sort=previous.sort;
+    let mut category=previous.category;
     let mut confirm=false;
     let mut review_page=previous.review_page;
     let mut reviewed=previous.reviewed;
     match action {
+        Some(ModernButton::SalvageSort)=>{sort=sort.next();page=0;filter.armed=None;}
+        Some(ModernButton::SalvageCategory)=>{category=category.next();page=0;filter.armed=None;}
         Some(ModernButton::SalvageRow(index))=>{wanted=previous.rows.get(index).map(|r|r.selection);filter.armed=None;}
         Some(ModernButton::SalvagePage(by))=>{page=page.saturating_add_signed(by as isize);filter.armed=None;}
         Some(ModernButton::SalvageAmount(by))=>{if let Some(s)=wanted.as_mut(){s.quantity=s.quantity.saturating_add_signed(by).max(1);}filter.armed=None;}
@@ -455,20 +479,29 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
     let next=crate::script::with_world(rt,sim,|rt|{
         let repair=fnv_game::functions::actor_value_capped(&mut rt.game,FormId::PLAYER_REF,fnv_game::actor_values::REPAIR) as f32;
         let world=&rt.game.world;
-        let mut view=SalvageView {missing:catalog.missing_materials().len(),batch,..Default::default()};
+        let mut view=SalvageView {missing:catalog.missing_materials().len(),batch,sort,category,..Default::default()};
         let Ok(inv)=world.inspect_inventory(FormId::PLAYER_REF) else {view.message="Inventory unavailable".into();return view;};
         for (id,extra,count) in inv.groups() {
-            if count<=0 || !catalog.profiles.contains_key(&id) {continue;}
+            if count<=0 || !catalog.profiles.contains_key(&id) || !category.accepts(world.forms.sig(id)) {continue;}
             let name=crate::menu::model::display_name(world,id);
             if !search_matches(&query,std::slice::from_ref(&name)){continue;}
             view.rows.push(SalvageRow {selection:salvage::Selection {item:id,extra,quantity:1},owned:count as u32,name,
-                icon:world.resolve_item(id).and_then(|item|item.icon.clone())});
+                icon:world.resolve_item(id).and_then(|item|item.icon.clone()),
+                value:world.resolve_item(id).and_then(|item|item.value)});
         }
-        view.rows.sort_by(|a,b|a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.selection.item.cmp(&b.selection.item)));
+        view.rows.sort_by(|a,b|{
+            let primary=match sort {
+                SalvageSort::Name=>std::cmp::Ordering::Equal,
+                SalvageSort::Condition=>a.selection.extra.condition_or_whole().total_cmp(&b.selection.extra.condition_or_whole()),
+                SalvageSort::Value=>b.value.cmp(&a.value)
+            };
+            primary.then_with(||a.name.to_lowercase().cmp(&b.name.to_lowercase())).then(a.selection.item.cmp(&b.selection.item))
+        });
         view.page=page.min(view.rows.len().saturating_sub(1)/SALVAGE_PAGE);
         if let Some(row)=wanted.and_then(|s|view.rows.iter().find(|r|r.selection.item==s.item && r.selection.extra==s.extra)) {
             let selection=salvage::Selection {quantity:wanted.map_or(1,|s|s.quantity.min(row.owned).max(1)),..row.selection};
             view.selected=Some(selection);
+            view.value_audit=catalog.profiles.get(&selection.item).and_then(|p|salvage::profile_base_values(world,catalog,p));
         }
         let plan=view.plan();
         view.batch_labels=plan.iter().map(|s|{
@@ -952,7 +985,9 @@ fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,
     }
     salvage_button(root,look,ModernButton::SalvagePage(-1),(24.0,177.0,44.0),"<");
     salvage_button(root,look,ModernButton::SalvagePage(1),(427.0,177.0,44.0),">");
-    text(root,&look.row,&format!("Inventory {}/{}",v.page+1,v.rows.len().div_ceil(SALVAGE_PAGE).max(1)),80.0,182.0,INK);
+    text(root,&look.row,&format!("{}/{}",v.page+1,v.rows.len().div_ceil(SALVAGE_PAGE).max(1)),76.0,182.0,INK);
+    salvage_button(root,look,ModernButton::SalvageCategory,(142.0,177.0,145.0),v.category.label());
+    salvage_button(root,look,ModernButton::SalvageSort,(294.0,177.0,126.0),v.sort.label());
     for (i,row) in v.rows.iter().enumerate().skip(v.page*SALVAGE_PAGE).take(SALVAGE_PAGE) {
         let y=224.0+(i-v.page*SALVAGE_PAGE) as f32*58.0;
         let selected=v.selected.is_some_and(|s|same_group(s,row.selection));
@@ -961,9 +996,10 @@ fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,
             BorderColor::all(if selected {INK}else{TRACK}),BackgroundColor(if selected {TRACK}else{Color::NONE})))
             .with_children(|p|{text(p,&look.row,&format!("{}{}  x{}",if queued {"* "}else{""},row.name,row.owned),8.0,2.0,INK);
                 let condition=row.selection.extra.condition.map_or("".into(),|c|format!("CND {:.0}%",c*100.0));
-                text(p,&look.row,&condition,8.0,25.0,MUTED);});
+                text(p,&look.row,&condition,8.0,25.0,MUTED);
+                if let Some(value)=row.value {text(p,&look.row,&format!("VAL {value}"),245.0,25.0,MUTED);}});
     }
-    text(root,&look.row,&format!("Missing material mappings: {}",v.missing),508.0,130.0,MUTED);
+    text(root,&look.row,&format!("Missing materials: {}",v.missing),860.0,130.0,MUTED);
     if let Some(s)=v.selected {
         if let Some(row)=v.rows.iter().find(|r|r.selection.item==s.item && r.selection.extra==s.extra) {
             wrapped(root,&look.title,&row.name,508.0,165.0,625.0,INK);
@@ -982,6 +1018,9 @@ fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,
         text(root,&look.row,&format!("{}",s.quantity),580.0,224.0,INK);
         salvage_button(root,look,ModernButton::SalvageQueue,(508.0,267.0,170.0),"Add/update");
         salvage_button(root,look,ModernButton::SalvageRemove,(685.0,267.0,148.0),"Remove");
+    }
+    if let Some((source,recovery))=v.value_audit {
+        text(root,&look.row,&format!("Base VAL {source} -> {recovery} (full yield)"),508.0,130.0,if recovery>source{BAD}else{MUTED});
     }
     if !v.batch.is_empty(){
         salvage_button(root,look,ModernButton::SalvageClear,(180.0,665.0,230.0),"Clear batch");
@@ -1044,6 +1083,13 @@ mod tests {
         assert_eq!(filter.apply_skill(changed).skill,recipe.skill);
         filter.snapshot.active=false;
         assert_eq!(filter.apply_skill(recipe.clone()).skill,recipe.skill);
+    }
+    #[test]
+    fn salvage_category_uses_actual_record_type() {
+        assert!(SalvageCategory::Weapons.accepts(Some(*b"WEAP")));
+        assert!(!SalvageCategory::Junk.accepts(Some(*b"AMMO")));
+        assert!(!SalvageCategory::Mods.accepts(Some(*b"MISC")));
+        assert_eq!(SalvageSort::Name.next().next(),SalvageSort::Value);
     }
     #[test]
     fn repair_candidate_consumes_exact_donor_without_partial_loss() {
