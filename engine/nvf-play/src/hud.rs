@@ -42,7 +42,7 @@ use nvf_assets::GameData;
 
 mod unfiltered;
 mod unfiltered_perspective;
-mod unfiltered_silhouettes;
+pub(crate) mod unfiltered_silhouettes;
 pub(crate) mod unfiltered_settings;
 
 // ---- the interface files' numbers [documented: hud.md §2, §3] -------------------------
