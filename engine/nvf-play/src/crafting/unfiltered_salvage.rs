@@ -158,6 +158,14 @@ impl Candidate {
     }
 }
 
+/// A single selection and its verified, current policy/record inputs.
+pub struct BatchEntry<'a> {
+    pub selection: Selection,
+    pub profile: &'a Profile,
+    pub slots: [Option<FormId>;3],
+    pub protection: Protection,
+}
+
 /// Read-only plan for one group. Inputs must be exact current winning records.
 /// Weapon slot mappings must be validated IMOD records by the future World adapter.
 /// Loaded magazines and unrecognized extra data fail closed rather than risk ammo loss.
@@ -166,6 +174,39 @@ pub fn preview(
     materials: &BTreeMap<Material,FormId>, slots: [Option<FormId>;3],
     repair: f32, protection: Protection,
 ) -> Result<Candidate,Error> {
+    preview_batch(inventory, &[BatchEntry { selection, profile, slots, protection }], materials, repair)
+}
+
+/// Build one all-or-nothing candidate from the original inventory. Remove every
+/// selected group before granting anything: a recovered attachment cannot become
+/// an input to another row of the same batch. Repeated selections must still fit
+/// the original owned quantity. The live World adapter is deliberately separate.
+pub fn preview_batch(
+    inventory: &Inventory, entries: &[BatchEntry<'_>],
+    materials: &BTreeMap<Material,FormId>, repair: f32,
+) -> Result<Candidate,Error> {
+    if entries.is_empty() { return Err(Error::InvalidQuantity); }
+    let mut after = inventory.clone();
+    let mut recovery = Recovery::default();
+    for entry in entries {
+        let row = remove_and_recover(&mut after, entry.selection, entry.profile,
+            materials, entry.slots, repair, entry.protection)?;
+        for (id,n) in row.materials { add_count(&mut recovery.materials,id,n)?; }
+        for (id,n) in row.attachments { add_count(&mut recovery.attachments,id,n)?; }
+    }
+    for (&id,&n) in recovery.materials.iter().chain(&recovery.attachments) {
+        let n = i32::try_from(n).map_err(|_| Error::Overflow)?;
+        let expected = after.count(id).checked_add(n).ok_or(Error::Overflow)?;
+        if after.add(id,n) != expected { return Err(Error::Overflow); }
+    }
+    Ok(Candidate { before: inventory.clone(), after, recovery })
+}
+
+fn remove_and_recover(
+    inventory: &mut Inventory, selection: Selection, profile: &Profile,
+    materials: &BTreeMap<Material,FormId>, slots: [Option<FormId>;3],
+    repair: f32, protection: Protection,
+) -> Result<Recovery,Error> {
     if selection.item != profile.item { return Err(Error::MissingProfile); }
     let count = i32::try_from(selection.quantity).ok().filter(|n| *n > 0).ok_or(Error::InvalidQuantity)?;
     let e = selection.extra;
@@ -183,8 +224,7 @@ pub fn preview(
     let available: i64 = inventory.groups().filter(|(id,extra,_)| *id == selection.item && *extra == e)
         .map(|(_,_,n)| i64::from(n)).sum();
     if available < i64::from(count) { return Err(Error::AmbiguousInstance); }
-    let mut after = inventory.clone();
-    let removed = after.take_at(selection.item,count,Pick::row(e.condition,e.mods));
+    let removed = inventory.take_at(selection.item,count,Pick::row(e.condition,e.mods));
     if removed.iter().map(|(_,n)| i64::from(*n)).sum::<i64>() != i64::from(count)
         || removed.iter().any(|(extra,_)| *extra != e) { return Err(Error::AmbiguousInstance); }
 
@@ -206,12 +246,7 @@ pub fn preview(
         add_count(&mut recovery.attachments,id,selection.quantity)?;
     }
     if recovery.materials.is_empty() && recovery.attachments.is_empty() { return Err(Error::NoYield); }
-    for (&id,&n) in recovery.materials.iter().chain(&recovery.attachments) {
-        let n = i32::try_from(n).map_err(|_| Error::Overflow)?;
-        let expected = after.count(id).checked_add(n).ok_or(Error::Overflow)?;
-        if after.add(id,n) != expected { return Err(Error::Overflow); }
-    }
-    Ok(Candidate { before: inventory.clone(), after, recovery })
+    Ok(recovery)
 }
 
 /// Reject a direct craft -> dismantle loop unless recovery is a strict subset
@@ -260,6 +295,51 @@ mod tests {
         inv.add(FormId(4),1);
         assert_eq!(plan.apply_to(&mut inv),Err(Error::StaleInventory));
         assert_eq!(inv.count(s.item),2);
+    }
+    #[test]
+    fn bulk_preview_combines_rows_and_rejects_overselection_atomically() {
+        let (mut inv,s,p,m) = fixture();
+        let one = Selection { quantity:1,..s };
+        let row = || BatchEntry { selection:one,profile:&p,slots:[Some(FormId(3)),None,None],protection:confirm() };
+        let before = inv.clone();
+        assert!(matches!(preview_batch(&inv,&[row(),row(),row()],&m,100.0),Err(Error::AmbiguousInstance)));
+        assert_eq!(inv,before);
+        let plan = preview_batch(&inv,&[row(),row()],&m,100.0).unwrap();
+        assert_eq!(plan.recovery().materials[&FormId(2)],14);
+        assert_eq!(plan.recovery().attachments[&FormId(3)],2);
+        assert_eq!(inv,before);
+        plan.apply_to(&mut inv).unwrap();
+        assert_eq!(inv.count(s.item),0);
+        assert_eq!(inv.count(FormId(3)),2);
+    }
+    #[test]
+    fn bulk_cannot_consume_recovered_attachment_or_bypass_protection() {
+        let (mut inv,s,p,m) = fixture();
+        let mod_id = FormId(3);
+        let loose = Profile { item:mod_id,yields:BTreeMap::from([(Material::ScrapMetal,1)]),condition_scaled:false,unique:false };
+        let loose_selection = Selection { item:mod_id,extra:Extra::default(),quantity:1 };
+        let weapon = || BatchEntry { selection:s,profile:&p,slots:[Some(mod_id),None,None],protection:confirm() };
+        let attachment = |protection| BatchEntry { selection:loose_selection,profile:&loose,slots:[None;3],protection };
+        let before = inv.clone();
+        assert!(matches!(preview_batch(&inv,&[weapon(),attachment(confirm())],&m,100.0),Err(Error::AmbiguousInstance)));
+        assert_eq!(inv,before);
+        inv.add(mod_id,1);
+        let before = inv.clone();
+        assert!(matches!(preview_batch(&inv,&[weapon(),attachment(Protection { favorite:true,..confirm() })],&m,100.0),Err(Error::Protected)));
+        assert_eq!(inv,before);
+        let plan = preview_batch(&inv,&[weapon(),attachment(confirm())],&m,100.0).unwrap();
+        plan.apply_to(&mut inv).unwrap();
+        assert_eq!(inv.count(mod_id),2);
+        assert_eq!(inv.count(FormId(2)),15);
+    }
+    #[test]
+    fn bulk_overflow_leaves_original_inventory_untouched() {
+        let (mut inv,s,p,m) = fixture();
+        inv.add(FormId(2),i32::MAX-10);
+        let before = inv.clone();
+        let row = BatchEntry { selection:s,profile:&p,slots:[Some(FormId(3)),None,None],protection:confirm() };
+        assert!(matches!(preview_batch(&inv,&[row],&m,100.0),Err(Error::Overflow)));
+        assert_eq!(inv,before);
     }
     #[test]
     fn catalog_requires_explicit_record_identity_and_known_material_keys() {
