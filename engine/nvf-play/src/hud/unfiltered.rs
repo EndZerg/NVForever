@@ -2,7 +2,10 @@
 //! Uses the stock HUD's actor-value sampling. Stock HUD remains intact until
 //! selective replacement of both hand-built and XML tiles is verified.
 use super::{HudHidden, HudView};
-use super::unfiltered_perspective::{self as perspective, Geometry};
+use super::unfiltered_perspective::{self as perspective, Geometry, Silhouette};
+use super::unfiltered_silhouettes;
+use fnv_sim::FormId;
+use nvf_assets::GameData;
 use bevy::prelude::*;
 use bevy::text::{FontSize, FontSource};
 use bevy::window::PrimaryWindow;
@@ -35,6 +38,7 @@ pub(super) struct Vitals {
     pub(super) hp: Option<Reading>,
     pub(super) ap: Option<Reading>,
     pub(super) magazine_capacity: Option<u32>,
+    pub(super) weapon: Option<(FormId, u8)>,
 }
 
 #[derive(Component)]
@@ -53,7 +57,7 @@ impl Meter {
 
 }
 
-use crate::unfiltered_ui::{INK, PANEL, hud_font_size};
+use crate::unfiltered_ui::{INK, hud_font_size};
 
 /// Explicit, default-off selective replacement. XML/tile HUD remains untouched.
 #[derive(Resource, Default)]
@@ -102,7 +106,8 @@ pub(super) fn sync(
     let ap = Meter::Ap.reading(&vitals, &hidden);
     let shown = enabled && view.shown && (hp.is_some() || ap.is_some());
     let Some(images) = images.as_deref_mut() else { return; };
-    let allowed = requested && !tiles.is_some_and(|t| t.hud);
+    let xml_hud = tiles.as_ref().is_none_or(|t| t.hud);
+    let allowed = replace_allowed(requested, xml_hud, true);
     if panels.is_empty() {
         *cached = None;
         if shown {
@@ -135,7 +140,7 @@ pub(super) fn sync(
             *cached = Some(key);
         }
         let ready = images.get(&image.image).is_some();
-        let replaces = replace_allowed(allowed, false, ready);
+        let replaces = replace_allowed(requested, xml_hud, ready);
         let target = panel_node(geo, replaces);
         node.bottom = target.bottom;
         visibility.set_if_neq(if ready { Visibility::Inherited } else { Visibility::Hidden });
@@ -188,8 +193,6 @@ struct BearingTick(i32);
 struct BearingLabel(i32);
 #[derive(Component)]
 struct AmmoPanel;
-#[derive(Component)]
-struct AmmoReadout;
 
 fn enabled_flag(name: &str) -> bool {
     std::env::var(name).as_deref() == Ok("1")
@@ -236,19 +239,6 @@ fn spawn_compass(commands: &mut Commands, font: Handle<bevy::text::Font>) {
         });
 }
 
-fn spawn_ammo(commands: &mut Commands, font: Handle<bevy::text::Font>) {
-    commands.spawn((AmmoPanel, Node { position_type: PositionType::Absolute,
-        right: Val::Vh(4.5), bottom: Val::Vh(16.0), width: Val::Vh(23.0),
-        height: Val::Vh(5.0), ..default() },
-        UiTransform { rotation: Rot2::radians(8.0_f32.to_radians()), ..default() },
-        BackgroundColor(PANEL), Visibility::Hidden, Pickable::IGNORE))
-        .with_children(|panel| {
-            panel.spawn((AmmoReadout, Text::new(""), TextFont { font: FontSource::Handle(font), font_size: FontSize::Px(18.0), ..default() },
-                TextColor(INK), TextLayout::new(Justify::Center, LineBreak::NoWrap),
-                rect(4.0, 20.0, 92.0, 60.0), Pickable::IGNORE));
-        });
-}
-
 // Each additional stage has a separate, default-off preview switch. Keep all original
 // compass markers and ammo widgets until their selective replacement is tested.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -256,20 +246,14 @@ pub(super) fn sync_secondary(
     mut commands: Commands,
     view: Res<HudView>,
     hidden: Res<HudHidden>,
-    vitals: Res<Vitals>,
     mut fonts: Option<ResMut<Assets<bevy::text::Font>>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut flags: Local<Option<(bool, bool)>>,
+    mut enabled: Local<Option<bool>>,
     mut compass: Query<&mut Visibility, (With<CompassPanel>, Without<AmmoPanel>)>,
-    mut ammo: Query<&mut Visibility, (With<AmmoPanel>, Without<CompassPanel>)>,
     mut ticks: Query<(&BearingTick, &mut Node), Without<BearingLabel>>,
-    mut labels: Query<(&BearingLabel, &mut Node, &mut Text, &mut TextFont), (Without<BearingTick>, Without<AmmoReadout>)>,
-    mut rounds: Query<(&mut Text, &mut TextFont), (With<AmmoReadout>, Without<BearingLabel>)>,
+    mut labels: Query<(&BearingLabel, &mut Node, &mut Text, &mut TextFont), Without<BearingTick>>,
 ) {
-    let (compass_on, ammo_on) = *flags.get_or_insert_with(|| (
-        enabled_flag("NVF_UNFILTERED_COMPASS_PREVIEW"),
-        enabled_flag("NVF_UNFILTERED_AMMO_PREVIEW"),
-    ));
+    let compass_on = *enabled.get_or_insert_with(|| enabled_flag("NVF_UNFILTERED_COMPASS_PREVIEW"));
     let size = windows.single().map_or(16.0, |w| hud_font_size(w.height()));
     let heading_valid = view.heading.is_finite();
     let compass_shown = compass_on && view.shown && heading_valid && (!hidden.on || !hidden.compass);
@@ -298,20 +282,78 @@ pub(super) fn sync_secondary(
         }
     }
 
-    let reading = ammo_string(&view, &vitals);
-    let ammo_shown = ammo_on && view.shown && reading.is_some() && (!hidden.on || !hidden.ammo);
-    if ammo_shown && ammo.is_empty() {
-        if let Some(fonts) = fonts.as_deref_mut() {
-            spawn_ammo(&mut commands, crate::vector_font::ensure_font(fonts));
+}
+
+#[derive(Default)]
+struct WeaponCache {
+    loaded: Option<((FormId, u8), bool)>,
+    mask: Option<Silhouette>,
+    rendered: Option<((FormId, u8), Option<String>)>,
+}
+
+fn weapon_node(geo: Geometry) -> Node {
+    Node { position_type: PositionType::Absolute, right: Val::Vh(geo.inset),
+        bottom: Val::Vh(geo.bottom.max(16.0)), width: Val::Vh(25.0 * geo.scale),
+        height: Val::Vh(9.375 * geo.scale), ..default() }
+}
+
+/// Render the actual equipped weapon key's art and stock counts into one mirrored
+/// projective texture. The stock ammo and condition displays are not yet suppressed.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn sync_weapon(
+    mut commands: Commands,
+    view: Res<HudView>,
+    hidden: Res<HudHidden>,
+    vitals: Res<Vitals>,
+    play: Option<Res<crate::PlayWorld>>,
+    data: Option<Res<GameData>>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    mut options: Local<Option<(bool, Geometry)>>,
+    mut cache: Local<WeaponCache>,
+    mut panels: Query<(&mut Visibility, &mut ImageNode), With<AmmoPanel>>,
+) {
+    let (enabled, geo) = *options.get_or_insert_with(|| (
+        enabled_flag("NVF_UNFILTERED_AMMO_PREVIEW"), Geometry::from_env(),
+    ));
+    let identity = vitals.weapon.filter(|_| enabled && view.shown && (!hidden.on || !hidden.ammo));
+    let Some(identity) = identity else {
+        for (mut visibility, _) in &mut panels { visibility.set_if_neq(Visibility::Hidden); }
+        return;
+    };
+    let Some(images) = images.as_deref_mut() else { return; };
+    let loaded = (identity, data.is_some() && play.is_some());
+    if cache.loaded != Some(loaded) {
+        cache.mask = play.as_ref().zip(data.as_ref()).and_then(|(play, data)| {
+            let path = unfiltered_silhouettes::path(play.lo, identity.0, identity.1)?;
+            unfiltered_silhouettes::load(data, &path)
+        });
+        cache.loaded = Some(loaded);
+        cache.rendered = None;
+    }
+    let key = (identity, ammo_string(&view, &vitals));
+    if panels.is_empty() {
+        if let Some(texture) = perspective::weapon(key.1.as_deref(), cache.mask.as_ref(), geo) {
+            commands.spawn((AmmoPanel, Name::new("Unfiltered projective weapon"),
+                weapon_node(geo), ImageNode::new(images.add(texture)),
+                Visibility::Hidden, Pickable::IGNORE));
+            cache.rendered = Some(key);
         }
+        return;
     }
-    for mut visibility in &mut ammo {
-        visibility.set_if_neq(if ammo_shown { Visibility::Inherited } else { Visibility::Hidden });
-    }
-    for (mut text, mut font) in &mut rounds {
-        let value = reading.as_deref().unwrap_or("");
-        if **text != value { **text = value.to_owned(); }
-        if font.font_size != FontSize::Px(size * 1.125) { font.font_size = FontSize::Px(size * 1.125); }
+    for (mut visibility, mut image) in &mut panels {
+        if cache.rendered.as_ref() != Some(&key) || images.get(&image.image).is_none() {
+            let Some(texture) = perspective::weapon(key.1.as_deref(), cache.mask.as_ref(), geo) else {
+                visibility.set_if_neq(Visibility::Hidden);
+                continue;
+            };
+            if let Some(old) = images.get_mut(&image.image) {
+                *old = texture;
+            } else {
+                image.image = images.add(texture);
+            }
+            cache.rendered = Some(key.clone());
+        }
+        visibility.set_if_neq(Visibility::Inherited);
     }
 }
 
