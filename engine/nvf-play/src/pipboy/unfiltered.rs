@@ -15,8 +15,8 @@ impl Default for Options{
 pub(super) fn register(app:&mut App){
     app.init_resource::<Options>();
     crate::settings::add_setting(app,crate::settings::Setting{
-        key:"unfiltered-pipboy-v1",group:"Unfiltered",label:"Pip-Boy navigation preview",
-        note:"Five native sections when hand-built Pip-Boy pages are active. XML and stock gameplay actions are preserved.",
+        key:"unfiltered-pipboy-v1",group:"Unfiltered",label:"Pip-Boy interface preview",
+        note:"Five native sections and STATUS overview on hand-built pages. XML and stock gameplay actions are preserved.",
         switches:"",
         get:|w|w.resource::<Options>().enabled,
         set:|w,on|w.resource_mut::<Options>().enabled=on,
@@ -55,6 +55,10 @@ impl Section{
          (tab!=pip.tabs[page.index()]).then_some(PipBoyInput::Tab(tab))]
     }
 }
+
+/// Marks the native body only when the existing preview/fallback gates allow it.
+#[derive(Component)]
+pub struct StatusOverview;
 
 #[derive(Component)]
 struct SectionButton(Section);
@@ -100,7 +104,7 @@ pub(super) fn draw(root:&mut ChildSpawnerCommands,c:&mut Ctx,page:Page,tab:usize
         root.spawn((crate::interface::at(x,y,width,height),SectionButton(section),Pickable::default()))
             .with_children(|b|{
                 c.boxed(b,Rect::new(0.0,0.0,width,height),ink,
-                    selected.then_some(ink.with_alpha(0.18)));
+                    selected.then_some(ink.with_alpha(0.38)));
                 c.text(b,font,section.name(),width/2.0,text_top,Align::Centre,
                     if selected{bright}else{crate::interface::pipboy_amber(frame::DIMMED)});
             }).observe(click);

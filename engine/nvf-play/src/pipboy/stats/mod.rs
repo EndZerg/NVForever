@@ -41,6 +41,7 @@
 
 pub mod model;
 pub mod read;
+mod overview;
 
 #[cfg(test)]
 mod input_tests;
@@ -261,11 +262,12 @@ pub struct StatsView {
     scroll_most: [Option<usize>; 5],
     /// How many of the status page's buttons the view that draws it has.
     status_pages: usize,
+    overview_top: usize,
 }
 
 impl Default for StatsView {
     fn default() -> StatsView {
-        StatsView { status: 0, selected: [0; 5], top: [0; 5], desc: 0, reputation: true, hover: None, limb: None, highlight: false, drawn_at: None, cycled: false, keep_limb: false, lens: [0; 5], desc_max: 0, rows_shown: [VISIBLE; 5], scroll_most: [None; 5], status_pages: 3 }
+        StatsView { status: 0, selected: [0; 5], top: [0; 5], desc: 0, reputation: true, hover: None, limb: None, highlight: false, drawn_at: None, cycled: false, keep_limb: false, lens: [0; 5], desc_max: 0, rows_shown: [VISIBLE; 5], scroll_most: [None; 5], status_pages: 3, overview_top: 0 }
     }
 }
 
@@ -416,6 +418,9 @@ pub struct Sources<'w> {
     script: Option<ResMut<'w, crate::script::ScriptState>>,
     play: Option<Res<'w, crate::PlayWorld>>,
     p2c1: Option<Res<'w, crate::codemod_p2c1::Phase2c1Bridge>>,
+    combat: Option<Res<'w, crate::combat::Combat>>,
+    location: Option<Res<'w, crate::Location>>,
+    player: Option<Res<'w, crate::player::Player>>,
 }
 
 #[derive(SystemParam)]
@@ -609,6 +614,13 @@ pub fn prepare(
     };
     let script = src.script.as_mut().map(|s| s.bypass_change_detection());
     let mut snap = read::snapshot(forms, src.sim.bypass_change_detection(), script);
+    if let Some(combat) = src.combat.as_deref() {
+        let script = src.script.as_mut().map(|s| s.bypass_change_detection());
+        snap.overview.dt = Some(crate::combat::shown_dt(combat, script, src.sim.bypass_change_detection(), FormId::PLAYER_REF));
+    }
+    if let (Some(world), Some(loc), Some(player)) = (src.play.as_deref(), src.location.as_deref(), src.player.as_deref()) {
+        snap.overview.place = super::data::read::place_name(world.lo, world.schema, world.index, loc.world, loc.interior, player.feet);
+    }
     if let Some(p2c1) = src.p2c1.as_deref() {
         for eff in p2c1.player_effect_lines() {
             let changes: Vec<model::Change> = eff
@@ -717,7 +729,7 @@ fn log_page(view: &StatsView, snap: &Snapshot, tab: usize, new: bool, mem: &mut 
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands,
-    bodies: Query<(Entity, &PageBody)>,
+    bodies: Query<(Entity, &PageBody, Option<&super::unfiltered::StatusOverview>)>,
     added: Query<(), Added<PageBody>>,
     view: Option<ResMut<StatsView>>,
     screen: Option<Res<PipBoyScreen>>,
@@ -726,7 +738,7 @@ pub fn draw(
     mut last: Local<Option<Snapshot>>,
 ) {
     let Some(mut view) = view else { return };
-    let Some((body, b)) = bodies.iter().find(|(_, b)| b.page == Page::Stats) else { return };
+    let Some((body, b, modern)) = bodies.iter().find(|(_, b, _)| b.page == Page::Stats) else { return };
     let Some(snap) = prepared.snap.as_ref() else { return };
     let tab = b.tab;
     let new = added.get(body).is_ok();
@@ -738,6 +750,10 @@ pub fn draw(
     v.drawn_at = screen.as_ref().and_then(|s| s.pointer);
     v.keep_limb = std::mem::take(&mut v.cycled);
     commands.entity(body).despawn_children().with_children(|p| {
+        if modern.is_some() && tab == 0 && v.status == 0 {
+            overview::draw(p, &mut c, v, snap);
+            return;
+        }
         let value = figures;
         let cards = [
             Card::new(LVL.0, LVL.1, built_in_label("sStatsLVLAbbrev"), snap.level.map_or("--".into(), |l| l.to_string())),

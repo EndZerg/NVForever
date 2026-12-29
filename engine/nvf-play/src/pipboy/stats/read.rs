@@ -311,6 +311,7 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
         return s;
     };
     s.game = true;
+    s.overview.date_time = sim.world.calendar().ok().map(|c| super::super::data::model::date_time_with(&c, rt.game.tweaks.pipboy_12_hour)).unwrap_or_default();
     crate::script::with_world(rt, sim, |rt| {
         let g = &mut rt.game;
         let p = FormId::PLAYER_REF;
@@ -335,6 +336,9 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
         };
         s.hp = whole(g, av::HEALTH);
         s.ap = whole(g, av::ACTION_POINTS);
+        s.overview.carry = g.world.encumbrance(p).ok().map(|e| (f64::from(e.weight), f64::from(e.capacity)));
+        s.overview.speed = value(g, av::SPEED_MULTIPLIER).map(|v| v.0);
+        s.overview.dr = value(g, av::DAMAGE_RESISTANCE).map(|v| v.0);
         s.xp = Some((g.player.xp, model::xp_for_level(level + 1.0, xp_base, xp_bump)));
         // The player's tweak: the way through this level as a percentage [design: docs/design/tweaks.md].
         if g.tweaks.stats_xp_percent {
@@ -416,6 +420,16 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
         }
         standings.sort_by(|a, b| a.name.cmp(&b.name));
         s.hide_reputation = g.tweaks.hide_empty_reputation && standings.is_empty();
+        s.overview.standings = standings.clone();
+        // Unlike the stock General list, the overview must also show neutral known reputation records.
+        for &rep in g.data.reputations.keys() {
+            if s.overview.standings.iter().any(|st| st.form == rep) { continue; }
+            let t = forms.text(rep.0).clone();
+            if t.name.trim().is_empty() { continue; }
+            let title = crate::reputation::title_shown(0, 0, |n| crate::reputation::string_setting(&sim.forms.settings, n));
+            s.overview.standings.push(Standing { form: rep, name: t.name, title, fame: 0.0, infamy: 0.0, icon: t.icon });
+        }
+        s.overview.standings.sort_by(|a, b| a.name.cmp(&b.name));
         s.standings = standings;
         // Read live runtime Karma* globals via g.world.global(id) [design: consistent
         // with Game::player_karma and crime::Settings::read].

@@ -692,15 +692,18 @@ pub fn draw(
             header(r, &mut c, page, lifted);
         }
         if !tiled {
-            hand_built_page(r, &mut c, page, tab);
+            hand_built_page(r, &mut c, page, tab, modern);
         }
     });
 }
 
 /// What a hand-built page has inside the shell: the tab line and the body its module fills.
-fn hand_built_page(r: &mut ChildSpawnerCommands, c: &mut Ctx, page: Page, tab: usize) {
+fn hand_built_page(r: &mut ChildSpawnerCommands, c: &mut Ctx, page: Page, tab: usize, modern: bool) {
     tab_line(r, c, page, tab);
-    r.spawn((at(0.0, 0.0, CANVAS.x, CANVAS.y), PageBody { page, tab }, Pickable::IGNORE));
+    let mut body = r.spawn((at(0.0, 0.0, CANVAS.x, CANVAS.y), PageBody { page, tab }, Pickable::IGNORE));
+    if modern && page == Page::Stats && tab == 0 {
+        body.insert(super::unfiltered::StatusOverview);
+    }
 }
 
 // ---- The screen menu's header (docs/design/screen-menu.md §3.1) ---------------------

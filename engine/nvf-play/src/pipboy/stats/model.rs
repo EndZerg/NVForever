@@ -202,12 +202,25 @@ impl Hints {
     }
 }
 
+/// Additional live values for the opt-in STATUS overview. Never used to change gameplay.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Overview {
+    pub carry: Option<(f64, f64)>,
+    pub speed: Option<f64>,
+    pub dr: Option<f64>,
+    pub dt: Option<f32>,
+    pub date_time: String,
+    pub place: String,
+    pub standings: Vec<Standing>,
+}
+
 /// Everything the page draws, compared frame to frame to know when to draw it again.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Snapshot {
     /// Whether the scripts' game is running (actor values, experience and perks come from
     /// it; without it the figures are "--").
     pub game: bool,
+    pub overview: Overview,
     pub level: Option<i64>,
     /// Current and maximum.
     pub hp: Option<(f64, f64)>,
