@@ -4,7 +4,7 @@ use super::{frame::{self,Align,Ctx},Page,PipBoy,PipBoyInput};
 use bevy::prelude::*;
 
 #[derive(Resource,Debug,Clone,Copy)]
-pub(super) struct Options {
+pub struct Options {
     pub(super) enabled:bool,
 }
 impl Default for Options{
