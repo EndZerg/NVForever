@@ -1695,32 +1695,42 @@ fn draw(
 #[allow(clippy::type_complexity)]
 fn suppress_stock_vitals(
     replacement: Res<unfiltered::Replacement>,
-    mut was_active: Local<bool>,
-    mut labels: Query<(&HudLabel, &mut Visibility), Without<PipRow>>,
-    mut rows: Query<(&PipRow, Option<&SharpPips>, &mut Visibility), Without<HudLabel>>,
+    mut owned: Local<std::collections::HashMap<Entity,Visibility>>,
+    mut labels: Query<(Entity,&HudLabel, &mut Visibility), Without<PipRow>>,
+    mut rows: Query<(Entity,&PipRow, Option<&SharpPips>, &mut Visibility), Without<HudLabel>>,
     mut holders: Query<&mut Visibility, (Without<PipRow>, Without<HudLabel>)>,
 ) {
-    let active = replacement.hp || replacement.ap;
-    if !active && !*was_active { return; }
-    *was_active = active;
-    let visible = |hide| if hide { Visibility::Hidden } else { Visibility::Inherited };
-    for (label, mut visibility) in &mut labels {
-        if label.text == hp() {
-            visibility.set_if_neq(visible(replacement.hp));
-        } else if label.text == ap() {
-            visibility.set_if_neq(visible(replacement.ap));
-        }
+    if !replacement.hp && !replacement.ap && owned.is_empty() {return;}
+    let mut previous=std::mem::take(&mut *owned);
+    let apply=|id:Entity, visibility:&mut Visibility, hide:bool,
+        previous:&mut std::collections::HashMap<Entity,Visibility>,
+        owned:&mut std::collections::HashMap<Entity,Visibility>|{
+        let mut saved=previous.remove(&id);
+        let next=handoff_visibility(*visibility,hide,&mut saved);
+        if *visibility!=next {*visibility=next;}
+        if let Some(saved)=saved {owned.insert(id,saved);}
+    };
+    for (id,label,mut visibility) in &mut labels {
+        if label.text==hp(){apply(id,&mut visibility,replacement.hp,&mut previous,&mut owned);}
+        else if label.text==ap(){apply(id,&mut visibility,replacement.ap,&mut previous,&mut owned);}
     }
-    for (row, holder, mut visibility) in &mut rows {
-        let hide = match row.bar {
-            Bar::Health => replacement.hp,
-            Bar::ActionPoints => replacement.ap,
-            Bar::Enemy => continue,
+    for (id,row,holder,mut visibility) in &mut rows {
+        let hide=match row.bar {
+            Bar::Health=>replacement.hp,
+            Bar::ActionPoints=>replacement.ap,
+            Bar::Enemy=>continue,
         };
-        visibility.set_if_neq(visible(hide));
-        if hide {
-            if let Some(mut visibility) = holder.and_then(|holder| holders.get_mut(holder.0).ok()) {
-                visibility.set_if_neq(Visibility::Hidden);
+        apply(id,&mut visibility,hide,&mut previous,&mut owned);
+        if let Some(holder)=holder {
+            if let Ok(mut visibility)=holders.get_mut(holder.0) {
+                // SharpOnly has already applied the current font mode. On
+                // release its own system owns visibility, not our old snapshot.
+                previous.remove(&holder.0);
+                if hide {
+                    if *visibility!=Visibility::Hidden{*visibility=Visibility::Hidden;}
+                    // Keep a token so a later off transition is processed.
+                    owned.insert(holder.0,Visibility::Hidden);
+                }
             }
         }
     }
