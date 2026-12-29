@@ -542,7 +542,7 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
     let forms = sim.forms;
     crate::script::with_world(rt, sim, |rt| {
         let data = rt.game.data;
-        let mut all = if open.modern.salvage_tab(){Vec::new()}else{listed(rt,open)};
+        let mut all = if open.modern.inventory_tab(){Vec::new()}else{listed(rt,open)};
         if open.modern.snapshot.active {
             all = all.into_iter().filter_map(|r| normalize_modern_recipe(r.into_owned()))
                 .filter(|r| unfiltered_workbench::ammo_mode(r,|id| data.sig(id)).is_none()
@@ -746,7 +746,7 @@ fn keys(
     }
     // Salvage owns its inventory actions and confirmation. Never allow the
     // normal recipe row/accept/touch service to interpret salvage selections.
-    if open.modern.salvage_tab() {
+    if open.modern.inventory_tab() {
         for token in normal_tokens {normal.discard(token);}
         if keys.any_just_pressed([KeyCode::KeyX,KeyCode::Escape,KeyCode::Tab])
             || buttons.iter().any(|(state,button)| *state==PointerState::Pressed && *button==RecipeButton::Exit) {
@@ -1857,7 +1857,7 @@ fn close(
         commands.entity(e).despawn();
     }
     if let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) {
-        if rt.game.improved_recipe_menu() && !open.modern.salvage_tab() {
+        if rt.game.improved_recipe_menu() && !open.modern.inventory_tab() {
             remember_improved_selection(rt, &mut sim, &open, &mut memory);
         }
         if rt.game.menu == Some(RECIPE_MENU) {
