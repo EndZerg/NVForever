@@ -373,6 +373,7 @@ pub(super) struct WeaponCache {
     mask: Option<Silhouette>,
     rendered: Option<WeaponRasterKey>,
     warp:perspective::WarpCache,
+    scaled:perspective::MaskScaleCache,
     recent:RecentMasks,
 }
 type WeaponIdentity=(FormId,u8);
@@ -458,6 +459,7 @@ pub(super) fn sync_weapon(
 
         cache.loaded = Some(loaded);
         cache.rendered = None;
+        cache.scaled=perspective::MaskScaleCache::default();
     }
     let ammo = ammo_string(&view, &vitals);
     let condition = view.weapon.condition.filter(|c| options.weapon_condition && c.is_finite())
@@ -465,7 +467,7 @@ pub(super) fn sync_weapon(
     let key = WeaponRasterKey { identity, ammo, condition, geo:raster_geometry(geo) };
     let replaces = replace_allowed(options.replace, xml_hud, true);
     if panels.is_empty() {
-        if let Some(texture) = perspective::weapon(key.ammo.as_deref(), key.condition, cache.mask.as_ref(), geo,&mut cache.warp) {
+        if let Some(texture) = perspective::weapon(key.ammo.as_deref(), key.condition, cache.mask.as_ref(), geo,&mut cache.warp,&mut cache.scaled) {
             commands.spawn((AmmoPanel, Name::new("Unfiltered projective weapon"),
                 weapon_node(geo, replaces), ImageNode::new(images.add(texture)),
                 Visibility::Hidden, Pickable::IGNORE));
@@ -477,7 +479,7 @@ pub(super) fn sync_weapon(
         let target = weapon_node(geo, replaces);
         if *node != target { *node = target; }
         if cache.rendered.as_ref() != Some(&key) || images.get(&image.image).is_none() {
-            let Some(texture) = perspective::weapon(key.ammo.as_deref(), key.condition, cache.mask.as_ref(), geo,&mut cache.warp) else {
+            let Some(texture) = perspective::weapon(key.ammo.as_deref(), key.condition, cache.mask.as_ref(), geo,&mut cache.warp,&mut cache.scaled) else {
                 visibility.set_if_neq(Visibility::Hidden);
                 continue;
             };
