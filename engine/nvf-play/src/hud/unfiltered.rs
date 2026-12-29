@@ -75,7 +75,7 @@ fn replace_allowed(requested: bool, tiles: bool, ready: bool) -> bool {
 /// Never compete with a selected XML HUD in replacement mode, and keep the
 /// experimental layout strictly singleplayer. Preview mode is deliberately additive.
 fn native_allowed(enabled:bool, replace:bool, xml:bool, coop:bool)->bool {
-    enabled && !coop && !(replace && xml)
+    enabled && !coop && (!replace || !xml)
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Node {
@@ -101,7 +101,7 @@ type RasterReading = (String, u16);
 pub(super) type VitalsKey = (Option<RasterReading>, Option<RasterReading>);
 
 fn raster_key(hp: Option<Reading>, ap: Option<Reading>) -> VitalsKey {
-    let value = |r: Reading| (r.label(), (468.0 * r.share()).round() as u16);
+    let value = |r: Reading| (r.label(), (f32::from(perspective::VITAL_BAR_WIDTH) * r.share()).round() as u16);
     (hp.map(value), ap.map(value))
 }
 
@@ -411,6 +411,7 @@ pub(super) fn sync_weapon(
             unfiltered_silhouettes::path(play.lo, identity.0, identity.1)
                 .and_then(|path| unfiltered_silhouettes::load(data, &path))
                 .or_else(|| unfiltered_silhouettes::model_mask(&play.0, data, identity.0, identity.1))
+                .and_then(Silhouette::trimmed)
         });
         cache.loaded = Some(loaded);
         cache.rendered = None;
