@@ -22,10 +22,22 @@ impl Tab {
     fn enabled(self) -> bool { matches!(self, Self::Weapons | Self::Ammo | Self::Gear) }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum AmmoMode { #[default] Manufacture, Breakdown }
+
+fn ammo_mode(recipe: &RecipeDef, sig: impl Fn(FormId) -> Option<[u8;4]>) -> Option<AmmoMode> {
+    let output_ammo = recipe.outputs.iter().any(|(id,n)| *n > 0 && sig(*id) == Some(*b"AMMO"));
+    if output_ammo { return Some(AmmoMode::Manufacture); }
+    let mut positive = recipe.ingredients.iter().filter(|(_,n)| *n > 0);
+    let input_ammo = positive.next().is_some_and(|(id,_)| sig(*id) == Some(*b"AMMO")) && positive.next().is_none();
+    (input_ammo && recipe.outputs.iter().any(|(_,n)| *n > 0)).then_some(AmmoMode::Breakdown)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Snapshot {
     pub(super) active: bool,
     tab: Option<Tab>,
+    ammo_mode: AmmoMode,
     query: String,
     editing: bool,
 }
@@ -41,7 +53,7 @@ impl Filter {
 
     /// The winning WMI1–3 records explicitly link these mods and weapons.
     /// No caliber/name-only inference is accepted as compatibility.
-    pub(super) fn rebuild(&mut self, forms: &FormStore) {
+    pub(super) fn rebuild(&mut self, forms: &FormStore, data: Option<&fnv_game::data::GameData>) {
         self.aliases.clear();
         if self.snapshot.query.is_empty() { return; }
         for (&id, base) in &forms.bases {
@@ -50,11 +62,25 @@ impl Filter {
             let Some(weapon) = item.weapon_traits.as_ref() else { continue; };
             let Some(form) = forms.get(id) else { continue; };
             let mut names: Vec<String> = form.name.iter().chain(form.edid.iter()).cloned().collect();
-            // NAM0 is either a real ammo form or a list. Only a verified direct AMMO
-            // reference contributes an alias; form-list expansion is a later task.
-            if let Some(ammo) = weapon.ammo.filter(|id| forms.sig(*id) == Some(*b"AMMO")) {
-                if let Some(ammo) = forms.get(ammo) {
-                    names.extend(ammo.name.iter().chain(ammo.edid.iter()).cloned());
+            // Use explicit NAM0 links and actual FLST members, never guessed caliber.
+            if let Some(ammo) = weapon.ammo {
+                let mut pending = vec![ammo];
+                let mut seen = std::collections::BTreeSet::new();
+                while let Some(ammo) = pending.pop() {
+                    if !seen.insert(ammo) { continue; }
+                    match forms.sig(ammo).as_ref() {
+                        Some(b"AMMO") => {
+                            if let Some(ammo_form) = forms.get(ammo) {
+                                let ammo_names: Vec<_> = ammo_form.name.iter().chain(ammo_form.edid.iter()).cloned().collect();
+                                names.extend(ammo_names);
+                                self.aliases.entry(ammo).or_default().extend(form.name.iter().chain(form.edid.iter()).cloned());
+                            }
+                        }
+                        Some(b"FLST") => if let Some(list) = data.and_then(|d| d.form_lists.get(&ammo)) {
+                            pending.extend(list.iter().copied());
+                        },
+                        _ => {}
+                    }
                 }
             }
             for modification in weapon.mods.iter().flatten() {
@@ -68,12 +94,15 @@ impl Filter {
     pub(super) fn matches(&self, recipe: &RecipeDef, forms: &FormStore) -> bool {
         if !self.snapshot.active { return true; }
         if let Some(tab) = self.snapshot.tab {
-            if !recipe.outputs.iter().any(|(id, _)| output_tab(forms.sig(*id)) == Some(tab)) { return false; }
+            if tab == Tab::Ammo {
+                if ammo_mode(recipe, |id| forms.sig(id)) != Some(self.snapshot.ammo_mode) { return false; }
+            } else if !recipe.outputs.iter().any(|(id, n)| *n > 0 && output_tab(forms.sig(*id)) == Some(tab)) { return false; }
         }
         let query = self.snapshot.query.trim();
         if query.is_empty() { return true; }
         let mut words = vec![recipe.name.clone()];
-        for (id, _) in &recipe.outputs {
+        let parts = if self.snapshot.tab == Some(Tab::Ammo) && self.snapshot.ammo_mode == AmmoMode::Breakdown { &recipe.ingredients } else { &recipe.outputs };
+        for (id, _) in parts {
             if let Some(form) = forms.get(*id) {
                 words.extend(form.name.iter().chain(form.edid.iter()).cloned());
             }
@@ -102,7 +131,7 @@ fn search_matches(query: &str, values: &[String]) -> bool {
 }
 
 #[derive(Component, Clone, Copy)]
-pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab) }
+pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab), AmmoMode(AmmoMode) }
 
 /// Search owns the physical input while focused, preventing W/A/S/E/Enter from
 /// navigating, crafting or closing the recipe menu while typing. The original
@@ -111,6 +140,7 @@ pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab) }
 pub(super) fn input(
     mut menu: ResMut<RecipeMenu>,
     sim: Res<crate::sim::SimState>,
+    script: Option<Res<crate::script::ScriptState>>,
     tiles: Option<Res<crate::tiles::vanilla::TileMenus>>,
     tiled: Option<Res<crate::tiles::recipe_menu::RecipeTiles>>,
     console: Option<Res<crate::console::Console>>,
@@ -161,7 +191,12 @@ pub(super) fn input(
                 filter.snapshot.editing = false;
                 open.filter = 0;
             }
-            ModernButton::Tab(_) => {}
+            ModernButton::Tab(_) => {},
+            ModernButton::AmmoMode(mode) => {
+                filter.snapshot.ammo_mode = mode;
+                filter.snapshot.editing = false;
+                open.filter = 0;
+            }
         }
     }
     if filter.snapshot.editing {
@@ -181,8 +216,8 @@ pub(super) fn input(
             }
         }
     }
-    if before.query != filter.snapshot.query || before.tab != filter.snapshot.tab || before_filter != open.filter {
-        filter.rebuild(sim.forms);
+    if before.query != filter.snapshot.query || before.tab != filter.snapshot.tab || before.ammo_mode != filter.snapshot.ammo_mode || before_filter != open.filter {
+        filter.rebuild(sim.forms, script.as_ref().and_then(|s| s.rt.as_ref().map(|rt| rt.game.data)));
         open.selected = 0;
         open.first = 0;
         open.pointer_pick = false;
@@ -300,7 +335,16 @@ pub(super) fn spawn(
                 let mut action = m.spawn((panel(910.0, 654.0, 222.0, 55.0), BorderColor::all(if row.ready { INK } else { TRACK }),
                     BackgroundColor(if row.ready { TRACK } else { Color::NONE })));
                 if row.ready { action.insert((Button, RecipeButton::Accept)); }
-                action.with_children(|b| text(b, &look.row, "Craft", 65.0, 12.0, if row.ready { INK } else { MUTED }));
+                let action_name = if v.modern.tab == Some(Tab::Ammo) && v.modern.ammo_mode == AmmoMode::Breakdown { "Breakdown" } else { "Craft" };
+                action.with_children(|b| text(b, &look.row, action_name, 12.0, 12.0, if row.ready { INK } else { MUTED }));
+            }
+            if v.modern.tab == Some(Tab::Ammo) {
+                for (i,(mode,name)) in [(AmmoMode::Manufacture,"Make"), (AmmoMode::Breakdown,"Breakdown")].into_iter().enumerate() {
+                    let chosen = v.modern.ammo_mode == mode;
+                    m.spawn((Button, ModernButton::AmmoMode(mode), panel(180.0 + i as f32 * 145.0, 665.0, 140.0, 44.0),
+                        BorderColor::all(if chosen { INK } else { TRACK }), BackgroundColor(if chosen { TRACK } else { Color::NONE })))
+                        .with_children(|p| text(p, &look.row, name, 5.0, 5.0, INK));
+                }
             }
             m.spawn((Button, RecipeButton::Exit, panel(24.0, 665.0, 150.0, 44.0), BorderColor::all(TRACK)))
                 .with_children(|b| text(b, &look.row, "Exit", 32.0, 5.0, INK));
@@ -321,6 +365,17 @@ mod tests {
         assert_eq!(output_tab(Some(*b"AMMO")), Some(Tab::Ammo));
         assert_eq!(output_tab(None), None);
         assert!(!Tab::Repair.enabled() && !Tab::Salvage.enabled());
+    }
+    #[test]
+    fn ammo_modes_use_actual_record_types() {
+        let ammo = FormId(1); let part = FormId(2);
+        let sig = |id| Some(if id == ammo { *b"AMMO" } else { *b"MISC" });
+        let mut recipe = RecipeDef { ingredients: vec![(part,1)], outputs: vec![(ammo,2)], ..Default::default() };
+        assert_eq!(ammo_mode(&recipe,sig),Some(AmmoMode::Manufacture));
+        std::mem::swap(&mut recipe.ingredients,&mut recipe.outputs);
+        assert_eq!(ammo_mode(&recipe,sig),Some(AmmoMode::Breakdown));
+        recipe.ingredients.push((part,1));
+        assert_eq!(ammo_mode(&recipe,sig),None);
     }
     #[test]
     fn quantity_totals_do_not_overflow() {
