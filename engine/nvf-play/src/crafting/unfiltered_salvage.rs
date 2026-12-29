@@ -389,6 +389,14 @@ pub fn preview_player(
     Ok(PlayerPreview { recovery:plan.recovery().clone(),requires_unique_confirmation:unique })
 }
 
+fn verify_confirmation(expected:&PlayerPreview,recovery:&Recovery,unique:bool,unique_confirmed:bool)->Result<(),Error> {
+    if unique && !unique_confirmed {return Err(Error::Confirmation);}
+    if expected.requires_unique_confirmation!=unique || &expected.recovery!=recovery {
+        return Err(Error::StaleInventory);
+    }
+    Ok(())
+}
+
 /// Rebuild and compare the complete recovery against the displayed preview.
 /// Restrict the first live slice to unambiguously supported, unscripted
 /// records; reject anything produced by a recipe until the whole cycle
@@ -401,10 +409,7 @@ pub(super) fn commit_player(
     repair:f32,expected:&PlayerPreview,unique_confirmed:bool,
 )->Result<Recovery,Error> {
     let (plan,unique)=player_candidate(play,&game.world,hotkeys,catalog,selections,repair)?;
-    if unique && !unique_confirmed {return Err(Error::Confirmation);}
-    if expected.requires_unique_confirmation!=unique || &expected.recovery!=plan.recovery() {
-        return Err(Error::StaleInventory);
-    }
+    verify_confirmation(expected,plan.recovery(),unique,unique_confirmed)?;
     let affected=selections.iter().map(|s|s.item)
         .chain(plan.recovery().materials.keys().copied())
         .chain(plan.recovery().attachments.keys().copied());
@@ -535,6 +540,17 @@ mod tests {
         assert!(Catalog::from_json(text).is_ok());
         assert!(Catalog::from_json(&text.replace("ScrapMetal","Unknown")).is_err());
         assert!(Catalog::from_json(&text.replace("local","name")).is_err());
+    }
+    #[test]
+    fn native_confirmation_checks_unique_and_exact_recovery() {
+        let recovery=Recovery {materials:BTreeMap::from([(FormId(2),3)]),attachments:BTreeMap::new()};
+        let expected=PlayerPreview {recovery:recovery.clone(),requires_unique_confirmation:true};
+        assert_eq!(verify_confirmation(&expected,&recovery,true,false),Err(Error::Confirmation));
+        assert_eq!(verify_confirmation(&expected,&recovery,true,true),Ok(()));
+        assert_eq!(verify_confirmation(&expected,&recovery,false,true),Err(Error::StaleInventory));
+        let mut changed=recovery.clone();
+        changed.materials.insert(FormId(2),4);
+        assert_eq!(verify_confirmation(&expected,&changed,true,true),Err(Error::StaleInventory));
     }
     #[test]
     fn named_junk_profiles_require_explicit_plugin_edid_and_material_keys() {
