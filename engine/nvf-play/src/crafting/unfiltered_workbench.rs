@@ -977,7 +977,9 @@ fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,
         let fits=lines.iter().all(|line|look.row.width(line)<=610.0);
         for (i,line) in lines.iter().skip(v.review_page*REVIEW_ROWS).take(REVIEW_ROWS).enumerate(){
             root.spawn(Node {overflow:Overflow::clip(),..at(508.0,235.0+i as f32*43.0,620.0,41.0)})
-                .with_children(|p|wrapped(p,&look.row,line,0.0,0.0,615.0,INK));
+                .with_children(|p| {
+                    wrapped(p, &look.row, line, 0.0, 0.0, 615.0, INK);
+                });
         }
         salvage_button(root,look,ModernButton::SalvageReview(-1),(508.0,600.0,90.0),"<");
         salvage_button(root,look,ModernButton::SalvageReview(1),(1040.0,600.0,90.0),">");
