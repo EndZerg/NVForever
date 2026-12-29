@@ -38,6 +38,29 @@ impl StableRecord {
         Some((id,record.header.sig))
     }
 }
+/// Explicit local authoring alternative: an exact origin plugin and EDID,
+/// resolved to a numeric stable identity from the actual loaded records.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedRecord { pub plugin:String, pub edid:String }
+impl NamedRecord {
+    fn stable(&self,lo:&fnv_esm::LoadOrder<'_>,forms:&fnv_sim::forms::FormStore,sig:[u8;4])->Option<StableRecord> {
+        if self.edid.trim().is_empty(){return None;}
+        let mut plugins=lo.plugins.iter().enumerate().filter(|(_,p)|p.name.eq_ignore_ascii_case(&self.plugin));
+        let (index,_)=plugins.next()?;
+        if index>=255 || plugins.next().is_some(){return None;}
+        let mut records=forms.bases.iter().filter(|(id,base)|id.plugin_index()==index as u8
+            && base.sig==sig && base.edid.as_deref().is_some_and(|edid|edid.eq_ignore_ascii_case(&self.edid)));
+        let (&id,_)=records.next()?;
+        if records.next().is_some(){return None;}
+        let record=StableRecord {plugin:self.plugin.clone(),local:id.0&0x00ff_ffff};
+        (record.resolve(lo)==Some((id,sig))).then_some(record)
+    }
+}
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedJunkProfile {pub item:NamedRecord,pub yields:BTreeMap<Material,u32>,pub unique:bool}
+
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSpec {
@@ -51,6 +74,10 @@ pub struct ProfileSpec {
 pub struct Catalog {
     pub materials: BTreeMap<Material,StableRecord>,
     pub profiles: Vec<ProfileSpec>,
+    #[serde(default)]
+    pub named_materials:BTreeMap<Material,NamedRecord>,
+    #[serde(default)]
+    pub named_junk:Vec<NamedJunkProfile>,
 }
 pub struct ResolvedCatalog {
     pub materials: BTreeMap<Material,FormId>,
@@ -67,10 +94,18 @@ impl Catalog {
 
     /// The local/MO2 VFS supplies the authored catalog. Keep game-derived
     /// IDs and assets in the user's installation, not the source repository.
-    pub fn load_local(play:&crate::PlayData,assets:&nvf_assets::GameData)->Result<ResolvedCatalog,Error> {
+    pub fn load_local(play:&crate::PlayData,assets:&nvf_assets::GameData,forms:&fnv_sim::forms::FormStore)->Result<ResolvedCatalog,Error> {
         let bytes=assets.read_at_most("unfiltered\\salvage-catalog.json",4*1024*1024,4*1024*1024)
             .ok_or(Error::MissingCatalog)?.map_err(|_|Error::InvalidMapping)?;
-        let catalog:Self=serde_json::from_slice(&bytes).map_err(|_|Error::InvalidMapping)?;
+        let mut catalog:Self=serde_json::from_slice(&bytes).map_err(|_|Error::InvalidMapping)?;
+        for (material,record) in std::mem::take(&mut catalog.named_materials) {
+            let stable=record.stable(play.lo,forms,*b"MISC").ok_or(Error::InvalidMapping)?;
+            if catalog.materials.insert(material,stable).is_some(){return Err(Error::InvalidMapping);}
+        }
+        for spec in std::mem::take(&mut catalog.named_junk) {
+            let item=spec.item.stable(play.lo,forms,*b"MISC").ok_or(Error::InvalidMapping)?;
+            catalog.profiles.push(ProfileSpec {item,yields:spec.yields,condition_scaled:false,unique:spec.unique});
+        }
         catalog.resolve(play.lo)
     }
 
@@ -78,6 +113,7 @@ impl Catalog {
     /// No default yields or invented plugin IDs. Currency/extras/quest/hotkey policy
     /// is still checked by the future live adapter, not inferred from record type.
     pub fn resolve(&self, lo: &fnv_esm::LoadOrder<'_>) -> Result<ResolvedCatalog,Error> {
+        if !self.named_materials.is_empty() || !self.named_junk.is_empty(){return Err(Error::InvalidMapping);}
         let mut materials = BTreeMap::new();
         let mut ids = BTreeSet::new();
         for (&key,source) in &self.materials {
@@ -499,6 +535,14 @@ mod tests {
         assert!(Catalog::from_json(text).is_ok());
         assert!(Catalog::from_json(&text.replace("ScrapMetal","Unknown")).is_err());
         assert!(Catalog::from_json(&text.replace("local","name")).is_err());
+    }
+    #[test]
+    fn named_junk_profiles_require_explicit_plugin_edid_and_material_keys() {
+        let text=r#"{"materials":{},"profiles":[],"named_materials":{"ScrapMetal":{"plugin":"Example.esp","edid":"MaterialA"}},"named_junk":[{"item":{"plugin":"Example.esp","edid":"JunkA"},"yields":{"ScrapMetal":2},"unique":false}]}"#;
+        let catalog=Catalog::from_json(text).unwrap();
+        assert_eq!(catalog.named_junk.len(),1);
+        assert!(Catalog::from_json(&text.replace("edid","name")).is_err());
+        assert!(Catalog::from_json(&text.replace("ScrapMetal","Unknown")).is_err());
     }
     #[test]
     fn no_recursive_materials_or_direct_profitable_cycle() {
