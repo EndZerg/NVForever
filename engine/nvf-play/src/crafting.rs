@@ -552,7 +552,15 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
         // The subcategories in the list, by name.
         // The player's tweak shows them in capitals [design: docs/design/tweaks.md].
         let caps = rt.game.tweaks.capitalize_recipe_categories;
-        let mut subs: Vec<(String, FormId)> = all.iter().filter_map(|r| r.subcategory).filter(|s| *s != open.category).map(|s| (data.recipe_categories.get(&s).map_or_else(String::new, |c| if caps { c.name.to_uppercase() } else { c.name.clone() }), s)).collect();
+        let ammo_families=open.modern.ammo_tab();
+        let mut subs: Vec<(String, FormId)> = if ammo_families {
+            all.iter().filter(|r|open.modern.matches(r.as_ref(),forms))
+                .filter_map(|r|open.modern.family(r,forms))
+                .map(|id|(open.modern.family_label(id,forms),id)).collect()
+        } else {
+            all.iter().filter_map(|r| r.subcategory).filter(|s| *s != open.category)
+                .map(|s| (data.recipe_categories.get(&s).map_or_else(String::new, |c| if caps { c.name.to_uppercase() } else { c.name.clone() }), s)).collect()
+        };
         subs.sort();
         subs.dedup();
         let filter = subs.get(open.filter.wrapping_sub(1)).map(|s| s.1);
@@ -560,7 +568,7 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
         let have = |rt: &mut crate::script::Runtime, item: FormId| rt.game.world.item_count(FormId::PLAYER_REF, item).unwrap_or(0) as i64;
         // The recipes that can be made now come first, each part by name (owner's
         // request 2026-10-26).
-        let mut listed: Vec<(&RecipeDef, bool)> = all.iter().filter(|r| filter.is_none_or(|f| r.subcategory == Some(f)) && open.modern.matches(r.as_ref(), forms)).map(|r| {
+        let mut listed: Vec<(&RecipeDef, bool)> = all.iter().filter(|r| filter.is_none_or(|f| if ammo_families {open.modern.family(r,forms)==Some(f)} else {r.subcategory==Some(f)}) && open.modern.matches(r.as_ref(), forms)).map(|r| {
             let ready = if open.modern.snapshot.active && unfiltered_workbench::ammo_mode(r,|id| data.sig(id)).is_some() {
                 max_make(rt,r,true)>0
             } else { lacks(rt,r).is_empty() };
@@ -592,6 +600,7 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
         let selected = open.selected.min(rows.len().saturating_sub(1));
         let subcategory = filter.map(|_| subs[open.filter - 1].0.clone());
         let title = match filter {
+            None if ammo_families => "All ammo families".into(),
             None => crate::pipboy::labels::built_in_label("sRecipes").to_uppercase(),
             Some(_) => subs[open.filter - 1].0.to_uppercase(),
         };
@@ -733,6 +742,17 @@ fn keys(
     let consumed = std::mem::take(&mut open.modern.consumed);
     if consumed || open.modern.editing() {
         for token in normal_tokens { normal.discard(token); }
+        return;
+    }
+    // Salvage owns its inventory actions and confirmation. Never allow the
+    // normal recipe row/accept/touch service to interpret salvage selections.
+    if open.modern.salvage_tab() {
+        for token in normal_tokens {normal.discard(token);}
+        if keys.any_just_pressed([KeyCode::KeyX,KeyCode::Escape,KeyCode::Tab])
+            || buttons.iter().any(|(state,button)| *state==PointerState::Pressed && *button==RecipeButton::Exit) {
+            sounds.write(UiSound {menu:UiMenu::Recipe,event:UiEvent::Back});
+            next.set(crate::repair::after_close(&rt.game));
+        }
         return;
     }
     // A world aid (`crate::pause::WorldAidClock`).
