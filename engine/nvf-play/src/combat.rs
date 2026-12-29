@@ -9340,6 +9340,7 @@ impl Combat {
     /// Throwables and weapons without a magazine have no capacity reading.
     pub(crate) fn unfiltered_magazine_capacity(&self) -> Option<u32> {
         self.equipped.flatten()?;
+        if self.self_ammo { return None; }
         self.cycle.as_ref().filter(|cy| !cy.no_ammo && cy.clip_size > 0).map(|cy| cy.clip_size)
     }
 
