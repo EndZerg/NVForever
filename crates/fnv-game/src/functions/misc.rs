@@ -508,7 +508,16 @@ pub fn show_recipe_menu(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, Stri
     if !g.data.recipe_categories.contains_key(&category) {
         return Err(format!("{category} is not a recipe category"));
     }
-    let station = ctx.subject().ok();
+    // The vanilla benches call PlayerRef.ShowRecipeMenu in their OnActivate block.
+    // Keep the activating object so station-specific features see the physical bench.
+    let caller = ctx.subject().ok();
+    let station = if caller == Some(FormId::PLAYER_REF) && ctx.action_ref == caller {
+        ctx.self_ref
+            .filter(|&id| g.world.peek(id).is_some_and(|state| g.data.sig(state.base) == Some(*b"ACTI")))
+            .or(caller)
+    } else {
+        caller
+    };
     g.recipe_requests.push(crate::crafting::RecipeRequest { station, category });
     // Sync the recipe menu category before `open_menu` fires `OnMenuOpen 1077` so
     // handlers calling `GetRecipeMenuCategory` see the opening category immediately,

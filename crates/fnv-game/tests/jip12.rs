@@ -40,6 +40,7 @@ const NPC_REF: u32 = 0x940;
 const GMST_F: u32 = 0x941;
 const GMST_S: u32 = 0x942;
 const RCCT: u32 = 0x948;
+const BENCH: u32 = 0x949;
 
 fn f32b(v: f32) -> Vec<u8> {
     v.to_le_bytes().to_vec()
@@ -92,6 +93,7 @@ fn plugin_bytes() -> Vec<u8> {
         top(b"MISC", &misc),
         top(b"IMAD", &imad),
         top(b"CLMT", &clmt),
+        top(b"ACTI", &edid(b"ACTI", BENCH, "TestBench", &[])),
         top(b"RCCT", &rcct),
         top(b"RCPE", &rcpe),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[room, room_children].concat()))),
@@ -438,6 +440,21 @@ fn quantity_and_text_input_menus() {
     assert_eq!(g.menu, None);
     g.tick();
     assert_eq!(s(&mut g, "SetFunctionValue (PlayerREF.AuxVarGetStr \"*t\")"), "Typed");
+}
+
+#[test]
+fn recipe_menu_uses_the_activated_bench_when_its_script_calls_on_player() {
+    let f = fixture();
+    let mut g = game(&f);
+    let player = FormId::PLAYER_REF;
+    let bench = g.world.place(FormId(BENCH), Some(FormId(EXT)), [0.0; 3], [0.0; 3], 1).unwrap();
+    let command = "PlayerRef.ShowRecipeMenu TestRecipeCategory";
+    g.run_source(command, RunCtx { self_ref: Some(bench), action_ref: Some(player), quest: None }).unwrap();
+    assert_eq!(g.recipe_requests.pop().unwrap().station, Some(bench));
+    g.close_menu();
+
+    g.run_source(command, RunCtx::default()).unwrap();
+    assert_eq!(g.recipe_requests.pop().unwrap().station, Some(player));
 }
 
 #[test]
