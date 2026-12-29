@@ -1735,6 +1735,7 @@ fn draw(
     glyphs: Res<crate::pad::PadGlyphs>,
     play: Option<Res<crate::PlayWorld>>,
     (mut forms, mut kit,mut painted_revision): DrawState,
+    mut pictures:Local<unfiltered_workbench::PictureCache>,
     // The tile writer's decision, and the prompt the sheet was last spawned with.
     (tiles, mut was_tiled): (Option<Res<crate::tiles::recipe_menu::RecipeTiles>>, Local<WasTiled>),
     (readability,mut previous_size):(Option<Res<crate::menu_readability::MenuReadability>>,Local<(f32,crate::vector_menu::DrawnFor)>),
@@ -1815,7 +1816,8 @@ fn draw(
     let words = crate::menu::look::quantity_words(Some(&rt.game));
     let guard = crate::menu::normal_services::Guard::Workbench {category:open.category,station:open.station,filter:open.filter,view:Box::new(v.clone())};
     if v.modern.active && unfiltered_workbench::supports_layout(&v, &look) {
-        unfiltered_workbench::spawn(&mut commands, &look, &v, guard, &words, kit, data.as_deref(), &mut images, bc, &glyphs);
+        let picture=pictures.picture(&v,play.as_ref().map(|p|&p.0),data.as_deref(),&mut images);
+        unfiltered_workbench::spawn(&mut commands, &look, &v, guard, &words, kit, data.as_deref(), &mut images, bc, &glyphs,picture.as_ref());
     } else {
         spawn(&mut commands, &look, (&v, guard), &words, kit, data.as_deref(), &mut images, bc, &glyphs);
     }
