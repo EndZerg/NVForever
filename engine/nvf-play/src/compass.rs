@@ -173,7 +173,7 @@ pub fn direction_of(x: f32) -> u8 {
 /// The visible distance either side of the heading point
 /// [observed: hud.md §14.5 for actor ticks and one place mark;
 /// hypothesis: the same for quest marks].
-const COMPASS_VISIBLE: f32 = 139.0;
+pub(crate) const COMPASS_VISIBLE: f32 = 139.0;
 
 /// Whether a mark at `x` from the heading point is in the visible band
 /// [observed: hud.md §14.5 for actor ticks and one place mark;
@@ -1131,8 +1131,7 @@ struct UnfilteredMarks {
 }
 
 fn unfiltered_mark_node(offset: f32, mark: Mark, height_bar: bool, rise: i8) -> Node {
-    let angle = (offset * 360.0 / STRIP.x).clamp(-90.0,90.0);
-    let x = angle / 90.0;
+    let x = (offset / COMPASS_VISIBLE).clamp(-1.0, 1.0);
     let actor = matches!(mark, Mark::Actor | Mark::Hostile | Mark::Companion);
     let y = 55.0 + 35.0*x*x + if actor { 0.0 } else { 23.0 };
     let width = if height_bar { 1.0 } else if actor { 1.1 } else { 3.8 };
