@@ -28,6 +28,7 @@ use bevy::input::InputSystems;
 use bevy::prelude::*;
 use bevy::ui::{CalculatedClip, ComputedUiTargetCamera, FocusPolicy, UiGlobalTransform, UiStack, UiSystems};
 use bevy::window::PrimaryWindow;
+use crate::tiles::input::{AidPointer, aid_pointer};
 
 /// The pointer state of a UI node (none, hovered, pressed); see the module notes for when
 /// each holds.
@@ -80,6 +81,44 @@ impl TouchUiCapture {
 impl Plugin for UiPointerPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PreUpdate, update_pointer_state.in_set(UiSystems::Focus).after(InputSystems));
+        if let Ok(value) = std::env::var("NVF_PLAY_TEST_NATIVE_POINTER") {
+            match crate::test_aid::timed(&value).and_then(|items| {
+                items.into_iter().map(|(at, step)| aid_pointer(step).map(|step| (at, step))).collect::<Result<Vec<_>, _>>()
+            }) {
+                Ok(mut steps) => {
+                    steps.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+                    app.insert_resource(NativePointerAid { steps, ..default() })
+                        .add_systems(PreUpdate, drive_native_pointer.before(update_pointer_state));
+                }
+                Err(error) => warn!("NVF_PLAY_TEST_NATIVE_POINTER: {error}"),
+            }
+        }
+    }
+}
+
+/// Timed seconds:x:y[:click] samples in primary-window physical pixels.
+/// The aid uses the actual menu hit test without taking focus or moving the desktop pointer.
+#[derive(Resource, Default)]
+struct NativePointerAid {
+    steps: Vec<(f32, AidPointer)>,
+    point: Option<Vec2>,
+    clicked: bool,
+    released: bool,
+}
+
+fn drive_native_pointer(time: crate::pause::AidTime, mut aid: ResMut<NativePointerAid>) {
+    aid.released = std::mem::take(&mut aid.clicked);
+    let Some(now) = time.world_secs() else { return; };
+    let due = aid.steps.partition_point(|(at, _)| *at <= now);
+    let aid = &mut *aid;
+    for (_, step) in aid.steps.drain(..due) {
+        match step {
+            AidPointer::At { x, y, click } => {
+                aid.point = Some(Vec2::new(x as f32, y as f32));
+                aid.clicked |= click;
+            }
+            AidPointer::Off => aid.point = None,
+        }
     }
 }
 
@@ -184,6 +223,7 @@ fn update_pointer_state(
     mut states: Query<(Entity, &mut PointerState)>,
     (pad_pointer, platform): (Option<Res<crate::pad::pointer::PadPointer>>, Option<Res<crate::pad::PlatformInputGate>>),
     touch_owner: Option<Res<TouchUiCapture>>,
+    native_aid: Option<Res<NativePointerAid>>,
 ) {
     if platform.as_ref().is_some_and(|g| !g.allows_actions()) {
         to_reset.clear(); places.clear();
@@ -197,8 +237,10 @@ fn update_pointer_state(
     let primary_window = primary_window.iter().next();
     let touch_allowed = |id| platform.as_ref().is_none_or(|g| g.allows_touch(id))
         && touch_owner.as_ref().is_none_or(|owner| owner.allows(id));
-    let released = mouse.just_released(MouseButton::Left) || touches.iter_just_released().any(|t| touch_allowed(t.id()));
-    let clicked = mouse.just_pressed(MouseButton::Left) || touches.iter_just_pressed().any(|t| touch_allowed(t.id()));
+    let released = mouse.just_released(MouseButton::Left) || touches.iter_just_released().any(|t| touch_allowed(t.id()))
+        || native_aid.as_ref().is_some_and(|aid| aid.released);
+    let clicked = mouse.just_pressed(MouseButton::Left) || touches.iter_just_pressed().any(|t| touch_allowed(t.id()))
+        || native_aid.as_ref().is_some_and(|aid| aid.clicked);
 
     // The pointer in each window camera's viewport, in physical pixels.
     let cursor: EntityHashMap<Vec2> = cameras
@@ -207,7 +249,8 @@ fn update_pointer_state(
             let Some(NormalizedRenderTarget::Window(window)) = target.normalize(primary_window) else {
                 return None;
             };
-            let window = windows.get(window.entity()).ok()?;
+            let window_entity = window.entity();
+            let window = windows.get(window_entity).ok()?;
             let origin = camera.physical_viewport_rect().map(|r| r.min.as_vec2()).unwrap_or_default();
             let mouse_position = window.physical_cursor_position().filter(|_| !sleeping);
             let touch_position = || touches.iter().chain(touches.iter_just_pressed())
@@ -219,7 +262,8 @@ fn update_pointer_state(
                 || mouse.just_pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left);
             let position = if mouse_active { mouse_position.or_else(touch_position) }
                 else { touch_position().or(mouse_position) };
-            position.map(|p| (entity, p - origin))
+            let test_position = native_aid.as_ref().filter(|_| Some(window_entity) == primary_window).and_then(|aid| aid.point);
+            test_position.or(position).map(|p| (entity, p - origin))
         })
         .collect();
 
@@ -317,6 +361,25 @@ mod tests {
         app.update();
         assert_eq!(*app.world().get::<PointerState>(button).unwrap(),PointerState::Pressed,"physical mouse still reaches the real UI focus consumer");
         assert!(app.world().resource::<ButtonInput<MouseButton>>().pressed(MouseButton::Left));
+    }
+
+    #[test]
+    fn unfiltered_native_pointer_reaches_the_actual_hit_test_without_an_os_cursor() {
+        let (mut app, window, button) = touch_scene();
+        app.insert_resource(NativePointerAid {
+            point: Some(Vec2::new(70.0, 45.0)),
+            clicked: true,
+            ..default()
+        });
+        app.update();
+        assert_eq!(*app.world().get::<PointerState>(button).unwrap(), Pressed);
+        assert!(app.world().get::<Window>(window).unwrap().cursor_position().is_none());
+
+        let mut aid = app.world_mut().resource_mut::<NativePointerAid>();
+        aid.clicked = false;
+        aid.released = true;
+        app.update();
+        assert_eq!(*app.world().get::<PointerState>(button).unwrap(), Hovered);
     }
 
     fn f(place: Place) -> Frame {
