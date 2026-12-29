@@ -4,13 +4,13 @@ use crate::settings::{self, Setting, Slider};
 use bevy::prelude::*;
 
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
-pub(super) struct Options {
+pub(crate) struct Options {
     pub vitals: bool,
     pub replace: bool,
     pub compass: bool,
     pub weapon: bool,
     pub workbench: bool,
-    pub geometry: Geometry,
+    pub(super) geometry: Geometry,
 }
 fn flag(name: &str) -> bool { std::env::var(name).as_deref() == Ok("1") }
 impl Default for Options {
