@@ -9331,6 +9331,11 @@ impl Combat {
         self.forms.armor_struck(&worn, fnv_combat::condition::Zone::Body).into_iter().map(|id| item_condition(sim, FormId::PLAYER_REF, id)).min_by(f32::total_cmp)
     }
 
+    /// Identity of the equipped instance's base weapon and active vanilla mod mask.
+    pub(crate) fn unfiltered_weapon_identity(&self) -> Option<(FormId, u8)> {
+        self.equipped.flatten().map(|id| (id, self.mods))
+    }
+
     /// Unfiltered HUD: actual live cycle capacity, not a weapon-record guess.
     /// Throwables and weapons without a magazine have no capacity reading.
     pub(crate) fn unfiltered_magazine_capacity(&self) -> Option<u32> {
