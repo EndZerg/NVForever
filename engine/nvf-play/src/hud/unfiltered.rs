@@ -57,7 +57,7 @@ impl Meter {
 
 }
 
-use crate::unfiltered_ui::{INK, hud_font_size};
+use crate::unfiltered_ui::hud_font_size;
 
 /// Explicit, default-off selective replacement. XML/tile HUD remains untouched.
 #[derive(Resource, Default)]
@@ -271,7 +271,7 @@ fn ammo_string(view: &HudView, vitals: &Vitals) -> Option<String> {
     Some(format!("{loaded}/{capacity} | {reserve}"))
 }
 
-fn spawn_compass(commands: &mut Commands, font: Handle<bevy::text::Font>, rail: Handle<Image>) {
+fn spawn_compass(commands: &mut Commands, font: Handle<bevy::text::Font>, rail: Handle<Image>,ink:Color) {
     commands.spawn((CompassPanel, Node { position_type: PositionType::Absolute,
         left: Val::Percent(50.0), margin: UiRect::left(Val::Vh(-38.0)),
         width: Val::Vh(76.0), top: Val::Vh(1.6),
@@ -280,13 +280,13 @@ fn spawn_compass(commands: &mut Commands, font: Handle<bevy::text::Font>, rail: 
             panel.spawn((CompassRail,rect(0.0, 0.0, 100.0, 126.0), ImageNode::new(rail), Pickable::IGNORE));
             for i in -5..=5 {
                 panel.spawn((BearingTick(i), rect(50.0, 20.0, 0.35, 14.0),
-                    BackgroundColor(INK), Pickable::IGNORE));
+                    BackgroundColor(ink), Pickable::IGNORE));
                 panel.spawn((BearingLabel(i), Text::new(""), TextFont { font: FontSource::Handle(font.clone()),
-                    font_size: FontSize::Px(14.0), ..default() }, TextColor(INK),
+                    font_size: FontSize::Px(14.0), ..default() }, TextColor(ink),
                     TextLayout::new(Justify::Center, LineBreak::NoWrap),
                     rect(46.0, 40.0, 8.0, 50.0), Pickable::IGNORE));
             }
-            panel.spawn((rect(49.8, 0.0, 0.4, 17.0), BackgroundColor(INK), Pickable::IGNORE));
+            panel.spawn((rect(49.8, 0.0, 0.4, 17.0), BackgroundColor(ink), Pickable::IGNORE));
             panel.spawn((crate::compass::UnfilteredMarkerLayer, rect(0.0, 0.0, 100.0, 100.0), Pickable::IGNORE));
         });
 }
@@ -315,7 +315,8 @@ pub(super) fn sync_secondary(
     let compass_shown = compass_on && view.shown && heading_valid && (!hidden.on || !hidden.compass);
     if compass_shown && compass.is_empty() {
         if let (Some(fonts), Some(images)) = (fonts.as_deref_mut(), images.as_deref_mut()) {
-            spawn_compass(&mut commands, crate::vector_font::ensure_font(fonts), images.add(perspective::compass_rail()));
+            spawn_compass(&mut commands,crate::vector_font::ensure_font(fonts),
+                images.add(perspective::compass_rail(options.geometry.ink)),options.hud_ink());
         }
     }
     let rail_ready=rails.single().is_ok_and(|rail|images.as_ref().is_some_and(|images|images.get(&rail.image).is_some()));
@@ -332,16 +333,19 @@ pub(super) fn sync_secondary(
     }
     if compass_shown && ready {
         for (tick, mut node) in &mut ticks {
-            let (offset, _) = bearing(view.heading, tick.0);
+            let (offset, direction) = bearing(view.heading, tick.0);
             let (x, y) = tick_position(offset);
             node.display = if offset.abs() <= compass_degrees() { Display::Flex } else { Display::None };
-            node.left = Val::Percent(x);
-            node.top = Val::Percent(y);
+            let width=if direction.is_empty(){0.23}else{0.35};
+            node.left=Val::Percent(x-width/2.0);
+            node.top=Val::Percent(y);
+            node.width=Val::Percent(width);
+            node.height=Val::Percent(if direction.is_empty(){8.0}else{14.0});
         }
         for (label, mut node, mut text, mut font) in &mut labels {
             let (offset, name) = bearing(view.heading, label.0);
             let (x, y) = tick_position(offset);
-            node.display = if offset.abs() <= compass_degrees() { Display::Flex } else { Display::None };
+            node.display = if !name.is_empty() && offset.abs()<=compass_degrees() {Display::Flex}else{Display::None};
             node.left = Val::Percent(x - 4.0);
             node.top = Val::Percent(y + 17.0);
             if **text != name { **text = name.to_owned(); }
