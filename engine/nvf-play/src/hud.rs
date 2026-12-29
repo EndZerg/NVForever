@@ -40,6 +40,8 @@ use fnv_game::actor_values::ACTION_POINTS;
 use fnv_game::detection::SneakState;
 use nvf_assets::GameData;
 
+mod unfiltered;
+
 // ---- the interface files' numbers [documented: hud.md §2, §3] -------------------------
 
 /// The two corner pieces (`HitPoints`, `ActionPoints`): width and height.
@@ -579,7 +581,12 @@ fn gather(
     kill_cam: Option<Res<crate::kill_cam::KillCam>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
     arm: Option<Res<crate::armwrestle_coop::ArmSeat>>,
+    mut vitals: Option<ResMut<unfiltered::Vitals>>,
 ) {
+    // Never carry a stale reading across a missing runtime or a load.
+    if let Some(v) = vitals.as_deref_mut() {
+        *v = unfiltered::Vitals::default();
+    }
     // [documented: GECK wiki DisablePlayerControls, the movement flag: "HUD is partially
     // disabled: Action Points, Health, Crosshair".]
     let held = locks.is_some_and(|l| l.movement);
@@ -679,7 +686,11 @@ fn gather(
             // healing gives back: not the Health formula alone, which a SetActorValue's base
             // or an ability's modifier leaves behind (#9002).
             let fallback = rt.game.max_health(FormId::PLAYER_REF) + temporary(&rt.game, fnv_game::actor_values::HEALTH);
-            let (health, max) = fnv_game::functions::health_and_whole(&mut rt.game, FormId::PLAYER_REF).unwrap_or((fallback, fallback));
+            let actual = fnv_game::functions::health_and_whole(&mut rt.game, FormId::PLAYER_REF);
+            if let Some(v) = vitals.as_deref_mut() {
+                v.hp = actual.as_ref().map(|&(health, max)| unfiltered::Reading::new(health as f64, max as f64)).unwrap_or(None);
+            }
+            let (health, max) = actual.unwrap_or((fallback, fallback));
             let health_share = if max > 0.0 { (health / max) as f32 } else { 0.0 };
             // Log tick changes even under the console [design: smoke hud-bars-partial].
             let n = lit(health_share, PIPS);
@@ -694,6 +705,9 @@ fn gather(
                     // VATS mode's marks hold their AP: the bar shows what is left after
                     // them (docs/design/vats-mode.md §8) [design].
                     let reserved = vats.as_ref().map_or(0.0, |v| v.reserved() as f64);
+                    if let Some(v) = vitals.as_deref_mut() {
+                        v.ap = unfiltered::Reading::new(whole - damage - reserved, whole);
+                    }
                     let share = if whole > 0.0 {
                         ((whole - damage - reserved) / whole).max(0.0)
                     } else {
@@ -736,11 +750,12 @@ pub struct HudPlugin;
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HudView>()
+            .init_resource::<unfiltered::Vitals>()
             .init_resource::<crate::interface::HudBuild>()
             .add_plugins((crate::hud_target::HudTargetPlugin, crate::hud_limbs::HudLimbsPlugin, crate::hud_needs::HudNeedsPlugin, crate::hud_breath::HudBreathPlugin, crate::grenade_indicator::GrenadeIndicatorPlugin, crate::heartbeat::HeartbeatPlugin, crate::marker_added::MarkerAddedPlugin))
             .init_resource::<HudHidden>()
             .init_resource::<crate::vector_hud::VectorPictures>()
-            .add_systems(Update, (gather, draw, sharp_strip, relabel, pips, texts, enemy_colours, place_name, armor_row).chain().in_set(HudSet).in_set(PlaySet::Ui))
+            .add_systems(Update, (gather, draw, sharp_strip, relabel, pips, texts, enemy_colours, place_name, armor_row, unfiltered::sync).chain().in_set(HudSet).in_set(PlaySet::Ui))
             // The decorations in vector while Sharp (`crate::vector_hud`): the HUD's, the
             // compass's, the experience and radiation meters'.
             .add_systems(PostUpdate, (crate::vector_hud::follow_decor, crate::vector_hud::follow_sharp_fills).before(bevy::ui::UiSystems::Layout))
