@@ -1,6 +1,6 @@
 //! Opt-in native Modern Workbench first slice: actual station recipes, verified
 //! WMI compatibility search, native input/quantity/transaction path.
-//! Salvage has a separate inventory view; Repair remains disabled.
+//! Salvage and Repair own separate exact-instance inventory views.
 use super::{at, recipe_window, spawn_prompt, text, wrapped, RecipeButton, RecipeLook, RecipeMenu, RecipeRoot, View};
 use crate::unfiltered_ui::{INK, PANEL, TRACK};
 use crate::ui_pointer::{Button, PointerState};
@@ -20,7 +20,7 @@ impl Tab {
         match self { Self::Weapons => "Weapons", Self::Ammo => "Ammo", Self::Gear => "Gear",
             Self::Repair => "Repair", Self::Salvage => "Salvage" }
     }
-    fn enabled(self) -> bool { matches!(self, Self::Weapons | Self::Ammo | Self::Gear | Self::Salvage) }
+    fn enabled(self) -> bool { true }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,6 +83,8 @@ pub(super) struct Snapshot {
     editing: bool,
     salvage:SalvageView,
     salvage_allowed:bool,
+    repair_allowed:bool,
+    repair:RepairView,
 }
 
 /// Explicit, locally authored list of standard-ammo recipes. No keyword/name
@@ -122,6 +124,8 @@ pub(super) struct Filter {
 impl Filter {
     pub(super) fn editing(&self) -> bool { self.snapshot.editing }
     pub(super) fn salvage_tab(&self)->bool { self.snapshot.active && self.snapshot.tab==Some(Tab::Salvage) }
+    pub(super) fn repair_tab(&self)->bool {self.snapshot.active && self.snapshot.tab==Some(Tab::Repair)}
+    pub(super) fn inventory_tab(&self)->bool {self.salvage_tab() || self.repair_tab()}
     pub(super) fn ammo_tab(&self)->bool { self.snapshot.active && self.snapshot.tab==Some(Tab::Ammo) }
 
     /// Exact ammo variant -> unique loaded weapon NAM0 family; ambiguous
@@ -204,7 +208,7 @@ impl Filter {
 
     pub(super) fn matches(&self, recipe: &RecipeDef, forms: &FormStore) -> bool {
         if !self.snapshot.active { return true; }
-        if self.salvage_tab() {return false;}
+        if self.inventory_tab() {return false;}
         if let Some(tab) = self.snapshot.tab {
             if tab == Tab::Ammo {
                 if ammo_mode(recipe, |id| forms.sig(id)) != Some(self.snapshot.ammo_mode) { return false; }
@@ -279,10 +283,129 @@ fn search_matches(query: &str, values: &[String]) -> bool {
 
 #[derive(Component, Clone, Copy)]
 pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab), AmmoMode(AmmoMode),
-    SalvageRow(usize), SalvagePage(i32), SalvageAmount(i32), SalvageMax, SalvageQueue, SalvageRemove, SalvageClear, SalvageArm, SalvageConfirm, SalvageCancel, SalvageReview(i32) }
+    SalvageRow(usize), SalvagePage(i32), SalvageAmount(i32), SalvageMax, SalvageQueue, SalvageRemove, SalvageClear, SalvageArm, SalvageConfirm, SalvageCancel, SalvageReview(i32), RepairTarget(usize), RepairDonor(usize), RepairPage(i32), RepairDonorPage(i32), RepairApply }
 
 const SALVAGE_PAGE:usize=7;
 const REVIEW_ROWS:usize=8;
+
+#[derive(Clone,Debug,Default,PartialEq)]
+struct RepairView {
+    rows:Vec<SalvageRow>,
+    target:Option<salvage::Selection>,
+    offer:Option<crate::pipboy::repair::Offer>,
+    donor:Option<crate::pipboy::repair::Part>,
+    skill:f32,
+    need:u32,
+    result:Option<f32>,
+    page:usize,
+    donor_page:usize,
+    message:String,
+}
+impl RepairView {
+    fn ready(&self)->bool {self.result.is_some() && self.skill>=self.need as f32}
+}
+fn safe_repair_record(game:&fnv_game::Game<'_>,id:FormId)->bool {
+    !id.is_dynamic() && !game.world.is_quest_item(id) && !game.world.effective_non_playable(id)
+        && game.world.item_override(id).is_none() && game.world.equip_lock(FormId::PLAYER_REF,id).is_none()
+        && game.data.script_of_base(id).is_none()
+        && game.world.forms.get(id).is_some_and(|b|b.script.is_none())
+        && game.world.resolve_item(id).is_some_and(|it|!it.cant_drop)
+}
+fn safe_repair_extra(extra:fnv_sim::inventory::Extra)->bool {
+    !extra.live && extra.owner.is_none() && extra.magazine.is_none_or(|n|n==0)
+        && extra.condition.is_none_or(f32::is_finite)
+}
+/// Consume a donor and change exactly one target on a private candidate.
+/// Never consume an ambiguous unit, an equipped donor or an installed mod.
+fn repair_candidate(inv:&fnv_sim::Inventory,target:salvage::Selection,donor:&crate::pipboy::repair::Part,to:f32)->Option<fnv_sim::Inventory> {
+    if !safe_repair_extra(target.extra) || !safe_repair_extra(donor.extra) || donor.extra.equipped
+        || donor.extra.mods!=0 || !to.is_finite() || to<=target.extra.condition_or_whole() || to>1.0 {return None;}
+    let mut after=inv.clone();
+    let removed=after.take_at(donor.item,1,fnv_sim::Pick::row(donor.extra.condition,donor.extra.mods));
+    if removed.as_slice()!=[(donor.extra,1)] {return None;}
+    after.set_condition_one(target.item,target.extra,to).then_some(after)
+}
+
+fn repair_view(previous:&RepairView,query:&str,game:&mut fnv_game::Game<'_>,hotkeys:&crate::hotkeys::Hotkeys,
+    combat:Option<&crate::combat::Combat>,action:Option<ModernButton>)->RepairView {
+    use crate::pipboy::repair as native;
+    use fnv_game::repair::{MergeSettings,SHOWN_FULL};
+    let mut target=previous.target;
+    let mut donor=previous.donor.clone();
+    let mut page=previous.page;
+    let mut donor_page=previous.donor_page;
+    match action {
+        Some(ModernButton::RepairTarget(index))=>{target=previous.rows.get(index).map(|r|r.selection);donor=None;donor_page=0;}
+        Some(ModernButton::RepairDonor(index))=>{donor=previous.offer.as_ref().and_then(|o|o.parts.get(index)).cloned();}
+        Some(ModernButton::RepairPage(by))=>page=page.saturating_add_signed(by as isize),
+        Some(ModernButton::RepairDonorPage(by))=>donor_page=donor_page.saturating_add_signed(by as isize),
+        _=>{}
+    }
+    let skill=fnv_game::functions::actor_value_capped(game,FormId::PLAYER_REF,fnv_game::actor_values::REPAIR) as f32;
+    let mut view=RepairView {skill,..Default::default()};
+    let Ok(inv)=game.world.inspect_inventory(FormId::PLAYER_REF) else {view.message="Inventory unavailable".into();return view;};
+    let groups:Vec<_>=inv.groups().collect();
+    for &(id,extra,count) in &groups {
+        if count<=0 || extra.condition_or_whole()>=SHOWN_FULL || !safe_repair_extra(extra) || !safe_repair_record(game,id) {continue;}
+        let Some(item)=game.world.resolve_item(id) else {continue;};
+        if !matches!(item.kind,fnv_sim::forms::ItemKind::Weapon|fnv_sim::forms::ItemKind::Armor) || item.health.is_none_or(|h|h<=0){continue;}
+        let name=crate::menu::model::display_name(&game.world,id);
+        if search_matches(query,std::slice::from_ref(&name)){
+            view.rows.push(SalvageRow {selection:salvage::Selection {item:id,extra,quantity:1},owned:count as u32,name,icon:item.icon.clone()});
+        }
+    }
+    view.rows.sort_by(|a,b|a.name.cmp(&b.name).then(a.selection.item.cmp(&b.selection.item)));
+    view.page=page.min(view.rows.len().saturating_sub(1)/SALVAGE_PAGE);
+    let Some(target)=target.filter(|s|view.rows.iter().any(|r|same_group(r.selection,*s))) else{return view;};
+    view.target=Some(target);
+    let list=game.player_repair_list(target.item,groups.iter().map(|g|g.0));
+    let Some(mut offer)=native::offer(&groups,&game.world,&list,target.item,fnv_sim::Pick::row(target.extra.condition,target.extra.mods),target.extra.equipped)
+        .filter(|o|o.extra==target.extra) else {view.message="Ambiguous target".into();return view;};
+    if game.tweaks.repair_kits_in_list {
+        offer=native::with_kits(offer,&groups,&game.world,&|id|game.is_weapon_repair_kit(id));
+    }
+    offer.parts.retain(|p|safe_repair_record(game,p.item) && safe_repair_extra(p.extra) && !p.extra.equipped && p.extra.mods==0
+        && !hotkeys.0.iter().flatten().any(|slot|slot.item==p.item.0));
+    // Keep native sort tweaks; no new material or skill economics.
+    if game.tweaks.repair_same_first || game.tweaks.repair_low_first {
+        offer.parts.sort_by(|a,b|{
+            let same=(game.tweaks.repair_same_first && a.item!=target.item).cmp(&(game.tweaks.repair_same_first && b.item!=target.item));
+            same.then_with(||if game.tweaks.repair_low_first {a.condition.total_cmp(&b.condition).then(a.name.cmp(&b.name))}
+                else {a.name.cmp(&b.name).then(b.condition.total_cmp(&a.condition))})
+        });
+    }
+    if game.tweaks.repair_needs_weapon_skill && game.world.forms.sig(target.item)==Some(*b"WEAP"){
+        let Some(weapon)=combat.and_then(|c|c.forms.weapons.get(&target.item)) else {view.message="Weapon skill requirement unavailable".into();return view;};
+        view.need=weapon.skill_req as u32;
+    }
+    view.donor_page=donor_page.min(offer.parts.len().saturating_sub(1)/5);
+    view.donor=donor.filter(|d|offer.parts.contains(d));
+    if let Some(part)=view.donor.as_ref(){
+        let settings=MergeSettings::from_settings(|n|game.world.forms.setting_f32(n));
+        let to=if part.kit {fnv_game::repair::kit_condition(offer.condition,skill)}
+            else {fnv_game::repair::merged_condition(&settings,offer.condition,part.condition,skill)};
+        if repair_candidate(inv,target,part,to).is_some(){view.result=Some(to);}
+    }
+    if offer.parts.is_empty(){view.message="No supported repair donor".into();}
+    view.offer=Some(offer);
+    if matches!(action,Some(ModernButton::RepairApply)) && previous.ready() && view.ready()
+        && previous.target==view.target && previous.offer==view.offer && previous.donor==view.donor
+        && previous.skill==view.skill && previous.need==view.need && previous.result==view.result {
+        if let Some(after)=view.donor.as_ref().zip(view.result).and_then(|(p,to)|repair_candidate(inv,target,p,to)){
+            if let Ok(live)=game.world.inventory_mut(FormId::PLAYER_REF){
+                *live=after;
+                game.world.prune_equip_locks(FormId::PLAYER_REF);
+                game.count_stat(fnv_game::misc_stats::ITEMS_REPAIRED,1.0);
+                let xp=game.tweaks.repair_xp;
+                if xp>0.0 {fnv_game::experience::award(game,fnv_game::experience::Source::Repair,xp);}
+                view.message="Repaired; select updated item".into();
+                view.target=None;view.offer=None;view.donor=None;view.result=None;
+                view.rows.clear();
+            }
+        }
+    }
+    view
+}
 
 fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::Runtime,
     sim:&mut crate::sim::SimState,hotkeys:&crate::hotkeys::Hotkeys,action:Option<ModernButton>) {
@@ -406,6 +529,7 @@ pub(super) fn input(
     options: Option<Res<crate::hud::unfiltered_settings::Options>>,
     (play,assets,hotkeys,coop):(Option<Res<crate::PlayWorld>>,Option<Res<GameData>>,Option<Res<crate::hotkeys::Hotkeys>>,Option<Res<crate::lobby::CoopSwitch>>),
     scroll:Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
+    combat:Option<Res<crate::combat::Combat>>,
 ) {
     let events: Vec<_> = match keyboard.as_deref() {
         Some(messages) => cursor.read(messages).collect(),
@@ -418,6 +542,9 @@ pub(super) fn input(
     let salvage_allowed=active && script.as_ref().and_then(|s|s.rt.as_ref()).is_some_and(|rt|
         counterpart_category(&rt.game.data.recipe_categories,open.category).is_some()
         && open.station.and_then(|id|sim.world.peek(id)).is_some_and(|state|rt.game.data.sig(state.base)==Some(*b"ACTI")));
+    let repair_allowed=salvage_allowed && script.as_ref().and_then(|s|s.rt.as_ref())
+        .and_then(|rt|rt.game.data.recipe_categories.get(&open.category))
+        .is_some_and(|c|c.name.eq_ignore_ascii_case("Workbench"));
     let filter = &mut open.modern;
     filter.consumed = false;
     if filter.snapshot.active != active {
@@ -444,6 +571,8 @@ pub(super) fn input(
     }
     let before = filter.snapshot.clone();
     filter.snapshot.salvage_allowed=salvage_allowed;
+    filter.snapshot.repair_allowed=repair_allowed;
+    if !repair_allowed && filter.repair_tab(){filter.snapshot.tab=None;}
     if !salvage_allowed && filter.salvage_tab(){
         filter.snapshot.tab=None;
         filter.armed=None;
@@ -467,7 +596,7 @@ pub(super) fn input(
                 filter.snapshot.editing = false;
                 open.filter = 0;
             }
-            ModernButton::Tab(tab) if tab.enabled() && (tab!=Tab::Salvage || salvage_allowed) => {
+            ModernButton::Tab(tab) if tab.enabled() && (tab!=Tab::Salvage || salvage_allowed) && (tab!=Tab::Repair || repair_allowed) => {
                 filter.snapshot.tab = if filter.snapshot.tab == Some(tab) { None } else { Some(tab) };
                 filter.snapshot.editing = false;
                 open.filter = 0;
@@ -478,7 +607,7 @@ pub(super) fn input(
                 filter.snapshot.editing = false;
                 open.filter = 0;
             }
-            action if filter.salvage_tab() && displayed=>{
+            action if filter.inventory_tab() && displayed=>{
                 salvage_action_count+=1;
                 salvage_action=Some(action);
                 filter.salvage_notice.clear();
@@ -514,6 +643,7 @@ pub(super) fn input(
         filter.salvage_notice.clear();
         let batch=if before.tab==filter.snapshot.tab {std::mem::take(&mut filter.snapshot.salvage.batch)}else{Vec::new()};
         filter.snapshot.salvage=SalvageView {batch,..Default::default()};
+        filter.snapshot.repair=RepairView::default();
     }
     if displayed && salvage_action_count==0 && filter.salvage_tab() && !filter.snapshot.editing {
         if let Some(by)=scroll.as_ref().map(|s|s.delta.y).filter(|y|y.is_finite() && *y!=0.0) {
@@ -531,6 +661,14 @@ pub(super) fn input(
         } else {
             filter.snapshot.salvage=SalvageView {message:"Native inventory context unavailable".into(),..Default::default()};
         }
+    }
+    if filter.repair_tab() {
+        if let (Some(hotkeys),Some(rt))=(hotkeys.as_ref(),script.as_mut().and_then(|s|s.rt.as_mut())) {
+            let previous=&filter.snapshot.repair;
+            let query=&filter.snapshot.query;
+            filter.snapshot.repair=crate::script::with_world(rt,&mut sim,|rt|
+                repair_view(previous,query,&mut rt.game,hotkeys,combat.as_deref(),salvage_action));
+        } else {filter.snapshot.repair=RepairView {message:"Native inventory context unavailable".into(),..Default::default()};}
     }
     if before != filter.snapshot || before_filter != open.filter { open.drawn = None; }
 }
@@ -557,7 +695,7 @@ fn tint(have: u32, need: u64) -> Color {
 /// All row/action IDs refer to the unchanged native View and normal-service guard.
 /// Oversized ingredient lists retain stock UI instead of clipping required data.
 pub(super) fn supports_layout(v: &View, look: &RecipeLook) -> bool {
-    if v.modern.tab==Some(Tab::Salvage){return true;}
+    if matches!(v.modern.tab,Some(Tab::Salvage|Tab::Repair)){return true;}
     let amount = v.quantity.map_or(1, |(amount, _)| amount.max(1) as u32);
     (v.modern.tab != Some(Tab::Ammo) || (v.modern_outputs.len() <= 4 && v.modern_outputs.iter().all(|(id,name,have,made)| look.row.width(name) <= 235.0
         && look.row.width(&output_line(v,*id,*have,*made,amount))<=235.0))) && v.ingredients.len() <= 7 && v.ingredients.iter().all(|(_, name, have, need)| {
@@ -584,6 +722,8 @@ impl PictureCache {
     pub(super) fn picture(&mut self,v:&View,play:Option<&crate::PlayData>,data:Option<&GameData>,images:&mut Assets<Image>)->Option<(Handle<Image>,f32)> {
         let identity=if v.modern.tab==Some(Tab::Salvage) {
             v.modern.salvage.selected.map(|s|(s.item,s.extra.mods))
+        }else if v.modern.tab==Some(Tab::Repair){
+            v.modern.repair.target.map(|s|(s.item,s.extra.mods))
         }else{v.modern_outputs.first().map(|r|(r.0,0))};
         if self.key!=identity {
             self.key=identity;
@@ -625,7 +765,7 @@ pub(super) fn spawn(
             for (i, tab) in Tab::ALL.into_iter().enumerate() {
                 let active = v.modern.tab == Some(tab);
                 let node = panel(24.0 + i as f32 * 222.0, 65.0, 216.0, 42.0);
-                let enabled=tab.enabled() && (tab!=Tab::Salvage || v.modern.salvage_allowed);
+                let enabled=tab.enabled() && (tab!=Tab::Salvage || v.modern.salvage_allowed) && (tab!=Tab::Repair || v.modern.repair_allowed);
                 let color = if enabled { INK } else { MUTED };
                 let mut entity = m.spawn((node, BorderColor::all(if active { INK } else { TRACK }),
                     BackgroundColor(if active { TRACK } else { Color::NONE })));
@@ -633,13 +773,19 @@ pub(super) fn spawn(
                 entity.with_children(|b| text(b, &look.row, tab.name(), 14.0, 5.0, color));
             }
             let query = if v.modern.query.is_empty() {
-                if v.modern.tab==Some(Tab::Salvage) {"Search inventory"} else {"Search recipes or weapons"}
+                if matches!(v.modern.tab,Some(Tab::Salvage|Tab::Repair)) {"Search inventory"} else {"Search recipes or weapons"}
             } else { &v.modern.query };
             m.spawn((Button, ModernButton::Search, Node { overflow: Overflow::clip(), ..panel(24.0, 124.0, 397.0, 43.0) },
                 BorderColor::all(if v.modern.editing { INK } else { TRACK }))).with_children(|b|
                     text(b, &look.row, query, 8.0, 4.0, INK));
             m.spawn((Button, ModernButton::Clear, panel(427.0, 124.0, 44.0, 43.0), BorderColor::all(TRACK)))
                 .with_children(|b| text(b, &look.row, "X", 12.0, 4.0, INK));
+            if v.modern.tab==Some(Tab::Repair) {
+                spawn_repair(m,look,&v.modern.repair,picture);
+                m.spawn((Button,RecipeButton::Exit,panel(24.0,665.0,150.0,44.0),BorderColor::all(TRACK)))
+                    .with_children(|b|text(b,&look.row,"Exit",32.0,5.0,INK));
+                return;
+            }
             if v.modern.tab==Some(Tab::Salvage) {
                 spawn_salvage(m,look,&v.modern.salvage,data,images,bc,picture);
                 m.spawn((Button,RecipeButton::Exit,panel(24.0,665.0,150.0,44.0),BorderColor::all(TRACK)))
@@ -744,6 +890,43 @@ fn salvage_button(root:&mut ChildSpawnerCommands,look:&RecipeLook,action:ModernB
         .with_children(|p|text(p,&look.row,label,7.0,4.0,INK));
 }
 
+fn spawn_repair(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&RepairView,picture:Option<&(Handle<Image>,f32)>) {
+    salvage_button(root,look,ModernButton::RepairPage(-1),(24.0,177.0,44.0),"<");
+    salvage_button(root,look,ModernButton::RepairPage(1),(427.0,177.0,44.0),">");
+    text(root,&look.row,&format!("Repair items {}/{}",v.page+1,v.rows.len().div_ceil(SALVAGE_PAGE).max(1)),80.0,182.0,INK);
+    for (i,row) in v.rows.iter().enumerate().skip(v.page*SALVAGE_PAGE).take(SALVAGE_PAGE){
+        let y=224.0+(i-v.page*SALVAGE_PAGE) as f32*58.0;
+        let active=v.target.is_some_and(|s|same_group(s,row.selection));
+        root.spawn((Button,ModernButton::RepairTarget(i),Node{overflow:Overflow::clip(),..panel(24.0,y,447.0,54.0)},
+            BorderColor::all(if active {INK}else{TRACK}),BackgroundColor(if active{TRACK}else{Color::NONE})))
+            .with_children(|p|{text(p,&look.row,&row.name,8.0,2.0,INK);
+                text(p,&look.row,&format!("CND {:.0}%",row.selection.extra.condition_or_whole()*100.0),8.0,25.0,MUTED);});
+    }
+    if let Some(offer)=v.offer.as_ref(){
+        wrapped(root,&look.title,&offer.name,508.0,126.0,620.0,INK);
+        draw_picture(root,picture,(780.0,170.0,340.0,110.0));
+        text(root,&look.row,&format!("Repair {:.0}/{}",v.skill,v.need),508.0,180.0,if v.skill>=v.need as f32{GOOD}else{BAD});
+        let condition=v.result.map_or_else(||format!("CND {:.0}%",offer.condition*100.0),
+            |to|format!("CND {:.0}% -> {:.0}%",offer.condition*100.0,to*100.0));
+        text(root,&look.row,&condition,508.0,220.0,INK);
+        salvage_button(root,look,ModernButton::RepairDonorPage(-1),(508.0,282.0,45.0),"<");
+        salvage_button(root,look,ModernButton::RepairDonorPage(1),(1080.0,282.0,45.0),">");
+        text(root,&look.row,&format!("Choose donor {}/{}",v.donor_page+1,offer.parts.len().div_ceil(5).max(1)),570.0,290.0,INK);
+        for (i,part) in offer.parts.iter().enumerate().skip(v.donor_page*5).take(5){
+            let label=format!("{}  ({:.0}%)",part.name,part.condition*100.0);
+            let active=v.donor.as_ref()==Some(part);
+            root.spawn((Button,ModernButton::RepairDonor(i),Node{overflow:Overflow::clip(),..panel(508.0,335.0+(i-v.donor_page*5) as f32*48.0,620.0,45.0)},
+                BorderColor::all(if active{INK}else{TRACK}),BackgroundColor(if active{TRACK}else{Color::NONE})))
+                .with_children(|p|text(p,&look.row,&label,8.0,5.0,INK));
+        }
+        if v.ready() && v.donor.as_ref().is_some_and(|p|look.row.width(&p.name)<=600.0){
+            text(root,&look.row,"Consumes one selected donor",508.0,610.0,BAD);
+            salvage_button(root,look,ModernButton::RepairApply,(880.0,665.0,250.0),"Repair");
+        }
+    }
+    if !v.message.is_empty(){wrapped(root,&look.row,&v.message,508.0,570.0,620.0,MUTED);}
+}
+
 fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,data:Option<&GameData>,images:&mut Assets<Image>,bc:bool,picture:Option<&(Handle<Image>,f32)>) {
     if v.armed {
         let lines=v.review_lines();
@@ -832,7 +1015,7 @@ mod tests {
         assert_eq!(output_tab(Some(*b"IMOD")), Some(Tab::Weapons));
         assert_eq!(output_tab(Some(*b"AMMO")), Some(Tab::Ammo));
         assert_eq!(output_tab(None), None);
-        assert!(!Tab::Repair.enabled() && Tab::Salvage.enabled());
+        assert!(Tab::Repair.enabled() && Tab::Salvage.enabled());
     }
     #[test]
     fn ammo_modes_use_actual_record_types() {
@@ -859,6 +1042,24 @@ mod tests {
         assert_eq!(filter.apply_skill(changed).skill,recipe.skill);
         filter.snapshot.active=false;
         assert_eq!(filter.apply_skill(recipe.clone()).skill,recipe.skill);
+    }
+    #[test]
+    fn repair_candidate_consumes_exact_donor_without_partial_loss() {
+        use fnv_sim::inventory::Extra;
+        let target=salvage::Selection{item:FormId(1),extra:Extra{condition:Some(0.3),..Default::default()},quantity:1};
+        let part=crate::pipboy::repair::Part{item:FormId(2),extra:Extra{condition:Some(0.4),..Default::default()},name:"Donor".into(),condition:0.4,kit:false};
+        let mut inv=fnv_sim::Inventory::default();
+        inv.add_extra(target.item,1,target.extra);
+        inv.add_extra(part.item,1,part.extra);
+        let before=inv.clone();
+        let after=repair_candidate(&inv,target,&part,0.6).unwrap();
+        assert_eq!(inv,before);
+        assert_eq!(after.count(part.item),0);
+        assert_eq!(after.count(target.item),1);
+        assert!(after.groups().any(|(id,e,_)|id==target.item && e.condition==Some(0.6)));
+        assert!(repair_candidate(&inv,target,&part,0.2).is_none());
+        let modded=crate::pipboy::repair::Part{extra:Extra{mods:1,..part.extra},..part};
+        assert!(repair_candidate(&inv,target,&modded,0.6).is_none());
     }
     #[test]
     fn salvage_review_has_no_fixed_batch_or_recovery_row_cap() {
