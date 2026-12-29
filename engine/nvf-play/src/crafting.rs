@@ -465,9 +465,9 @@ fn normalize_modern_recipe(mut recipe: RecipeDef) -> Option<RecipeDef> {
     Some(recipe)
 }
 
-fn selected_recipe(data: &fnv_game::data::GameData, id: FormId, modern: bool) -> Option<RecipeDef> {
+fn selected_recipe(data: &fnv_game::data::GameData, id: FormId, modern: &unfiltered_workbench::Filter) -> Option<RecipeDef> {
     let recipe = data.recipe(id)?;
-    if modern { normalize_modern_recipe(recipe) } else { Some(recipe) }
+    if modern.snapshot.active { normalize_modern_recipe(recipe).map(|r|modern.apply_skill(r)) } else { Some(recipe) }
 }
 
 /// God mode with the Free Crafting tweak: recipes need nothing.
@@ -522,7 +522,7 @@ pub(crate) fn refresh_open(rt: &mut crate::script::Runtime, sim: &mut SimState, 
         let now_recipe = v.rows.get(open.selected).map(|r| r.recipe);
         let max_make = now_recipe
             .filter(|&id| keep.is_none() || Some(id) == keep)
-            .and_then(|id| selected_recipe(rt.game.data,id,open.modern.snapshot.active))
+            .and_then(|id| selected_recipe(rt.game.data,id,&open.modern))
             .map(|r| {
                 if free_crafting(rt) && !open.modern.snapshot.active { u32::MAX }
                 else { crate::script::with_world(rt,sim,|rt| max_make(rt,&r,open.modern.snapshot.active)) }
@@ -547,7 +547,7 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
             all = all.into_iter().filter_map(|r| normalize_modern_recipe(r.into_owned()))
                 .filter(|r| unfiltered_workbench::ammo_mode(r,|id| data.sig(id)).is_none()
                     || unfiltered_workbench::supported_ammo(r,|id| data.sig(id)))
-                .map(std::borrow::Cow::Owned).collect();
+                .map(|r|std::borrow::Cow::Owned(open.modern.apply_skill(r))).collect();
         }
         // The subcategories in the list, by name.
         // The player's tweak shows them in capitals [design: docs/design/tweaks.md].
@@ -817,7 +817,7 @@ fn keys(
         if keys.any_just_pressed(qty_accept.iter().copied()) || make || act("accept") {
             open.quantity = None;
             let chosen = v.rows.get(open.selected.min(v.rows.len().saturating_sub(1))).map(|r| r.recipe);
-            if let Some(recipe) = chosen.and_then(|f| selected_recipe(rt.game.data,f,open.modern.snapshot.active)) {
+            if let Some(recipe) = chosen.and_then(|f| selected_recipe(rt.game.data,f,&open.modern)) {
                 crate::script::with_world(rt, &mut sim, |rt| {
                     dispatch_quantity_ok_click(&mut rt.game, open.category, recipe.form, to, most);
                 });
@@ -924,7 +924,7 @@ fn keys(
     };
     if keys.any_just_pressed(accept_keys.iter().copied()) || clicked == Some(RecipeButton::Accept) || act("accept") {
         let chosen = v.rows.get(open.selected.min(n.saturating_sub(1))).map(|r| r.recipe);
-        let Some(recipe) = chosen.and_then(|f| selected_recipe(rt.game.data,f,open.modern.snapshot.active)) else { return };
+        let Some(recipe) = chosen.and_then(|f| selected_recipe(rt.game.data,f,&open.modern)) else { return };
         // Any can be made: how many? (module notes)
         let most = crate::script::with_world(rt,&mut sim,|rt| max_make(rt,&recipe,open.modern.snapshot.active));
         if open.modern.snapshot.active && most == 0 && !free_crafting(rt) {
@@ -1107,7 +1107,7 @@ fn make_recipe(
             // Revalidate the actual station, current recipe and conditions, not
             // merely the ID of an older rendered row.
             if !listed(rt,open).into_iter().any(|r| r.form==recipe.form
-                && normalize_modern_recipe(r.into_owned()).as_ref()==Some(recipe)) {
+                && normalize_modern_recipe(r.into_owned()).map(|r|open.modern.apply_skill(r)).as_ref()==Some(recipe)) {
                 return Err("Recipe changed or conditions failed".to_owned());
             }
             if unfiltered_workbench::ammo_mode(recipe,|id| rt.game.data.sig(id)).is_some() {
@@ -1682,7 +1682,7 @@ fn spawn_prompt(root: &mut ChildSpawnerCommands, (amount, most): (i32, i32), wor
 /// [`view`] with the selected output's effects (`forms`: where they are read from).
 pub(crate) fn view_with_effects(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &Open, forms: Option<&mut EffectForms>) -> View {
     let mut v = view(rt, sim, open);
-    let output = v.rows.get(v.selected).and_then(|r| selected_recipe(rt.game.data,r.recipe,open.modern.snapshot.active)).and_then(|r| r.outputs.first().copied()).map(|o| o.0);
+    let output = v.rows.get(v.selected).and_then(|r| selected_recipe(rt.game.data,r.recipe,&open.modern)).and_then(|r| r.outputs.first().copied()).map(|o| o.0);
     v.effects = output.zip(forms).and_then(|(o, f)| effects_of(sim, f, o));
     v
 }
