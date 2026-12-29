@@ -60,10 +60,7 @@ struct ValueText(Meter);
 #[derive(Component)]
 struct Row(Meter);
 
-// Shared visual tokens for the native HUD. Working values, not a final screenshot match.
-const INK: Color = Color::srgb(0.79, 0.61, 0.32);
-const TRACK: Color = Color::srgba(0.79, 0.61, 0.32, 0.19);
-const PANEL: Color = Color::srgba(0.035, 0.03, 0.022, 0.54);
+use crate::unfiltered_ui::{INK, TRACK, PANEL, hud_font_size};
 
 fn inward() -> UiTransform {
     // All descendants inherit this same affine transform, including glyphs.
@@ -148,7 +145,7 @@ pub(super) fn sync(
         if **text != label { **text = label; }
     }
     if let Ok(window) = windows.single() {
-        let size = (16.0 * window.height() / 1080.0).max(8.0);
+        let size = hud_font_size(window.height());
         for mut font in &mut sizes {
             if font.font_size != size { font.font_size = size; }
         }
