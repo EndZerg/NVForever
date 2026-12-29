@@ -257,6 +257,35 @@ pub(super) fn vitals(hp: Option<super::unfiltered::Reading>, ap: Option<super::u
     }
     Some(canvas.image(geo, false,warp))
 }
+/// Sample the coverage of the actual mask. When reduced, average the source
+/// pixel area rather than skipping narrow sights or attachment geometry.
+/// When enlarged, use linear interpolation at pixel centres.
+fn mask_coverage(mask:&Silhouette,x:usize,y:usize,w:usize,h:usize)->u8 {
+    if w>=mask.width && h>=mask.height {
+        let sx=((x as f32+0.5)*mask.width as f32/w as f32-0.5).clamp(0.0,(mask.width-1) as f32);
+        let sy=((y as f32+0.5)*mask.height as f32/h as f32-0.5).clamp(0.0,(mask.height-1) as f32);
+        let x0=sx.floor() as usize;let y0=sy.floor() as usize;
+        let x1=(x0+1).min(mask.width-1);let y1=(y0+1).min(mask.height-1);
+        let sample=|x,y|f32::from(mask.alpha[y*mask.width+x]);
+        let a=sample(x0,y0)*(1.0-sx.fract())+sample(x1,y0)*sx.fract();
+        let b=sample(x0,y1)*(1.0-sx.fract())+sample(x1,y1)*sx.fract();
+        return (a*(1.0-sy.fract())+b*sy.fract()).round() as u8;
+    }
+    let left=x as f64*mask.width as f64/w as f64;
+    let right=(x+1) as f64*mask.width as f64/w as f64;
+    let top=y as f64*mask.height as f64/h as f64;
+    let bottom=(y+1) as f64*mask.height as f64/h as f64;
+    let mut sum=0.0;
+    for sy in top.floor() as usize..(bottom.ceil() as usize).min(mask.height){
+        let wy=(bottom.min((sy+1) as f64)-top.max(sy as f64)).max(0.0);
+        for sx in left.floor() as usize..(right.ceil() as usize).min(mask.width){
+            let wx=(right.min((sx+1) as f64)-left.max(sx as f64)).max(0.0);
+            sum+=f64::from(mask.alpha[sy*mask.width+sx])*wx*wy;
+        }
+    }
+    (sum/((right-left)*(bottom-top))).round() as u8
+}
+
 /// Draw an actual weapon-specific alpha mask when supplied, never reverse the
 /// weapon image or glyphs. Missing art uses an explicitly generic equipment symbol.
 pub(super) fn weapon(ammo: Option<&str>, condition: Option<u16>, mask: Option<&Silhouette>, geo: Geometry,warp:&mut WarpCache) -> Option<Image> {
@@ -271,7 +300,7 @@ pub(super) fn weapon(ammo: Option<&str>, condition: Option<u16>, mask: Option<&S
         let y = 8 + (room_h as usize - height) / 2;
         for dy in 0..height {
             for dx in 0..width {
-                let alpha = mask.alpha[(dy * mask.height / height) * mask.width + dx * mask.width / width];
+                let alpha=mask_coverage(mask,dx,dy,width,height);
                 canvas.pixel((x + dx) as i32, (y + dy) as i32, geo.ink, alpha);
             }
         }
@@ -315,6 +344,16 @@ mod tests {
         let (u,v) = g.inverse(0.3, 0.4, false);
         let (ru,rv) = g.inverse(0.7, 0.4, true);
         assert!((u + ru - 1.0).abs() < 1e-5 && (v-rv).abs() < 1e-5);
+    }
+    #[test]
+    fn silhouette_resampling_preserves_thin_coverage_and_original_edges() {
+        let mask=Silhouette{width:4,height:1,alpha:vec![0,255,0,0]};
+        assert_eq!(mask_coverage(&mask,0,0,1,1),64);
+        assert_eq!(mask_coverage(&mask,0,0,2,1),128);
+        assert_eq!(mask_coverage(&mask,1,0,2,1),0);
+        assert_eq!(mask_coverage(&mask,1,0,4,1),255);
+        assert_eq!(mask_coverage(&mask,0,0,8,2),0);
+        assert_eq!(mask_coverage(&mask,7,1,8,2),0);
     }
     #[test]
     fn color_validation_and_weapon_mask() {
