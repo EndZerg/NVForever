@@ -43,6 +43,7 @@ use nvf_assets::GameData;
 mod unfiltered;
 mod unfiltered_perspective;
 mod unfiltered_silhouettes;
+pub(crate) mod unfiltered_settings;
 
 // ---- the interface files' numbers [documented: hud.md §2, §3] -------------------------
 
@@ -755,6 +756,7 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
+        unfiltered_settings::register(app);
         app.init_resource::<HudView>()
             .init_resource::<unfiltered::Vitals>()
             .init_resource::<unfiltered::Replacement>()
