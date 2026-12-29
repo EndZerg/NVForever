@@ -28,6 +28,13 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    pub(crate) fn hud_ink(&self)->Color {
+        let [r,g,b]=self.geometry.ink;
+        Color::srgb(f32::from(r)/255.0,f32::from(g)/255.0,f32::from(b)/255.0)
+    }
+}
+
 fn fraction(v: f32, low: f32, high: f32) -> f32 {
     ((v-low)/(high-low)).clamp(0.0, 1.0)
 }
