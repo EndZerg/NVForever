@@ -542,7 +542,7 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
     let forms = sim.forms;
     crate::script::with_world(rt, sim, |rt| {
         let data = rt.game.data;
-        let mut all = listed(rt, open);
+        let mut all = if open.modern.salvage_tab(){Vec::new()}else{listed(rt,open)};
         if open.modern.snapshot.active {
             all = all.into_iter().filter_map(|r| normalize_modern_recipe(r.into_owned()))
                 .filter(|r| unfiltered_workbench::ammo_mode(r,|id| data.sig(id)).is_none()
@@ -1855,7 +1855,7 @@ fn close(
         commands.entity(e).despawn();
     }
     if let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) {
-        if rt.game.improved_recipe_menu() {
+        if rt.game.improved_recipe_menu() && !open.modern.salvage_tab() {
             remember_improved_selection(rt, &mut sim, &open, &mut memory);
         }
         if rt.game.menu == Some(RECIPE_MENU) {
