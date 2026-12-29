@@ -42,7 +42,7 @@ pub(super) struct Vitals {
 }
 
 #[derive(Component)]
-struct Panel;
+pub(super) struct Panel;
 #[derive(Component, Clone, Copy)]
 enum Meter { Hp, Ap }
 
@@ -186,13 +186,13 @@ mod tests {
 }
 
 #[derive(Component)]
-struct CompassPanel;
+pub(super) struct CompassPanel;
 #[derive(Component)]
-struct BearingTick(i32);
+pub(super) struct BearingTick(i32);
 #[derive(Component)]
-struct BearingLabel(i32);
+pub(super) struct BearingLabel(i32);
 #[derive(Component)]
-struct AmmoPanel;
+pub(super) struct AmmoPanel;
 
 fn enabled_flag(name: &str) -> bool {
     std::env::var(name).as_deref() == Ok("1")
@@ -285,7 +285,7 @@ pub(super) fn sync_secondary(
 }
 
 #[derive(Default)]
-struct WeaponCache {
+pub(super) struct WeaponCache {
     loaded: Option<((FormId, u8), bool)>,
     mask: Option<Silhouette>,
     rendered: Option<((FormId, u8), Option<String>)>,
