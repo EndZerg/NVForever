@@ -30,7 +30,7 @@ pub(super) struct Geometry {
 }
 impl Default for Geometry {
     fn default() -> Self {
-        Self { depth: 0.18, lift: 0.09, opacity: 0.54, scale: 1.0, inset: 4.5, bottom: 5.0, ink: AMBER }
+        Self { depth: 0.18, lift: 0.09, opacity: 0.54, scale: 1.0, inset: 4.5, bottom: 16.0, ink: AMBER }
     }
 }
 fn number(name: &str, fallback: f32, min: f32, max: f32) -> f32 {
