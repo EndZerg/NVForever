@@ -42,7 +42,7 @@ fn decode(bytes: &[u8]) -> Option<Silhouette> {
     let rgba = fnv_dds::to_rgba8(dds.format, top)
         .or_else(|| fnv_dds::decode_blocks(dds.format, w, h, top))?;
     if rgba.len() != w as usize * h as usize * 4 { return None; }
-    let alpha: Vec<u8> = rgba.chunks_exact(4).map(|p| p[3]).collect();
+    let alpha: Vec<u8> = rgba.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
     if !alpha.contains(&0) || !alpha.iter().any(|&a| a > 0) { return None; }
     Some(Silhouette { width: w as usize, height: h as usize, alpha })
 }
