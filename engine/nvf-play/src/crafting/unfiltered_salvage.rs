@@ -1,0 +1,211 @@
+//! Universal Salvage: inventory-only transactional candidate. No World mutation.
+//! A caller must supply verified winning-record mappings and fresh quest/hotkey
+//! protection checks; until a World transaction adapter exists this is not live crafting.
+use fnv_sim::{FormId, inventory::{Extra, Inventory, Pick}};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Material {
+    ScrapMetal, ScrapElectronics, ScrapPolymer, Wood, Rubber, Cloth, Leather,
+    Glass, Adhesive, DuctTape, MechanicalParts, Springs, Fasteners, PrecisionParts,
+    ArmorPlates, Lubricant, ElectronicComponents, CircuitBoards, OpticalGlass,
+    OpticalComponents, EnergyComponents, AdvancedAlloys, Ceramic, Graphite, Paper,
+}
+impl Material {
+    pub const ALL: [Self; 25] = [
+        Self::ScrapMetal, Self::ScrapElectronics, Self::ScrapPolymer, Self::Wood,
+        Self::Rubber, Self::Cloth, Self::Leather, Self::Glass, Self::Adhesive,
+        Self::DuctTape, Self::MechanicalParts, Self::Springs, Self::Fasteners,
+        Self::PrecisionParts, Self::ArmorPlates, Self::Lubricant, Self::ElectronicComponents,
+        Self::CircuitBoards, Self::OpticalGlass, Self::OpticalComponents,
+        Self::EnergyComponents, Self::AdvancedAlloys, Self::Ceramic, Self::Graphite, Self::Paper,
+    ];
+}
+
+#[derive(Clone, Debug)]
+pub struct Profile {
+    pub item: FormId,
+    pub yields: BTreeMap<Material, u32>,
+    pub condition_scaled: bool,
+    pub unique: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Selection {
+    pub item: FormId,
+    pub extra: Extra,
+    pub quantity: u32,
+}
+
+/// Must be resolved from current World state, never from an old UI preview.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Protection {
+    pub quest: bool,
+    pub favorite: bool,
+    pub unique_confirmed: bool,
+    pub irreversible_confirmed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    MissingProfile, InvalidQuantity, Protected, Confirmation, AmbiguousInstance,
+    LoadedMagazine, InvalidMapping, UnsupportedAttachment, NoYield, Overflow, StaleInventory,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Recovery {
+    pub materials: BTreeMap<FormId, u32>,
+    pub attachments: BTreeMap<FormId, u32>,
+}
+
+fn add_count(map: &mut BTreeMap<FormId,u32>, item: FormId, count: u32) -> Result<(),Error> {
+    if count == 0 { return Ok(()); }
+    let entry = map.entry(item).or_default();
+    *entry = entry.checked_add(count).filter(|n| *n <= i32::MAX as u32).ok_or(Error::Overflow)?;
+    Ok(())
+}
+
+/// Approved working multiplier, with no minimum Repair skill.
+pub fn yield_one(base: u32, condition: Option<f32>, repair: f32, scaled: bool) -> Result<u32,Error> {
+    if !scaled { return Ok(base); }
+    let condition = condition.unwrap_or(1.0);
+    if !condition.is_finite() || !repair.is_finite() { return Err(Error::InvalidMapping); }
+    let c = f64::from(condition.clamp(0.0,1.0));
+    let r = f64::from(repair.clamp(0.0,100.0))/100.0;
+    Ok((f64::from(base)*(0.4+0.6*c)*(0.75+0.25*r)).floor() as u32)
+}
+
+/// A preview is an immutable plan for one exact inventory state. The candidate
+/// is built on a clone and may be discarded without any side effect.
+pub struct Candidate {
+    before: Inventory,
+    after: Inventory,
+    recovery: Recovery,
+}
+impl Candidate {
+    pub fn recovery(&self) -> &Recovery { &self.recovery }
+
+    /// Inventory-level only; do not call against live World until script notifications,
+    /// protected items, dynamic attachment state and magazine accounting are integrated.
+    pub fn apply_to(self, inventory: &mut Inventory) -> Result<Recovery,Error> {
+        if *inventory != self.before { return Err(Error::StaleInventory); }
+        *inventory = self.after;
+        Ok(self.recovery)
+    }
+}
+
+/// Read-only plan for one group. Inputs must be exact current winning records.
+/// Weapon slot mappings must be validated IMOD records by the future World adapter.
+/// Loaded magazines and unrecognized extra data fail closed rather than risk ammo loss.
+pub fn preview(
+    inventory: &Inventory, selection: Selection, profile: &Profile,
+    materials: &BTreeMap<Material,FormId>, slots: [Option<FormId>;3],
+    repair: f32, protection: Protection,
+) -> Result<Candidate,Error> {
+    if selection.item != profile.item { return Err(Error::MissingProfile); }
+    let count = i32::try_from(selection.quantity).ok().filter(|n| *n > 0).ok_or(Error::InvalidQuantity)?;
+    let e = selection.extra;
+    if protection.quest || protection.favorite || inventory.is_equipped(selection.item) || e.equipped || e.live || e.owner.is_some() {
+        return Err(Error::Protected);
+    }
+    if !protection.irreversible_confirmed || (profile.unique && !protection.unique_confirmed) {
+        return Err(Error::Confirmation);
+    }
+    if e.magazine.is_some_and(|n| n > 0) { return Err(Error::LoadedMagazine); }
+    let material_ids: BTreeSet<_> = materials.values().copied().collect();
+    if material_ids.len() != materials.len() || material_ids.contains(&FormId(0)) || material_ids.contains(&selection.item) {
+        return Err(Error::InvalidMapping);
+    }
+    let available: i64 = inventory.groups().filter(|(id,extra,_)| *id == selection.item && *extra == e)
+        .map(|(_,_,n)| i64::from(n)).sum();
+    if available < i64::from(count) { return Err(Error::AmbiguousInstance); }
+    let mut after = inventory.clone();
+    let removed = after.take_at(selection.item,count,Pick::row(e.condition,e.mods));
+    if removed.iter().map(|(_,n)| i64::from(*n)).sum::<i64>() != i64::from(count)
+        || removed.iter().any(|(extra,_)| *extra != e) { return Err(Error::AmbiguousInstance); }
+
+    let mut recovery = Recovery::default();
+    for (&material,&base) in &profile.yields {
+        let id = *materials.get(&material).ok_or(Error::InvalidMapping)?;
+        let n = yield_one(base,e.condition,repair,profile.condition_scaled)?
+            .checked_mul(selection.quantity).ok_or(Error::Overflow)?;
+        add_count(&mut recovery.materials,id,n)?;
+    }
+    if e.mods & !0b111 != 0 { return Err(Error::UnsupportedAttachment); }
+    let mut distinct = BTreeSet::new();
+    for (index,slot) in slots.into_iter().enumerate() {
+        if e.mods & (1 << index) == 0 { continue; }
+        let id = slot.ok_or(Error::UnsupportedAttachment)?;
+        if id == FormId(0) || id == selection.item || material_ids.contains(&id) || !distinct.insert(id) {
+            return Err(Error::UnsupportedAttachment);
+        }
+        add_count(&mut recovery.attachments,id,selection.quantity)?;
+    }
+    if recovery.materials.is_empty() && recovery.attachments.is_empty() { return Err(Error::NoYield); }
+    for (&id,&n) in recovery.materials.iter().chain(&recovery.attachments) {
+        let n = i32::try_from(n).map_err(|_| Error::Overflow)?;
+        let expected = after.count(id).checked_add(n).ok_or(Error::Overflow)?;
+        if after.add(id,n) != expected { return Err(Error::Overflow); }
+    }
+    Ok(Candidate { before: inventory.clone(), after, recovery })
+}
+
+/// Reject a direct craft -> dismantle loop unless recovery is a strict subset
+/// of the crafting inputs, for the same number of crafted units. Multi-recipe
+/// conversion and vendor-economy audit is a separate required gate.
+pub fn direct_cycle_loses_material(
+    consumed: &BTreeMap<FormId,u32>, recovered: &BTreeMap<FormId,u32>,
+) -> bool {
+    recovered.iter().all(|(id,n)| *n <= consumed.get(id).copied().unwrap_or(0))
+        && consumed.iter().any(|(id,n)| *n > recovered.get(id).copied().unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> (Inventory,Selection,Profile,BTreeMap<Material,FormId>) {
+        let item = FormId(1);
+        let extra = Extra { condition: Some(0.5), mods: 1, ..Default::default() };
+        let mut inventory = Inventory::default();
+        inventory.add_extra(item,2,extra);
+        let selection = Selection { item,extra,quantity:2 };
+        let profile = Profile { item,yields:BTreeMap::from([(Material::ScrapMetal,10)]),condition_scaled:true,unique:false };
+        (inventory,selection,profile,BTreeMap::from([(Material::ScrapMetal,FormId(2))]))
+    }
+    fn confirm() -> Protection { Protection { irreversible_confirmed:true,..Default::default() } }
+    #[test]
+    fn preview_recovers_mods_once_and_commit_matches() {
+        let (mut inv,s,p,m) = fixture();
+        let plan = preview(&inv,s,&p,&m,[Some(FormId(3)),None,None],100.0,confirm()).unwrap();
+        assert_eq!(inv.count(s.item),2);
+        assert_eq!(plan.recovery().materials[&FormId(2)],14);
+        assert_eq!(plan.recovery().attachments[&FormId(3)],2);
+        plan.apply_to(&mut inv).unwrap();
+        assert_eq!(inv.count(s.item),0);
+        assert_eq!(inv.count(FormId(2)),14);
+        assert_eq!(inv.count(FormId(3)),2);
+    }
+    #[test]
+    fn refuses_quest_favorite_stale_and_unknown_mods() {
+        let (mut inv,s,p,m) = fixture();
+        let slots = [Some(FormId(3)),None,None];
+        assert!(matches!(preview(&inv,s,&p,&m,slots,100.0,Protection { quest:true,..confirm() }),Err(Error::Protected)));
+        assert!(matches!(preview(&inv,s,&p,&m,slots,100.0,Protection { favorite:true,..confirm() }),Err(Error::Protected)));
+        assert!(matches!(preview(&inv,s,&p,&m,[None;3],100.0,confirm()),Err(Error::UnsupportedAttachment)));
+        let plan = preview(&inv,s,&p,&m,slots,100.0,confirm()).unwrap();
+        inv.add(FormId(4),1);
+        assert_eq!(plan.apply_to(&mut inv),Err(Error::StaleInventory));
+        assert_eq!(inv.count(s.item),2);
+    }
+    #[test]
+    fn no_recursive_materials_or_direct_profitable_cycle() {
+        let (inv,s,p,_) = fixture();
+        let m = BTreeMap::from([(Material::ScrapMetal,s.item)]);
+        assert!(matches!(preview(&inv,s,&p,&m,[None;3],100.0,confirm()),Err(Error::InvalidMapping)));
+        let used = BTreeMap::from([(FormId(2),10)]);
+        assert!(direct_cycle_loses_material(&used,&BTreeMap::from([(FormId(2),9)])));
+        assert!(!direct_cycle_loses_material(&used,&used));
+        assert!(!direct_cycle_loses_material(&used,&BTreeMap::from([(FormId(3),1)])));
+        assert_eq!(Material::ALL.len(),25);
+    }
+}
