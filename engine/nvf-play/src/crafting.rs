@@ -568,7 +568,8 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
                 .filter_map(|r|open.modern.family(r,forms))
                 .map(|id|(open.modern.family_label(id,forms),id)).collect()
         } else {
-            all.iter().filter_map(|r| r.subcategory).filter(|s| *s != open.category)
+            all.iter().filter(|r|open.modern.matches(r.as_ref(),forms))
+                .filter_map(|r|r.subcategory).filter(|s|*s!=open.category)
                 .map(|s| (data.recipe_categories.get(&s).map_or_else(String::new, |c| if caps { c.name.to_uppercase() } else { c.name.clone() }), s)).collect()
         };
         subs.sort();
@@ -608,6 +609,15 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
             .collect();
         let selected=if open.quantity.is_some() && open.modern.snapshot.active {
             open.modern.quantity_recipe.as_ref().and_then(|r|rows.iter().position(|row|row.recipe==r.form))
+                .unwrap_or_else(||open.selected.min(rows.len().saturating_sub(1)))
+        }else if open.modern.snapshot.active{
+            // Preserve the visible recipe when ready-first sorting changes
+            // under the resting pointer; explicit navigation still wins.
+            let keep=open.drawn.as_ref().filter(|old|old.selected==open.selected
+                && old.modern==open.modern.snapshot
+                && old.subcategory.as_ref()==filter.map(|_|&subs[open.filter-1].0))
+                .and_then(|old|old.rows.get(old.selected)).map(|r|r.recipe);
+            keep.and_then(|id|rows.iter().position(|row|row.recipe==id))
                 .unwrap_or_else(||open.selected.min(rows.len().saturating_sub(1)))
         }else{open.selected.min(rows.len().saturating_sub(1))};
         let subcategory = filter.map(|_| subs[open.filter - 1].0.clone());
@@ -675,8 +685,10 @@ fn scripts_open(
         }
         let Some(r) = rt.game.recipe_requests.pop() else { return };
         rt.game.recipe_requests.clear();
-        let v = if r.category == open.category {
-            open.drawn = None;
+        let same_station=!open.modern.snapshot.active || r.station.is_none()
+            || r.station==open.station || r.station==Some(FormId::PLAYER_REF);
+        let v=if r.category==open.category && same_station {
+            open.drawn=None;
             view(rt, &mut sim, open)
         } else {
             *open = Open { category: r.category, station: r.station, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0, modern: unfiltered_workbench::Filter::default() };
@@ -957,7 +969,8 @@ fn keys(
         open.pointer_pick = false;
     }
     if !open.pointer_pick {open.first = keep_in_view(open.first, open.selected, n, ROWS);}
-    if (open.selected, open.filter) != before {
+    if (open.selected,open.filter)!=before {
+        if open.modern.snapshot.active{open.modern.snapshot.detail_page=0;}
         sounds.write(UiSound { menu: UiMenu::Recipe, event: if open.filter != before.1 { UiEvent::Switch } else { UiEvent::Focus } });
     }
     if keys.any_just_pressed([KeyCode::KeyX, KeyCode::Escape, KeyCode::Tab]) || clicked == Some(RecipeButton::Exit) || act("exit") {
@@ -1180,6 +1193,11 @@ fn make_recipe(
 ) {
     let made = crate::script::with_world(rt, sim, |rt| {
         if let Some(open) = modern {
+            if unfiltered_workbench::counterpart_category(&rt.game.data.recipe_categories,open.category).is_none()
+                || !open.station.and_then(|id|rt.game.world.peek(id)).is_some_and(|state|
+                    !state.deleted() && rt.game.data.sig(state.base)==Some(*b"ACTI")){
+                return Err("Physical workbench no longer available".into());
+            }
             // OnMenuClick may have run a script between selection and commit.
             // Revalidate the actual station, current recipe and conditions, not
             // merely the ID of an older rendered row.
