@@ -204,7 +204,7 @@ mod tests {
         let img = vitals(super::super::unfiltered::Reading::new(55.0,100.0), None, Geometry::default()).unwrap();
         let rgba = img.data.unwrap();
         assert_eq!(rgba.len(), W*H*4);
-        assert!(rgba.chunks_exact(4).any(|p| p[0] > 170 && p[3] > 0));
-        assert!(rgba.chunks_exact(4).any(|p| p[3] == 0));
+        assert!(rgba.as_chunks::<4>().0.iter().any(|p| p[0] > 170 && p[3] > 0));
+        assert!(rgba.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
     }
 }
