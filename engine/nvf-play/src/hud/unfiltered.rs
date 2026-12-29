@@ -81,7 +81,13 @@ fn panel_node(geo: Geometry, replace: bool) -> Node {
         width: Val::Vh(25.0 * geo.scale), height: Val::Vh(9.375 * geo.scale), ..default() }
 }
 
-type VitalsKey = (Option<Reading>, Option<Reading>);
+type RasterReading = (String, u16);
+pub(super) type VitalsKey = (Option<RasterReading>, Option<RasterReading>);
+
+fn raster_key(hp: Option<Reading>, ap: Option<Reading>) -> VitalsKey {
+    let value = |r: Reading| (r.label(), (468.0 * r.share()).round() as u16);
+    (hp.map(value), ap.map(value))
+}
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn sync(
@@ -115,7 +121,7 @@ pub(super) fn sync(
                 commands.spawn((Panel, Name::new("Unfiltered projective HP/AP"),
                     panel_node(geo, allowed), ImageNode::new(images.add(texture)),
                     Visibility::Hidden, Pickable::IGNORE));
-                *cached = Some((hp, ap));
+                *cached = Some(raster_key(hp, ap));
             }
         }
         // Never hide original widgets before the new panel exists.
@@ -126,8 +132,8 @@ pub(super) fn sync(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        let key = (hp, ap);
-        if *cached != Some(key) || images.get(&image.image).is_none() {
+        let key = raster_key(hp, ap);
+        if cached.as_ref() != Some(&key) || images.get(&image.image).is_none() {
             let Some(texture) = perspective::vitals(hp, ap, geo) else {
                 visibility.set_if_neq(Visibility::Hidden);
                 continue;
@@ -175,6 +181,13 @@ mod tests {
         assert!(Meter::Hp.reading(&vitals, &hidden).is_none());
         assert!(Meter::Ap.reading(&vitals, &hidden).is_some());
         assert!(Meter::Hp.reading(&vitals, &HudHidden::default()).is_some());
+    }
+    #[test]
+    fn subpixel_regeneration_does_not_rebuild_the_texture() {
+        let a = Reading::new(100.01, 200.0);
+        let b = Reading::new(100.02, 200.0);
+        assert_eq!(raster_key(a, None), raster_key(b, None));
+        assert_ne!(raster_key(a, None), raster_key(Reading::new(101.0, 200.0), None));
     }
     #[test]
     fn replacement_is_opt_in_and_never_touches_tile_hud() {
