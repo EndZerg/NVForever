@@ -1,4 +1,4 @@
-//! Fallout Unfiltered native HUD 0.1.0 — opt-in HP/AP visual prototype.
+//! Fallout Unfiltered native HUD — opt-in projective corner panels and compass.
 //! Uses stock HUD readings and hands off ready widgets on the hand-built backend.
 use super::{HudHidden, HudView};
 use super::unfiltered_settings::Options;
@@ -72,6 +72,12 @@ fn replace_allowed(requested: bool, tiles: bool, ready: bool) -> bool {
     requested && !tiles && ready
 }
 
+/// Never compete with a selected XML HUD in replacement mode, and keep the
+/// experimental layout strictly singleplayer. Preview mode is deliberately additive.
+fn native_allowed(enabled:bool, replace:bool, xml:bool, coop:bool)->bool {
+    enabled && !coop && !(replace && xml)
+}
+
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Node {
     Node { position_type: PositionType::Absolute, left: Val::Percent(x),
         top: Val::Percent(y), width: Val::Percent(w), height: Val::Percent(h), ..default() }
@@ -111,14 +117,19 @@ pub(super) fn sync(
     options: Res<Options>,
     mut cached: Local<Option<(VitalsKey, Geometry)>>,
     mut panels: Query<(&mut Visibility, &mut ImageNode, &mut Node), With<Panel>>,
+    coop:Option<Res<crate::lobby::CoopSwitch>>,
 ) {
     *replacement = Replacement::default();
     let (enabled, requested, geo) = (options.vitals, options.replace, options.geometry);
     let hp = Meter::Hp.reading(&vitals, &hidden);
     let ap = Meter::Ap.reading(&vitals, &hidden);
     let xml_hud = tiles.as_ref().is_none_or(|t| t.hud);
-    let shown = enabled && !(requested && xml_hud) && view.shown && (hp.is_some() || ap.is_some());
-    let Some(images) = images.as_deref_mut() else { return; };
+    let shown = native_allowed(enabled,requested,xml_hud,coop.as_ref().is_some_and(|c|c.on))
+        && view.shown && (hp.is_some() || ap.is_some());
+    let Some(images) = images.as_deref_mut() else {
+        for (mut visibility,_,_) in &mut panels {visibility.set_if_neq(Visibility::Hidden);}
+        return;
+    };
     let allowed = replace_allowed(requested, xml_hud, true);
     if panels.is_empty() {
         *cached = None;
@@ -249,11 +260,7 @@ fn tick_position(offset: f32) -> (f32, f32) {
 fn ammo_string(view: &HudView, vitals: &Vitals) -> Option<String> {
     let (loaded, reserve) = view.weapon.ammo?;
     let capacity = vitals.magazine_capacity?;
-    let counts = format!("{loaded}/{capacity} | {reserve}");
-    Some(match view.weapon.abbrev.as_deref() {
-        Some(kind) => format!("{kind}  {counts}"),
-        None => counts,
-    })
+    Some(format!("{loaded}/{capacity} | {reserve}"))
 }
 
 fn spawn_compass(commands: &mut Commands, font: Handle<bevy::text::Font>, rail: Handle<Image>) {
@@ -290,8 +297,9 @@ pub(super) fn sync_secondary(
     mut compass: Query<&mut Visibility, (With<CompassPanel>, Without<AmmoPanel>)>,
     mut ticks: Query<(&BearingTick, &mut Node), Without<BearingLabel>>,
     mut labels: Query<(&BearingLabel, &mut Node, &mut Text, &mut TextFont), Without<BearingTick>>,
+    coop:Option<Res<crate::lobby::CoopSwitch>>,
 ) {
-    let compass_on = options.compass && !(options.replace && tiles.as_ref().is_none_or(|t| t.hud));
+    let compass_on = native_allowed(options.compass,options.replace,tiles.as_ref().is_none_or(|t|t.hud),coop.as_ref().is_some_and(|c|c.on));
     let size = windows.single().map_or(16.0, |w| hud_font_size(w.height()));
     let heading_valid = view.heading.is_finite();
     let compass_shown = compass_on && view.shown && heading_valid && (!hidden.on || !hidden.compass);
@@ -361,14 +369,20 @@ pub(super) fn sync_weapon(
     mut replacement: ResMut<Replacement>,
     mut cache: Local<WeaponCache>,
     mut panels: Query<(&mut Visibility, &mut ImageNode, &mut Node), With<AmmoPanel>>,
+    coop:Option<Res<crate::lobby::CoopSwitch>>,
 ) {
     let (enabled, geo) = (options.weapon, options.geometry);
-    let identity = vitals.weapon.filter(|_| enabled && view.shown && (!hidden.on || !hidden.ammo));
+    let xml_hud=tiles.as_ref().is_none_or(|t|t.hud);
+    let allowed=native_allowed(enabled,options.replace,xml_hud,coop.as_ref().is_some_and(|c|c.on));
+    let identity = vitals.weapon.filter(|_| allowed && view.shown && (!hidden.on || !hidden.ammo));
     let Some(identity) = identity else {
         for (mut visibility, _, _) in &mut panels { visibility.set_if_neq(Visibility::Hidden); }
         return;
     };
-    let Some(images) = images.as_deref_mut() else { return; };
+    let Some(images) = images.as_deref_mut() else {
+        for (mut visibility,_,_) in &mut panels {visibility.set_if_neq(Visibility::Hidden);}
+        return;
+    };
     let loaded = (identity, data.is_some() && play.is_some());
     if cache.loaded != Some(loaded) {
         cache.mask = play.as_ref().zip(data.as_ref()).and_then(|(play, data)| {
@@ -379,10 +393,8 @@ pub(super) fn sync_weapon(
         cache.loaded = Some(loaded);
         cache.rendered = None;
     }
-    let xml_hud = tiles.as_ref().is_none_or(|t| t.hud);
-    let readouts = !options.replace || !xml_hud;
-    let ammo = readouts.then(|| ammo_string(&view, &vitals)).flatten();
-    let condition = view.weapon.condition.filter(|c| readouts && c.is_finite())
+    let ammo = ammo_string(&view, &vitals);
+    let condition = view.weapon.condition.filter(|c| options.weapon_condition && c.is_finite())
         .map(|c| (c.clamp(0.0, 1.0) * 100.0).round() as u16);
     let key = WeaponRasterKey { identity, ammo, condition, geo };
     let replaces = replace_allowed(options.replace, xml_hud, true);
@@ -406,15 +418,27 @@ pub(super) fn sync_weapon(
             refresh_texture(images, &mut image.image, texture);
             cache.rendered = Some(key.clone());
         }
-        visibility.set_if_neq(Visibility::Inherited);
-        replacement.ammo = replaces && key.ammo.is_some();
-        replacement.condition = replaces && key.condition.is_some();
+        let ready=images.get(&image.image).is_some();
+        visibility.set_if_neq(if ready {Visibility::Inherited}else{Visibility::Hidden});
+        replacement.ammo = replaces && ready && key.ammo.is_some();
+        // The approved compact panel deliberately omits CND by default.
+        // If the optional CND row is enabled, hide the stock one only when
+        // the actual condition has been rendered.
+        replacement.condition = replaces && ready && (!options.weapon_condition || key.condition.is_some());
     }
 }
 
 #[cfg(test)]
 mod secondary_tests {
     use super::*;
+    #[test]
+    fn native_hud_never_replaces_xml_or_runs_in_coop() {
+        assert!(native_allowed(true,true,false,false));
+        assert!(native_allowed(true,false,true,false));
+        assert!(!native_allowed(true,true,true,false));
+        assert!(!native_allowed(true,false,false,true));
+        assert!(!native_allowed(false,true,false,false));
+    }
     #[test]
     fn compass_wraps_north_and_uses_a_symmetric_arc() {
         assert_eq!(bearing(359.0, 0), (1.0, "N"));
@@ -426,6 +450,7 @@ mod secondary_tests {
     fn ammo_uses_existing_reserve_and_actual_capacity() {
         let mut view = HudView::default();
         view.weapon.ammo = Some((15, 90));
+        view.weapon.abbrev=Some("AP".into());
         let mut vitals = Vitals { magazine_capacity: Some(15), ..default() };
         assert_eq!(ammo_string(&view, &vitals).as_deref(), Some("15/15 | 90"));
         vitals.magazine_capacity = None;
