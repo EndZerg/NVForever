@@ -1,6 +1,6 @@
 //! Opt-in native Modern Workbench first slice: actual station recipes, verified
-//! WMI compatibility search, native input/quantity/transaction path. Repair and
-//! salvage are not yet wired and stay visibly disabled.
+//! WMI compatibility search, native input/quantity/transaction path.
+//! Salvage has a separate inventory view; Repair remains disabled.
 use super::{at, recipe_window, spawn_prompt, text, wrapped, RecipeButton, RecipeLook, RecipeMenu, RecipeRoot, View};
 use crate::unfiltered_ui::{INK, PANEL, TRACK};
 use crate::ui_pointer::{Button, PointerState};
@@ -9,7 +9,8 @@ use bevy::prelude::*;
 use fnv_game::crafting::RecipeDef;
 use fnv_sim::{FormId, forms::FormStore};
 use nvf_assets::GameData;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
+use super::unfiltered_salvage as salvage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tab { Weapons, Ammo, Gear, Repair, Salvage }
@@ -19,7 +20,7 @@ impl Tab {
         match self { Self::Weapons => "Weapons", Self::Ammo => "Ammo", Self::Gear => "Gear",
             Self::Repair => "Repair", Self::Salvage => "Salvage" }
     }
-    fn enabled(self) -> bool { matches!(self, Self::Weapons | Self::Ammo | Self::Gear) }
+    fn enabled(self) -> bool { matches!(self, Self::Weapons | Self::Ammo | Self::Gear | Self::Salvage) }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,13 +34,33 @@ pub(super) fn ammo_mode(recipe: &RecipeDef, sig: impl Fn(FormId) -> Option<[u8;4
     (input_ammo && recipe.outputs.iter().any(|(_,n)| *n > 0)).then_some(AmmoMode::Breakdown)
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
+struct SalvageRow {
+    selection:salvage::Selection,
+    owned:u32,
+    name:String,
+    icon:Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+struct SalvageView {
+    rows:Vec<SalvageRow>,
+    selected:Option<salvage::Selection>,
+    page:usize,
+    preview:Option<salvage::PlayerPreview>,
+    recovered:Vec<(String,u32)>,
+    message:String,
+    armed:bool,
+    missing:usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Snapshot {
     pub(super) active: bool,
     tab: Option<Tab>,
     ammo_mode: AmmoMode,
     query: String,
     editing: bool,
+    salvage:SalvageView,
 }
 
 /// Explicit, locally authored list of standard-ammo recipes. No keyword/name
@@ -70,9 +91,31 @@ pub(super) struct Filter {
     pub(super) consumed: bool,
     aliases: BTreeMap<FormId, Vec<String>>,
     basic_recipes: BTreeMap<FormId,RecipeDef>,
+    families:BTreeMap<FormId,FormId>,
+    catalog:Option<salvage::ResolvedCatalog>,
+    catalog_error:Option<salvage::Error>,
+    armed:Option<(salvage::Selection,salvage::PlayerPreview)>,
+    salvage_notice:String,
 }
 impl Filter {
     pub(super) fn editing(&self) -> bool { self.snapshot.editing }
+    pub(super) fn salvage_tab(&self)->bool { self.snapshot.active && self.snapshot.tab==Some(Tab::Salvage) }
+    pub(super) fn ammo_tab(&self)->bool { self.snapshot.active && self.snapshot.tab==Some(Tab::Ammo) }
+
+    /// Exact ammo variant -> unique loaded weapon NAM0 family; ambiguous
+    /// membership stays a singleton, never a guessed caliber.
+    pub(super) fn family(&self,recipe:&RecipeDef,forms:&FormStore)->Option<FormId> {
+        let mode=ammo_mode(recipe,|id|forms.sig(id))?;
+        let parts=if mode==AmmoMode::Manufacture {&recipe.outputs} else {&recipe.ingredients};
+        let mut ids=parts.iter().filter(|(id,n)|*n>0 && forms.sig(*id)==Some(*b"AMMO")).map(|(id,_)|*id);
+        let id=ids.next()?;
+        if ids.any(|other|other!=id) {return None;}
+        Some(self.families.get(&id).copied().unwrap_or(id))
+    }
+    pub(super) fn family_label(&self,id:FormId,forms:&FormStore)->String {
+        forms.get(id).and_then(|b|b.name.clone().filter(|n|!n.is_empty()).or_else(||b.edid.clone()))
+            .unwrap_or_else(||format!("{id}"))
+    }
 
     fn load_skill_policy(&mut self,play:&crate::PlayData,assets:&GameData,data:&fnv_game::data::GameData) {
         self.basic_recipes.clear();
@@ -96,7 +139,9 @@ impl Filter {
     /// No caliber/name-only inference is accepted as compatibility.
     pub(super) fn rebuild(&mut self, forms: &FormStore, data: Option<&fnv_game::data::GameData>) {
         self.aliases.clear();
-        if self.snapshot.query.is_empty() { return; }
+        self.families.clear();
+        let mut memberships:BTreeMap<FormId,BTreeSet<FormId>>=BTreeMap::new();
+        if self.snapshot.query.is_empty() && !self.ammo_tab() { return; }
         for (&id, base) in &forms.bases {
             if &base.sig != b"WEAP" { continue; }
             let Some(item) = forms.item(id) else { continue; };
@@ -105,12 +150,14 @@ impl Filter {
             let mut names: Vec<String> = form.name.iter().chain(form.edid.iter()).cloned().collect();
             // Use explicit NAM0 links and actual FLST members, never guessed caliber.
             if let Some(ammo) = weapon.ammo {
+                let root=ammo;
                 let mut pending = vec![ammo];
                 let mut seen = std::collections::BTreeSet::new();
                 while let Some(ammo) = pending.pop() {
                     if !seen.insert(ammo) { continue; }
                     match forms.sig(ammo).as_ref() {
                         Some(b"AMMO") => {
+                            if forms.sig(root)==Some(*b"FLST") {memberships.entry(ammo).or_default().insert(root);}
                             if let Some(ammo_form) = forms.get(ammo) {
                                 let ammo_names: Vec<_> = ammo_form.name.iter().chain(ammo_form.edid.iter()).cloned().collect();
                                 names.extend(ammo_names);
@@ -130,10 +177,12 @@ impl Filter {
                 }
             }
         }
+        self.families=unique_families(memberships);
     }
 
     pub(super) fn matches(&self, recipe: &RecipeDef, forms: &FormStore) -> bool {
         if !self.snapshot.active { return true; }
+        if self.salvage_tab() {return false;}
         if let Some(tab) = self.snapshot.tab {
             if tab == Tab::Ammo {
                 if ammo_mode(recipe, |id| forms.sig(id)) != Some(self.snapshot.ammo_mode) { return false; }
@@ -151,6 +200,12 @@ impl Filter {
         }
         search_matches(query, &words)
     }
+}
+
+fn unique_families(memberships:BTreeMap<FormId,BTreeSet<FormId>>)->BTreeMap<FormId,FormId> {
+    memberships.into_iter().filter_map(|(id,lists)| {
+        if lists.len()==1 {lists.into_iter().next().map(|list|(id,list))} else {None}
+    }).collect()
 }
 
 /// Only these two observed top-level RCCT categories participate in 3.8 B.
@@ -201,7 +256,76 @@ fn search_matches(query: &str, values: &[String]) -> bool {
 }
 
 #[derive(Component, Clone, Copy)]
-pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab), AmmoMode(AmmoMode) }
+pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab), AmmoMode(AmmoMode),
+    SalvageRow(usize), SalvagePage(i32), SalvageAmount(i32), SalvageMax, SalvageArm, SalvageConfirm, SalvageCancel }
+
+const SALVAGE_PAGE:usize=7;
+
+fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::Runtime,
+    sim:&mut crate::sim::SimState,hotkeys:&crate::hotkeys::Hotkeys,action:Option<ModernButton>) {
+    let Some(catalog)=filter.catalog.as_ref() else {
+        filter.snapshot.salvage=SalvageView {message:format!("Catalog unavailable: {:?}",filter.catalog_error),..Default::default()};
+        return;
+    };
+    let previous=filter.snapshot.salvage.clone();
+    let mut wanted=previous.selected;
+    let mut page=previous.page;
+    let mut confirm=false;
+    match action {
+        Some(ModernButton::SalvageRow(index))=>{wanted=previous.rows.get(index).map(|r|r.selection);filter.armed=None;}
+        Some(ModernButton::SalvagePage(by))=>{page=page.saturating_add_signed(by as isize);filter.armed=None;}
+        Some(ModernButton::SalvageAmount(by))=>{if let Some(s)=wanted.as_mut(){s.quantity=s.quantity.saturating_add_signed(by).max(1);}filter.armed=None;}
+        Some(ModernButton::SalvageMax)=>{if let Some(s)=wanted.as_mut(){s.quantity=u32::MAX;}filter.armed=None;}
+        Some(ModernButton::SalvageArm)=>{filter.armed=previous.selected.zip(previous.preview.clone());}
+        Some(ModernButton::SalvageConfirm)=>{confirm=true;}
+        Some(ModernButton::SalvageCancel)=>{filter.armed=None;}
+        _=>{}
+    }
+    let query=filter.snapshot.query.clone();
+    let next=crate::script::with_world(rt,sim,|rt|{
+        let repair=fnv_game::functions::actor_value_capped(&mut rt.game,FormId::PLAYER_REF,fnv_game::actor_values::REPAIR) as f32;
+        let world=&rt.game.world;
+        let mut view=SalvageView {missing:catalog.missing_materials().len(),..Default::default()};
+        let Ok(inv)=world.inspect_inventory(FormId::PLAYER_REF) else {view.message="Inventory unavailable".into();return view;};
+        for (id,extra,count) in inv.groups() {
+            if count<=0 || !catalog.profiles.contains_key(&id) {continue;}
+            let name=crate::menu::model::display_name(world,id);
+            if !search_matches(&query,std::slice::from_ref(&name)){continue;}
+            view.rows.push(SalvageRow {selection:salvage::Selection {item:id,extra,quantity:1},owned:count as u32,name,
+                icon:world.resolve_item(id).and_then(|item|item.icon.clone())});
+        }
+        view.rows.sort_by(|a,b|a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.selection.item.cmp(&b.selection.item)));
+        view.page=page.min(view.rows.len().saturating_sub(1)/SALVAGE_PAGE);
+        if let Some(row)=wanted.and_then(|s|view.rows.iter().find(|r|r.selection.item==s.item && r.selection.extra==s.extra)) {
+            let selection=salvage::Selection {quantity:wanted.map_or(1,|s|s.quantity.min(row.owned).max(1)),..row.selection};
+            view.selected=Some(selection);
+            match salvage::preview_player(play,world,hotkeys,catalog,&[selection],repair) {
+                Ok(preview)=>{
+                    view.recovered=preview.recovery.materials.iter().chain(&preview.recovery.attachments)
+                        .map(|(&id,&n)|(crate::menu::model::display_name(world,id),n)).collect();
+                    view.preview=Some(preview);
+                }
+                Err(error)=>view.message=format!("Unavailable: {error:?}"),
+            }
+        }
+        if view.rows.is_empty() {view.message="No mapped inventory items".into();}
+        if confirm {
+            if let (Some((selection,expected)),Some(current),Some(preview))=(filter.armed.take(),view.selected,view.preview.as_ref()) {
+                if selection==current && &expected==preview && view.recovered.len()<=8 {
+                    match salvage::commit_player(play,&mut rt.game,hotkeys,catalog,&[selection],repair,&expected,true) {
+                        Ok(_)=>{filter.salvage_notice="Dismantled".into();view.selected=None;view.preview=None;view.recovered.clear();view.rows.clear();}
+                        Err(error)=>filter.salvage_notice=format!("Refused: {error:?}"),
+                    }
+                } else {filter.salvage_notice="Inventory or preview changed; select again".into();}
+            }
+        }
+        view.armed=filter.armed.as_ref().is_some_and(|(s,p)|view.selected==Some(*s) && view.preview.as_ref()==Some(p));
+        if !view.armed {filter.armed=None;}
+        if !filter.salvage_notice.is_empty() {view.message=filter.salvage_notice.clone();}
+        view
+    });
+    filter.snapshot.salvage=next;
+}
 
 /// Search owns the physical input while focused, preventing W/A/S/E/Enter from
 /// navigating, crafting or closing the recipe menu while typing. The original
@@ -209,8 +333,8 @@ pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab), AmmoMode(AmmoMode
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn input(
     mut menu: ResMut<RecipeMenu>,
-    sim: Res<crate::sim::SimState>,
-    script: Option<Res<crate::script::ScriptState>>,
+    mut sim: ResMut<crate::sim::SimState>,
+    mut script: Option<ResMut<crate::script::ScriptState>>,
     tiles: Option<Res<crate::tiles::vanilla::TileMenus>>,
     tiled: Option<Res<crate::tiles::recipe_menu::RecipeTiles>>,
     console: Option<Res<crate::console::Console>>,
@@ -218,7 +342,7 @@ pub(super) fn input(
     mut cursor: Local<bevy::ecs::message::MessageCursor<KeyboardInput>>,
     buttons: Query<(&PointerState, &ModernButton), Changed<PointerState>>,
     options: Option<Res<crate::hud::unfiltered_settings::Options>>,
-    (play,assets):(Option<Res<crate::PlayWorld>>,Option<Res<GameData>>),
+    (play,assets,hotkeys):(Option<Res<crate::PlayWorld>>,Option<Res<GameData>>,Option<Res<crate::hotkeys::Hotkeys>>),
 ) {
     let events: Vec<_> = match keyboard.as_deref() {
         Some(messages) => cursor.read(messages).collect(),
@@ -234,6 +358,10 @@ pub(super) fn input(
         filter.snapshot.active = active;
         if let (true,Some(play),Some(assets),Some(rt))=(active,play.as_ref(),assets.as_ref(),script.as_ref().and_then(|s|s.rt.as_ref())) {
             filter.load_skill_policy(&play.0,assets,rt.game.data);
+            match salvage::Catalog::load_local(&play.0,assets) {
+                Ok(catalog)=>filter.catalog=Some(catalog),
+                Err(error)=>filter.catalog_error=Some(error),
+            }
         }
         if !active {
             open.selected = 0;
@@ -245,6 +373,7 @@ pub(super) fn input(
     if !active || open.quantity.is_some() || !crate::console::no_console(console) { return; }
     let before = filter.snapshot.clone();
     let before_filter = open.filter;
+    let mut salvage_action=None;
     for (state, button) in &buttons {
         if *state != PointerState::Pressed { continue; }
         filter.consumed = true;
@@ -271,6 +400,8 @@ pub(super) fn input(
                 filter.snapshot.editing = false;
                 open.filter = 0;
             }
+            action if filter.salvage_tab()=>{salvage_action=Some(action);filter.salvage_notice.clear();}
+            _=>{}
         }
     }
     if filter.snapshot.editing {
@@ -295,6 +426,18 @@ pub(super) fn input(
         open.selected = 0;
         open.first = 0;
         open.pointer_pick = false;
+    }
+    if before.tab!=filter.snapshot.tab || before.query!=filter.snapshot.query {
+        filter.armed=None;
+        filter.salvage_notice.clear();
+        filter.snapshot.salvage=SalvageView::default();
+    }
+    if filter.salvage_tab() {
+        if let (Some(play),Some(hotkeys),Some(rt))=(play.as_ref(),hotkeys.as_ref(),script.as_mut().and_then(|s|s.rt.as_mut())) {
+            salvage_view(filter,&play.0,rt,&mut sim,hotkeys,salvage_action);
+        } else {
+            filter.snapshot.salvage=SalvageView {message:"Native inventory context unavailable".into(),..Default::default()};
+        }
     }
     if before != filter.snapshot || before_filter != open.filter { open.drawn = None; }
 }
@@ -321,6 +464,7 @@ fn tint(have: u32, need: u64) -> Color {
 /// All row/action IDs refer to the unchanged native View and normal-service guard.
 /// Oversized ingredient lists retain stock UI instead of clipping required data.
 pub(super) fn supports_layout(v: &View, look: &RecipeLook) -> bool {
+    if v.modern.tab==Some(Tab::Salvage){return true;}
     let amount = v.quantity.map_or(1, |(amount, _)| amount.max(1) as u32);
     (v.modern.tab != Some(Tab::Ammo) || (v.modern_outputs.len() <= 4 && v.modern_outputs.iter().all(|(id,name,have,made)| look.row.width(name) <= 235.0
         && look.row.width(&output_line(v,*id,*have,*made,amount))<=235.0))) && v.ingredients.len() <= 7 && v.ingredients.iter().all(|(_, name, have, need)| {
@@ -361,12 +505,20 @@ pub(super) fn spawn(
                 if tab.enabled() { entity.insert((Button, ModernButton::Tab(tab))); }
                 entity.with_children(|b| text(b, &look.row, tab.name(), 14.0, 5.0, color));
             }
-            let query = if v.modern.query.is_empty() { "Search recipes or weapons" } else { &v.modern.query };
+            let query = if v.modern.query.is_empty() {
+                if v.modern.tab==Some(Tab::Salvage) {"Search inventory"} else {"Search recipes or weapons"}
+            } else { &v.modern.query };
             m.spawn((Button, ModernButton::Search, Node { overflow: Overflow::clip(), ..panel(24.0, 124.0, 397.0, 43.0) },
                 BorderColor::all(if v.modern.editing { INK } else { TRACK }))).with_children(|b|
                     text(b, &look.row, query, 8.0, 4.0, INK));
             m.spawn((Button, ModernButton::Clear, panel(427.0, 124.0, 44.0, 43.0), BorderColor::all(TRACK)))
                 .with_children(|b| text(b, &look.row, "X", 12.0, 4.0, INK));
+            if v.modern.tab==Some(Tab::Salvage) {
+                spawn_salvage(m,look,&v.modern.salvage,data,images,bc);
+                m.spawn((Button,RecipeButton::Exit,panel(24.0,665.0,150.0,44.0),BorderColor::all(TRACK)))
+                    .with_children(|b|text(b,&look.row,"Exit",32.0,5.0,INK));
+                return;
+            }
             m.spawn((Button, RecipeButton::Left, panel(24.0, 177.0, 42.0, 35.0), BorderColor::all(TRACK)))
                 .with_children(|b| text(b, &look.row, "<", 10.0, 0.0, INK));
             wrapped(m, &look.row, &v.title, 75.0, 180.0, 340.0, INK);
@@ -457,6 +609,58 @@ pub(super) fn spawn(
     });
 }
 
+fn salvage_button(root:&mut ChildSpawnerCommands,look:&RecipeLook,action:ModernButton,position:(f32,f32,f32),label:&str) {
+    let (x,y,w)=position;
+    root.spawn((Button,action,panel(x,y,w,42.0),BorderColor::all(INK),BackgroundColor(TRACK)))
+        .with_children(|p|text(p,&look.row,label,7.0,4.0,INK));
+}
+
+fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,data:Option<&GameData>,images:&mut Assets<Image>,bc:bool) {
+    salvage_button(root,look,ModernButton::SalvagePage(-1),(24.0,177.0,44.0),"<");
+    salvage_button(root,look,ModernButton::SalvagePage(1),(427.0,177.0,44.0),">");
+    text(root,&look.row,&format!("Inventory {}/{}",v.page+1,v.rows.len().div_ceil(SALVAGE_PAGE).max(1)),80.0,182.0,INK);
+    for (i,row) in v.rows.iter().enumerate().skip(v.page*SALVAGE_PAGE).take(SALVAGE_PAGE) {
+        let y=224.0+(i-v.page*SALVAGE_PAGE) as f32*58.0;
+        let selected=v.selected.is_some_and(|s|s.item==row.selection.item && s.extra==row.selection.extra);
+        root.spawn((Button,ModernButton::SalvageRow(i),Node {overflow:Overflow::clip(),..panel(24.0,y,447.0,54.0)},
+            BorderColor::all(if selected {INK}else{TRACK}),BackgroundColor(if selected {TRACK}else{Color::NONE})))
+            .with_children(|p|{text(p,&look.row,&format!("{}  x{}",row.name,row.owned),8.0,2.0,INK);
+                let condition=row.selection.extra.condition.map_or("".into(),|c|format!("CND {:.0}%",c*100.0));
+                text(p,&look.row,&condition,8.0,25.0,MUTED);});
+    }
+    text(root,&look.row,&format!("Missing material mappings: {}",v.missing),508.0,130.0,MUTED);
+    if let Some(s)=v.selected {
+        if let Some(row)=v.rows.iter().find(|r|r.selection.item==s.item && r.selection.extra==s.extra) {
+            wrapped(root,&look.title,&row.name,508.0,165.0,625.0,INK);
+            if let Some(icon)=row.icon.as_deref() {
+                let path=format!("textures\\{}",icon.trim_start_matches("textures\\").trim_start_matches("Textures\\"));
+                if let Some((img,_))=data.and_then(|d|crate::interface::texture(&path,d,images,bc)) {
+                    root.spawn((at(965.0,222.0,130.0,130.0),ImageNode {color:INK,..ImageNode::new(img)}));
+                }
+            }
+        }
+        salvage_button(root,look,ModernButton::SalvageAmount(-1),(508.0,218.0,50.0),"-");
+        salvage_button(root,look,ModernButton::SalvageAmount(1),(710.0,218.0,50.0),"+");
+        salvage_button(root,look,ModernButton::SalvageMax,(770.0,218.0,86.0),"MAX");
+        text(root,&look.row,&format!("{}",s.quantity),580.0,224.0,INK);
+        text(root,&look.row,"Recovery preview",508.0,282.0,INK);
+        for (i,(name,n)) in v.recovered.iter().take(8).enumerate() {
+            root.spawn(Node {overflow:Overflow::clip(),..at(508.0,320.0+i as f32*32.0,620.0,30.0)})
+                .with_children(|p|text(p,&look.row,&format!("{name}  +{n}"),0.0,0.0,GOOD));
+        }
+        let fits=v.recovered.len()<=8 && v.recovered.iter().all(|(name,n)|look.row.width(&format!("{name}  +{n}"))<=620.0);
+        if v.preview.is_some() && fits {
+            if v.armed {
+                let label=if v.preview.as_ref().is_some_and(|p|p.requires_unique_confirmation) {"Confirm unique"}else{"Confirm"};
+                text(root,&look.row,"Irreversible: review recovery",508.0,600.0,BAD);
+                salvage_button(root,look,ModernButton::SalvageCancel,(704.0,665.0,160.0),"Cancel");
+                salvage_button(root,look,ModernButton::SalvageConfirm,(880.0,665.0,250.0),label);
+            } else {salvage_button(root,look,ModernButton::SalvageArm,(880.0,665.0,250.0),"Dismantle");}
+        } else if v.preview.is_some(){text(root,&look.row,"Recovery too large to confirm here",508.0,600.0,BAD);}
+    }
+    if !v.message.is_empty(){wrapped(root,&look.row,&v.message,508.0,566.0,620.0,BAD);}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,7 +672,7 @@ mod tests {
         assert_eq!(output_tab(Some(*b"IMOD")), Some(Tab::Weapons));
         assert_eq!(output_tab(Some(*b"AMMO")), Some(Tab::Ammo));
         assert_eq!(output_tab(None), None);
-        assert!(!Tab::Repair.enabled() && !Tab::Salvage.enabled());
+        assert!(!Tab::Repair.enabled() && Tab::Salvage.enabled());
     }
     #[test]
     fn ammo_modes_use_actual_record_types() {
@@ -495,6 +699,15 @@ mod tests {
         assert_eq!(filter.apply_skill(changed).skill,recipe.skill);
         filter.snapshot.active=false;
         assert_eq!(filter.apply_skill(recipe.clone()).skill,recipe.skill);
+    }
+    #[test]
+    fn ammo_family_requires_unique_loaded_list_membership() {
+        let families=unique_families(BTreeMap::from([
+            (FormId(1),BTreeSet::from([FormId(10)])),
+            (FormId(2),BTreeSet::from([FormId(10),FormId(11)])),
+        ]));
+        assert_eq!(families.get(&FormId(1)),Some(&FormId(10)));
+        assert!(!families.contains_key(&FormId(2)));
     }
     #[test]
     fn stations_expand_only_between_unique_top_level_categories() {
