@@ -19,6 +19,25 @@ pub(super) struct Silhouette {
     pub alpha: Vec<u8>,
 }
 
+impl Silhouette {
+    /// Fit the real occupied bounds instead of the transparent raster canvas.
+    /// This keeps short weapons legible without distorting their proportions.
+    pub(super) fn trimmed(self)->Option<Self>{
+        if self.width==0 || self.height==0 || self.width.checked_mul(self.height)!=Some(self.alpha.len()){return None;}
+        let (mut x0,mut y0,mut x1,mut y1)=(self.width,self.height,0,0);
+        for (i,&alpha) in self.alpha.iter().enumerate(){
+            if alpha==0 {continue;}
+            let (x,y)=(i%self.width,i/self.width);
+            x0=x0.min(x);y0=y0.min(y);x1=x1.max(x);y1=y1.max(y);
+        }
+        if x0>x1 || y0>y1{return None;}
+        let (width,height)=(x1-x0+1,y1-y0+1);
+        let mut alpha=Vec::with_capacity(width*height);
+        for y in y0..=y1{alpha.extend_from_slice(&self.alpha[y*self.width+x0..=y*self.width+x1]);}
+        Some(Self {width,height,alpha})
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Geometry {
     pub depth: f32,
@@ -265,6 +284,14 @@ mod tests {
         let mask = Silhouette { width: 2, height: 1, alpha: vec![255, 0] };
         let image = weapon(Some("15/15 | 90"), Some(63), Some(&mask), Geometry::default()).unwrap();
         assert_eq!(image.data.unwrap().len(), W * H * 4);
+    }
+    #[test]
+    fn trim_preserves_exact_shape_and_removes_only_transparent_border() {
+        let mask=Silhouette{width:4,height:3,alpha:vec![0,0,0,0,0,255,90,0,0,0,0,0]};
+        let cropped=mask.trimmed().unwrap();
+        assert_eq!((cropped.width,cropped.height),(2,1));
+        assert_eq!(cropped.alpha,vec![255,90]);
+        assert!(Silhouette{width:1,height:1,alpha:vec![0]}.trimmed().is_none());
     }
     #[test]
     fn bilinear_edges_keep_colour_and_alpha_without_dark_fringe() {
