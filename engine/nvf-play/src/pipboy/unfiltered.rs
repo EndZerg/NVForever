@@ -24,12 +24,53 @@ pub(super) fn register(app:&mut App){
     });
 }
 
+/// Original compact 7×7 interface pictograms, rendered with native UI fills.
+/// These are not copied textures or substitute gameplay data.
+#[derive(Clone, Copy)]
+pub(super) enum Glyph { Status, Inventory, Data, Map, Radio, Heart, Bolt, Radiation, Bars, Gear, Faction, Clock, Terminal }
+impl Glyph {
+    fn rows(self) -> [u8; 7] {
+        match self {
+            Self::Status => [0, 0b0010000, 0b0010000, 0b1110111, 0b0001010, 0b0001000, 0],
+            Self::Inventory => [0b0011100, 0b0010100, 0b1111111, 0b1000001, 0b1111111, 0b1000001, 0b1111111],
+            Self::Data => [0b1111110, 0b1000010, 0b1011010, 0b1000010, 0b1011010, 0b1000010, 0b1111110],
+            Self::Map => [0b0011100, 0b0111110, 0b0110110, 0b0111110, 0b0011100, 0b0001000, 0b0001000],
+            Self::Radio => [0b1001001, 0b0101010, 0b0011100, 0b0001000, 0b0011100, 0b0010100, 0b0100010],
+            Self::Heart => [0b0110110, 0b1111111, 0b1111111, 0b0111110, 0b0011100, 0b0001000, 0],
+            Self::Bolt => [0b0001100, 0b0011000, 0b0111110, 0b0001100, 0b0011000, 0b0110000, 0b0100000],
+            Self::Radiation => [0b0011100, 0b0100010, 0b0101010, 0b0011100, 0b0101010, 0b0100010, 0b0011100],
+            Self::Bars => [0b0000001, 0b0000001, 0b0001001, 0b0001001, 0b0101001, 0b0101001, 0b1111111],
+            Self::Gear => [0b0010100, 0b0111110, 0b1100011, 0b0101010, 0b1100011, 0b0111110, 0b0010100],
+            Self::Faction => [0b0101010, 0b0101010, 0b0000000, 0b1111111, 0b1111111, 0b1010101, 0b1010101],
+            Self::Clock => [0b0011100, 0b0101010, 0b1001001, 0b1001101, 0b1000001, 0b0100010, 0b0011100],
+            Self::Terminal => [0b0011100, 0b0100010, 0b1101011, 0b1101011, 0b1101011, 0b0100010, 0b0011100],
+        }
+    }
+}
+
+pub(super) fn glyph(p: &mut ChildSpawnerCommands, c: &mut Ctx, icon: Glyph, origin: Vec2, size: f32, color: Color) {
+    let pitch = size / 7.0;
+    // Merge adjacent filled pixels in each row into a single rectangle.
+    for (y, bits) in icon.rows().into_iter().enumerate() {
+        let mut x = 0;
+        while x < 7 {
+            if bits & (1 << (6 - x)) == 0 { x += 1; continue; }
+            let start = x;
+            while x < 7 && bits & (1 << (6 - x)) != 0 { x += 1; }
+            c.line(p, origin.x + start as f32 * pitch, origin.y + y as f32 * pitch, (x - start) as f32 * pitch, pitch, color);
+        }
+    }
+}
+
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum Section{Status,Inventory,Data,Map,Radio}
 impl Section{
     const ALL:[Self;5]=[Self::Status,Self::Inventory,Self::Data,Self::Map,Self::Radio];
     fn name(self)->&'static str{
         match self{Self::Status=>"STATUS",Self::Inventory=>"INVENTORY",Self::Data=>"DATA",Self::Map=>"MAP",Self::Radio=>"RADIO"}
+    }
+    fn icon(self)->Glyph {
+        match self { Self::Status=>Glyph::Status, Self::Inventory=>Glyph::Inventory, Self::Data=>Glyph::Data, Self::Map=>Glyph::Map, Self::Radio=>Glyph::Radio }
     }
     fn current(page:Page,tab:usize)->Self{
         match page{
@@ -99,15 +140,14 @@ pub(super) fn draw(root:&mut ChildSpawnerCommands,c:&mut Ctx,page:Page,tab:usize
         let x=frame::MAIN.min.x+i as f32*cell;
         let width=cell-4.0;
         let selected=current==section;
-        let font=if c.width(2,section.name())<=width-8.0 && c.line_height(2)<=height{2}else{1};
-        let text_top=(height-c.line_height(font)).max(0.0)/2.0;
+        let color = if selected { bright } else { crate::interface::pipboy_amber(frame::DIMMED) };
         root.spawn((crate::interface::at(x,y,width,height),SectionButton(section),Pickable::default()))
             .with_children(|b|{
                 c.boxed(b,Rect::new(0.0,0.0,width,height),ink,
                     selected.then_some(ink.with_alpha(0.38)));
                 if selected { c.line(b, 2.0, height - 4.0, width - 4.0, 2.0, bright); }
-                c.text(b,font,section.name(),width/2.0,text_top,Align::Centre,
-                    if selected{bright}else{crate::interface::pipboy_amber(frame::DIMMED)});
+                glyph(b, c, section.icon(), Vec2::new(9.0, 9.0), 21.0, color);
+                c.compact_text(b, 2, section.name(), Rect::new(36.0, 5.0, width - 7.0, height - 5.0), Align::Centre, color);
             }).observe(click);
     }
 }

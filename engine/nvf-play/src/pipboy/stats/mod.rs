@@ -599,7 +599,7 @@ pub fn prepare(
         let controller = input.bindings.as_ref().is_some_and(|b| b.device == crate::bindings::InputDevice::Controller);
         let eff = tab == 0 && view.status == 2;
         let push = if controller && (overview_active || eff || (1..=3).contains(&tab)) { crate::pad::stick(&input.pads, false).y } else { 0.0 };
-        let step = if overview_active { 30.0 } else if eff { EFF_ROW } else { DESC_STEP };
+        let step = if overview_active { overview::REP_SCROLL_STEP } else if eff { EFF_ROW } else { DESC_STEP };
         let by = stick_steps(&mut mem.stick, push, input.time.delta_secs_f64() as f32, step);
         if by != 0 {
             change(&mut view, |v| if overview_active { overview::scroll(v, by, rep_len) } else if eff { v.scroll_effects(by) } else { v.scroll_desc(by) });

@@ -184,6 +184,25 @@ impl Kit {
     }
 }
 
+/// The largest scale at or below 1.0 that fits a compact native label.
+fn compact_scale(width: f32, height: f32, available_width: f32, available_height: f32) -> f32 {
+    if ![width, height, available_width, available_height].iter().all(|v| v.is_finite())
+        || width < 0.0 || height <= 0.0 || available_width <= 0.0 || available_height <= 0.0 {
+        return 0.0;
+    }
+    (available_width / width.max(1.0)).min(available_height / height).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+#[test]
+fn unfiltered_pipboy_compact_text_respects_width_and_height() {
+    assert_eq!(compact_scale(200.0, 40.0, 100.0, 30.0), 0.5);
+    assert_eq!(compact_scale(80.0, 40.0, 100.0, 20.0), 0.5);
+    assert_eq!(compact_scale(10.0, 10.0, 100.0, 100.0), 1.0);
+    assert_eq!(compact_scale(10.0, 10.0, 0.0, 10.0), 0.0);
+    assert_eq!(compact_scale(f32::NAN, 10.0, 10.0, 10.0), 0.0);
+}
+
 /// Where a text's letters start for a given anchor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
@@ -269,6 +288,23 @@ impl<'a> Ctx<'a> {
     /// The height of a text's line in font `font`.
     pub fn line_height(&self, font: usize) -> f32 {
         self.kit.face(font).font.size
+    }
+
+    /// A compact, explicitly bounded label for the opt-in Unfiltered interface.
+    /// The stock menus continue to use their original font sizes and hint renderer.
+    pub(super) fn compact_text(&mut self, p: &mut ChildSpawnerCommands, font: usize, s: &str, r: Rect, align: Align, color: Color) {
+        let face = self.kit.face(font);
+        let line = face.font.lines(s, None).into_iter().next().unwrap_or_default();
+        let scale = compact_scale(line.width, face.font.size, r.width(), r.height());
+        if scale <= 0.0 { return; }
+        let width = line.width * scale;
+        let x = match align {
+            Align::Left => r.min.x,
+            Align::Right => r.max.x - width,
+            Align::Centre => r.center().x - width / 2.0,
+        };
+        let top = r.min.y + (r.height() - face.font.size * scale) / 2.0;
+        crate::interface::set_scaled_bitmap_line(p, face, &line, x, top + base(&face.font) * scale, scale, color, ());
     }
 
     /// Draw one line of `s` whose top is at `top`; returns its width.

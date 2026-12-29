@@ -2,6 +2,7 @@
 //! No gameplay rules are implemented here. Final Ranger art and screenshot parity are separate.
 use super::{Align, Ctx, Snapshot, Spot, StatsView, BOY_FACE, FACE, HEAD, LIMB_PIECES, LINE, TORSO};
 use crate::interface::{at, pipboy_amber as amber};
+use super::super::unfiltered::{glyph, Glyph};
 use bevy::prelude::*;
 
 const LEFT: Rect = Rect { min: Vec2::new(50.0, 50.0), max: Vec2::new(320.0, 552.0) };
@@ -10,7 +11,11 @@ const SPECIAL: Rect = Rect { min: Vec2::new(328.0, 126.0), max: Vec2::new(565.0,
 const DERIVED: Rect = Rect { min: Vec2::new(328.0, 384.0), max: Vec2::new(565.0, 552.0) };
 const CORE: Rect = Rect { min: Vec2::new(573.0, 126.0), max: Vec2::new(905.0, 300.0) };
 const REP: Rect = Rect { min: Vec2::new(573.0, 308.0), max: Vec2::new(905.0, 552.0) };
-const REP_ROWS: usize = 6;
+const REP_ROWS: usize = 8;
+const REP_PITCH: f32 = 23.0;
+pub(super) const REP_SCROLL_STEP: f32 = REP_PITCH;
+const REP_FIRST: f32 = 340.0;
+const REP_FOOT: f32 = 521.0;
 const FONT: usize = 3;
 const RANGER_TEXTURE: &str = "Interface\\Unfiltered\\RangerCondition.dds";
 
@@ -24,7 +29,13 @@ fn panel(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, title: &str) {
     c.boxed(p, r, line, Some(amber(22.0).with_alpha(0.32)));
     if !title.is_empty() {
         c.line(p, r.min.x + 2.0, r.min.y + 2.0, r.width() - 4.0, 27.0, amber(55.0).with_alpha(0.32));
-        c.text(p, FONT, title, r.min.x + 8.0, r.min.y + 3.0, Align::Left, c.bright());
+        let icon = match title {
+            "CONDITION" => Glyph::Status, "S.P.E.C.I.A.L." => Glyph::Bars,
+            "DERIVED STATS" => Glyph::Gear, "CORE STATS" => Glyph::Heart,
+            _ => Glyph::Faction,
+        };
+        glyph(p, c, icon, Vec2::new(r.min.x + 7.0, r.min.y + 6.0), 18.0, c.bright());
+        c.compact_text(p, FONT, title, Rect::new(r.min.x + 32.0, r.min.y + 2.0, r.max.x - 6.0, r.min.y + 28.0), Align::Left, c.bright());
         c.line(p, r.min.x + 2.0, r.min.y + 29.0, r.width() - 4.0, 1.0, line);
     }
 }
@@ -52,10 +63,11 @@ fn segments(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, fraction: f32, c
 
 fn row(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, name: &str, value: &str) {
     let right = r.max.x - 7.0;
-    let room = (r.width() - c.width(FONT, value) - 22.0).max(0.0);
-    let name = super::fit_text_width(c, FONT, name, room);
-    c.text(p, FONT, &name, r.min.x + 7.0, r.min.y, Align::Left, c.bright());
-    c.text(p, FONT, value, right, r.min.y, Align::Right, c.bright());
+    let value_width = (r.width() * 0.36).max(25.0);
+    let value_left = right - value_width;
+    let height = r.height().min(24.0);
+    c.compact_text(p, FONT, name, Rect::new(r.min.x + 7.0, r.min.y, value_left - 5.0, r.min.y + height), Align::Left, c.bright());
+    c.compact_text(p, FONT, value, Rect::new(value_left, r.min.y, right, r.min.y + height), Align::Right, c.bright());
 }
 
 fn meter(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, name: &str, value: Option<(f64, f64)>) {
@@ -65,8 +77,7 @@ fn meter(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, name: &str, value: 
 
 fn text_button(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, label: &str) {
     c.boxed(p, r, amber(LINE), Some(amber(50.0).with_alpha(0.25)));
-    let label = super::fit_text_width(c, FONT, label, r.width() - 10.0);
-    c.text(p, FONT, &label, r.min.x + r.width() / 2.0, r.min.y + 3.0, Align::Centre, c.bright());
+    c.compact_text(p, FONT, label, Rect::new(r.min.x + 4.0, r.min.y + 2.0, r.max.x - 4.0, r.max.y - 2.0), Align::Centre, c.bright());
 }
 
 fn paperdoll(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) -> bool {
@@ -122,11 +133,10 @@ fn condition(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &StatsView, s: &Snaps
         c.line(p, x, y.min(edge), 1.0, (y - edge).abs().max(1.0), amber(LINE));
         let active = v.limb == Some(i) || v.hover == Some(Spot::Limb(i));
         c.boxed(p, r, if active { c.bright() } else { amber(LINE) }, Some(amber(10.0)));
-        let name = super::fit_text_width(c, FONT, name, r.width() - 6.0);
-        c.text(p, FONT, &name, centre.x, r.min.y + 1.0, Align::Centre, c.bright());
+        c.compact_text(p, FONT, name, Rect::new(r.min.x + 4.0, r.min.y + 1.0, r.max.x - 4.0, r.min.y + 17.0), Align::Centre, c.bright());
         let known = s.game && s.overview.limb_known[i];
         let value = if !known { "--".into() } else if s.limbs[i] <= 0.0 { "Crippled".into() } else { format!("{:.0}%", s.limbs[i] * 100.0) };
-        c.text(p, FONT, &value, centre.x, r.min.y + 17.0, Align::Centre, c.bright());
+        c.compact_text(p, FONT, &value, Rect::new(r.min.x + 4.0, r.min.y + 17.0, r.max.x - 4.0, r.max.y - 9.0), Align::Centre, c.bright());
         segments(p, c, Rect::new(r.min.x + 5.0, r.max.y - 7.0, r.max.x - 3.0, r.max.y - 3.0), if known { fraction(Some((s.limbs[i], 1.0))) } else { 0.0 }, 8);
         super::spot(p, r, Spot::Limb(i));
     }
@@ -166,26 +176,26 @@ fn reputation(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &
     let list = &s.overview.standings;
     v.overview_top = bounded_top(v.overview_top, 0, list.len());
     for (i, st) in list.iter().skip(v.overview_top).take(REP_ROWS).enumerate() {
-        let y = REP.min.y + 33.0 + i as f32 * 30.0;
-        // Display the actual title and separate three-tier fame/infamy tracks, not a fictional single score.
-        row(p, c, Rect::new(REP.min.x, y, REP.max.x, y + 20.0), &st.name, &st.title);
+        let y = REP_FIRST + i as f32 * REP_PITCH;
+        // Eight compact rows, with separate real fame and infamy tiers.
+        row(p, c, Rect::new(REP.min.x, y, REP.max.x, y + 18.0), &st.name, &st.title);
         if let Some((_, [fame, infamy])) = s.overview.rep_levels.iter().find(|(form, _)| *form == st.form) {
             let x = REP.min.x + 8.0;
-            segments(p, c, Rect::new(x, y + 24.0, x + 70.0, y + 28.0), *fame as f32 / 3.0, 3);
-            segments(p, c, Rect::new(x + 76.0, y + 24.0, x + 146.0, y + 28.0), *infamy as f32 / 3.0, 3);
+            segments(p, c, Rect::new(x, y + 19.0, x + 48.0, y + 22.0), *fame as f32 / 3.0, 3);
+            segments(p, c, Rect::new(x + 55.0, y + 19.0, x + 103.0, y + 22.0), *infamy as f32 / 3.0, 3);
         }
     }
     if list.is_empty() {
-        c.text(p, FONT, "No reputation data", REP.center().x, REP.min.y + 65.0, Align::Centre, amber(LINE));
+        c.compact_text(p, FONT, "No reputation data", Rect::new(REP.min.x + 8.0, REP.min.y + 60.0, REP.max.x - 8.0, REP.min.y + 88.0), Align::Centre, amber(LINE));
     }
     if list.len() > REP_ROWS {
         for (label, by, x) in [("Prev", -1, REP.min.x + 6.0), ("Next", 1, REP.max.x - 76.0)] {
-            let r = Rect::new(x, 521.0, x + 70.0, 548.0);
+            let r = Rect::new(x, REP_FOOT + 4.0, x + 70.0, 550.0);
             text_button(p, c, r, label);
             p.spawn((at(r.min.x, r.min.y, r.width(), r.height()), RepStep(by), Pickable::default())).observe(rep_click);
         }
         let count = format!("{}-{} / {}", v.overview_top + 1, (v.overview_top + REP_ROWS).min(list.len()), list.len());
-        c.text(p, FONT, &count, REP.center().x, 523.0, Align::Centre, c.bright());
+        c.compact_text(p, FONT, &count, Rect::new(REP.min.x + 81.0, REP_FOOT + 4.0, REP.max.x - 81.0, 550.0), Align::Centre, c.bright());
     }
 }
 
@@ -193,10 +203,10 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView,
     v.set_status_pages(3);
     condition(p, c, v, s);
     panel(p, c, HEADER, "");
-    let name = super::fit_text_width(c, FONT, &s.name, 240.0);
-    c.text(p, FONT, &name, HEADER.min.x + 8.0, HEADER.min.y + 4.0, Align::Left, c.bright());
+    glyph(p, c, Glyph::Terminal, Vec2::new(HEADER.min.x + 10.0, HEADER.min.y + 17.0), 35.0, c.bright());
+    c.compact_text(p, FONT, &s.name, Rect::new(HEADER.min.x + 52.0, HEADER.min.y + 3.0, HEADER.min.x + 238.0, HEADER.min.y + 32.0), Align::Left, c.bright());
     let level = s.level.map_or("Level --".into(), |l| format!("Level {l}"));
-    c.text(p, FONT, &level, HEADER.min.x + 8.0, HEADER.min.y + 33.0, Align::Left, c.bright());
+    c.compact_text(p, FONT, &level, Rect::new(HEADER.min.x + 52.0, HEADER.min.y + 34.0, HEADER.min.x + 238.0, HEADER.max.y - 4.0), Align::Left, c.bright());
     let xp = Rect::new(HEADER.min.x + 245.0, HEADER.min.y + 5.0, HEADER.max.x - 5.0, HEADER.max.y - 5.0);
     row(p, c, xp, "XP", &super::figures(s.xp));
     bar(p, c, Rect::new(xp.min.x + 7.0, xp.max.y - 13.0, xp.max.x - 7.0, xp.max.y - 2.0), fraction(s.overview.xp_progress.map(|v| (v, 1.0))));
@@ -217,9 +227,10 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView,
         row(p, c, Rect::new(DERIVED.min.x, y, DERIVED.max.x, y + 29.0), name, &value);
     }
     panel(p, c, CORE, "CORE STATS");
-    for (i, (name, value)) in [("Health (HP)", s.hp), ("Action Points (AP)", s.ap), ("Radiation (RAD)", s.overview.rad_known.then_some((s.rads, super::RAD_MAX)))].into_iter().enumerate() {
+    for (i, (name, value, icon)) in [("Health (HP)", s.hp, Glyph::Heart), ("Action Points (AP)", s.ap, Glyph::Bolt), ("Radiation (RAD)", s.overview.rad_known.then_some((s.rads, super::RAD_MAX)), Glyph::Radiation)].into_iter().enumerate() {
         let y = CORE.min.y + 30.0 + i as f32 * 46.0;
-        meter(p, c, Rect::new(CORE.min.x, y, CORE.max.x, y + 43.0), name, value);
+        glyph(p, c, icon, Vec2::new(CORE.min.x + 9.0, y + 7.0), 23.0, c.bright());
+        meter(p, c, Rect::new(CORE.min.x + 36.0, y, CORE.max.x, y + 43.0), name, value);
     }
     reputation(p, c, v, s);
 
@@ -234,10 +245,11 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView,
         super::spot(p, r, spot);
     }
     c.line(p, 50.0, 601.0, 855.0, 1.0, amber(LINE));
-    let when = super::fit_text_width(c, FONT, &s.overview.date_time, 400.0);
-    let place = super::fit_text_width(c, FONT, &s.overview.place, 400.0);
-    c.text(p, FONT, &when, 50.0, 607.0, Align::Left, c.bright());
-    c.text(p, FONT, &place, 905.0, 607.0, Align::Right, c.bright());
+    glyph(p, c, Glyph::Clock, Vec2::new(53.0, 609.0), 19.0, c.bright());
+    glyph(p, c, Glyph::Terminal, Vec2::new(465.0, 608.0), 24.0, c.bright());
+    glyph(p, c, Glyph::Map, Vec2::new(530.0, 609.0), 19.0, c.bright());
+    c.compact_text(p, FONT, &s.overview.date_time, Rect::new(80.0, 604.0, 442.0, 632.0), Align::Left, c.bright());
+    c.compact_text(p, FONT, &s.overview.place, Rect::new(555.0, 604.0, 905.0, 632.0), Align::Right, c.bright());
 }
 
 #[cfg(test)]
@@ -262,9 +274,10 @@ mod tests {
     #[test]
     fn unfiltered_pipboy_overview_reputation_can_reach_last_row() {
         assert_eq!(bounded_top(0, -1, 15), 0);
-        assert_eq!(bounded_top(0, 50, 15), 9);
-        assert_eq!(bounded_top(9, -1, 15), 8);
+        assert_eq!(bounded_top(0, 50, 15), 7);
+        assert_eq!(bounded_top(7, -1, 15), 6);
         assert_eq!(bounded_top(9, 0, 2), 0);
+        assert!(REP_FIRST + (REP_ROWS - 1) as f32 * REP_PITCH + 22.0 <= REP_FOOT + 4.0);
     }
     #[test]
     fn unfiltered_pipboy_overview_panels_fit_native_canvas_without_overlap() {
