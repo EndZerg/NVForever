@@ -67,6 +67,8 @@ use bevy::image::CompressedImageFormatSupport;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use crate::ui_pointer::{Button, PointerState};
+
+mod unfiltered_workbench;
 use fnv_game::crafting::{missing, recipe_count, skill_name, RecipeDef, RECIPE_MENU};
 use fnv_sim::FormId;
 use nvf_assets::GameData;
@@ -167,7 +169,7 @@ impl Plugin for CraftingPlugin {
             .init_resource::<ImprovedRecipeMemory>()
             .add_message::<RecipeInput>()
             .insert_resource(RecipeAid(aid))
-            .add_systems(Update, (scripts_open, (keys.in_set(NormalInput), draw).chain().run_if(in_state(PlayState::Menu))).chain().in_set(PlaySet::Ui))
+            .add_systems(Update, (scripts_open, (unfiltered_workbench::input, keys.in_set(NormalInput), draw).chain().run_if(in_state(PlayState::Menu))).chain().in_set(PlaySet::Ui))
             .add_systems(OnExit(PlayState::Menu), close)
             .add_systems(Update, forget_closed.in_set(PlaySet::Ui));
     }
@@ -299,6 +301,7 @@ pub struct Open {
     pub(crate) pointer_pick: bool,
     /// A count of the keys' and the wheel's moves, for that list to show its row after one.
     pub(crate) navigated: u32,
+    modern: unfiltered_workbench::Filter,
 }
 
 impl Open {
@@ -358,6 +361,7 @@ pub(crate) struct RowView {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct View {
     title: String,
+    modern: unfiltered_workbench::Snapshot,
     pub(crate) rows: Vec<RowView>,
     /// The subcategories the arrows go through, by name.
     pub(crate) filters: usize,
@@ -393,7 +397,7 @@ pub(crate) struct View {
 impl View {
     pub(crate) fn normal_quantity(&self)->Option<(i32,i32)> {self.quantity}
     pub(crate) fn normal_matches(&self,other:&Self)->bool {
-        self.rows==other.rows && self.filters==other.filters
+        self.modern==other.modern && self.rows==other.rows && self.filters==other.filters
             && self.subcategory==other.subcategory && self.filtered==other.filtered && self.selected==other.selected
             && self.skill.as_ref().map(|(_,have,need)|(*have,*need))==other.skill.as_ref().map(|(_,have,need)|(*have,*need))
             && self.ingredients==other.ingredients && self.quantity==other.quantity
@@ -451,6 +455,7 @@ pub(crate) fn weight_text(w: f32) -> String {
 pub(crate) fn refresh_open(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &mut Open) {
     let keep = open.drawn.as_ref().and_then(|d| d.rows.get(d.selected)).map(|r| r.recipe);
     open.drawn = None;
+    open.modern.rebuild(sim.forms);
     let v = view(rt, sim, open);
     open.selected = keep
         .and_then(|id| v.rows.iter().position(|r| r.recipe == id))
@@ -502,7 +507,7 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
         let have = |rt: &mut crate::script::Runtime, item: FormId| rt.game.world.item_count(FormId::PLAYER_REF, item).unwrap_or(0) as i64;
         // The recipes that can be made now come first, each part by name (owner's
         // request 2026-10-26).
-        let mut listed: Vec<(&RecipeDef, bool)> = all.iter().filter(|r| filter.is_none_or(|f| r.subcategory == Some(f))).map(|r| (r.as_ref(), lacks(rt, r).is_empty())).collect();
+        let mut listed: Vec<(&RecipeDef, bool)> = all.iter().filter(|r| filter.is_none_or(|f| r.subcategory == Some(f)) && open.modern.matches(r.as_ref(), forms)).map(|r| (r.as_ref(), lacks(rt, r).is_empty())).collect();
         listed.sort_by_key(|&(_, ready)| !ready);
         let shown: Vec<&RecipeDef> = listed.iter().map(|l| l.0).collect();
         let ysi_on = rt.game.ysi_active();
@@ -552,7 +557,7 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
         let first = if open.pointer_pick {open.first.min(rows.len().saturating_sub(1))}
             else {keep_in_view(open.first, selected, rows.len(), ROWS)};
         let filtered = known - rows.len();
-        View { title, rows, filters: subs.len(), subcategory, filtered, selected, first, made_at, skill, skill_record, ingredients, ingredient_ysi, weight, value, icon, effects: None, quantity: open.quantity, labels: crate::pad::labels(), wasd: rt.game.tweaks.wasd_as_arrow_keys }
+        View { title, modern: open.modern.snapshot.clone(), rows, filters: subs.len(), subcategory, filtered, selected, first, made_at, skill, skill_record, ingredients, ingredient_ysi, weight, value, icon, effects: None, quantity: open.quantity, labels: crate::pad::labels(), wasd: rt.game.tweaks.wasd_as_arrow_keys }
     })
 }
 
@@ -586,7 +591,7 @@ fn scripts_open(
             open.drawn = None;
             view(rt, &mut sim, open)
         } else {
-            *open = Open { category: r.category, station: r.station, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0 };
+            *open = Open { category: r.category, station: r.station, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0, modern: unfiltered_workbench::Filter::default() };
             view(rt, &mut sim, open)
         };
         rt.game.set_recipe_menu(Some((Some(open.category), v.rows.get(v.selected).map(|r| r.recipe))));
@@ -598,7 +603,7 @@ fn scripts_open(
     }
     let Some(r) = rt.game.recipe_requests.pop() else { return };
     rt.game.recipe_requests.clear();
-    let mut open = Open { category: r.category, station: r.station, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0 };
+    let mut open = Open { category: r.category, station: r.station, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0, modern: unfiltered_workbench::Filter::default() };
     let v = open_view_with_improved_memory(rt, &mut sim, &mut open, &memory);
     rt.game.set_recipe_menu(Some((Some(open.category), v.rows.get(v.selected).map(|r| r.recipe))));
     let name = rt.game.data.recipe_categories.get(&r.category).map_or_else(|| r.category.to_string(), |c| c.name.clone());
@@ -654,6 +659,12 @@ fn keys(
     let pointer_moved = moved.read().count() > 0;
     let Some(open) = menu.0.as_mut() else { return };
     let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) else { return };
+    // Modern search consumes typing and filter clicks before native navigation/crafting.
+    let consumed = std::mem::take(&mut open.modern.consumed);
+    if consumed || open.modern.editing() {
+        for token in normal_tokens { normal.discard(token); }
+        return;
+    }
     // A world aid (`crate::pause::WorldAidClock`).
     let now = time.world_secs();
     let mut acts = Vec::new();
@@ -1467,6 +1478,7 @@ fn spawn(commands: &mut Commands, look: &RecipeLook, presentation:(&View,crate::
                 });
             }
         });
+        if v.modern.active { unfiltered_workbench::fallback_controls(root, look); }
         // The "How many?" prompt over the menu (module notes).
         if let Some(quantity) = v.quantity {
             spawn_prompt(root, quantity, words, kit, data, images, bc, glyphs);
@@ -1616,7 +1628,12 @@ fn draw(
     let kit = kit.get_or_make(|| crate::menu::look::Kit::load(data.as_deref(), &mut images, bc));
         kit.set_text_size(text_size);
     let words = crate::menu::look::quantity_words(Some(&rt.game));
-    spawn(&mut commands, &look, (&v,crate::menu::normal_services::Guard::Workbench {category:open.category,station:open.station,filter:open.filter,view:Box::new(v.clone())}), &words, kit, data.as_deref(), &mut images, bc, &glyphs);
+    let guard = crate::menu::normal_services::Guard::Workbench {category:open.category,station:open.station,filter:open.filter,view:Box::new(v.clone())};
+    if v.modern.active && unfiltered_workbench::supports_layout(&v, &look) {
+        unfiltered_workbench::spawn(&mut commands, &look, &v, guard, &words, kit, data.as_deref(), &mut images, bc, &glyphs);
+    } else {
+        spawn(&mut commands, &look, (&v, guard), &words, kit, data.as_deref(), &mut images, bc, &glyphs);
+    }
     if v.effects.is_some() && open.drawn.as_ref().is_none_or(|d| d.selected != v.selected) {
         info!("recipe menu: {} effects: {}", v.rows.get(v.selected).map_or("", |r| r.label.as_str()), v.effects.as_deref().unwrap_or(""));
     }
@@ -1667,7 +1684,7 @@ fn close(
 #[cfg(feature = "report-test-support")]
 #[doc(hidden)]
 pub fn report_progress_fixture(step: usize) -> RecipeMenu {
-    let mut o = Open { category: FormId(42), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: step as u32 };
+    let mut o = Open { category: FormId(42), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: step as u32, modern: unfiltered_workbench::Filter::default() };
     if step >= 1 {
         o.selected = 1;
     }
@@ -1685,6 +1702,7 @@ pub fn report_progress_fixture(step: usize) -> RecipeMenu {
     }
     o.drawn = Some(View {
         title: String::new(),
+        modern: unfiltered_workbench::Snapshot::default(),
         rows: (0..20).map(|i| RowView { recipe: FormId(100 + i), label: format!("Synthetic recipe {i}"), ready: true, ysi: None }).collect(),
         filters: 1,
         subcategory: None,
@@ -1965,7 +1983,7 @@ mod tests {
         sim.world.add_item(FormId::PLAYER_REF, FormId(ING_NEG), 4).unwrap();
         sim.world.add_item(FormId::PLAYER_REF, FormId(ING_POS), 5).unwrap();
 
-        let open = Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0 };
+        let open = Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0, modern: unfiltered_workbench::Filter::default() };
         let v = view(rt, &mut sim, &open);
         assert_eq!(v.rows.len(), 1);
         assert!(v.rows[0].ready, "recipe with -5 ingredient and sufficient positive ingredient is ready");
@@ -2095,7 +2113,7 @@ mod tests {
         let rt = script.rt.as_mut().unwrap();
         let mut sim = SimState { forms: rt.game.world.forms, refs: rt.game.world.placed, world: fnv_sim::World::new(rt.game.world.forms, rt.game.world.placed, fnv_sim::SimConfig::default()) };
 
-        let mut open = Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0 };
+        let mut open = Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0, modern: unfiltered_workbench::Filter::default() };
         let initial = view(rt, &mut sim, &open);
         assert_eq!(initial.rows.iter().map(|r| (r.recipe, r.ready)).collect::<Vec<_>>(), vec![(FormId(RCPE_B), true), (FormId(RCPE_A), false)]);
         open.selected = 0;
@@ -2514,27 +2532,27 @@ End
         let mut memory = ImprovedRecipeMemory::default();
 
         // Remember selecting row 1 (Beta Stew) under filter 0, even with open.drawn == None.
-        let closed = Open { category: FormId(CAT), station: None, filter: 0, selected: 1, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0 };
+        let closed = Open { category: FormId(CAT), station: None, filter: 0, selected: 1, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0, modern: unfiltered_workbench::Filter::default() };
         remember_improved_selection(rt, &mut sim, &closed, &mut memory);
 
         // Vanilla default (improved_recipe_menu == false): re-open stays at row 0.
         assert!(!rt.game.improved_recipe_menu());
-        let mut reopen_vanilla = Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0 };
+        let mut reopen_vanilla = Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0, modern: unfiltered_workbench::Filter::default() };
         let v_vanilla = open_view_with_improved_memory(rt, &mut sim, &mut reopen_vanilla, &memory);
         assert_eq!(reopen_vanilla.selected, 0);
         assert_eq!(v_vanilla.rows[v_vanilla.selected].recipe, FormId(RCPE_A));
 
         // With EnableImprovedRecipeMenu enabled: re-open restores Beta Stew at row 1.
         rt.game.other.unlisted2.improved_recipe_menu = true;
-        let mut reopen_irm = Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0 };
+        let mut reopen_irm = Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0, modern: unfiltered_workbench::Filter::default() };
         let v_irm = open_view_with_improved_memory(rt, &mut sim, &mut reopen_irm, &memory);
         assert_eq!(reopen_irm.selected, 1);
         assert_eq!(v_irm.rows[v_irm.selected].recipe, FormId(RCPE_B));
 
         // Subcategory filter memory: remember filter=1 (Food) + Beta Stew, restore on re-open.
-        let closed_filtered = Open { category: FormId(CAT), station: None, filter: 1, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0 };
+        let closed_filtered = Open { category: FormId(CAT), station: None, filter: 1, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0, modern: unfiltered_workbench::Filter::default() };
         remember_improved_selection(rt, &mut sim, &closed_filtered, &mut memory);
-        let mut reopen_filtered = Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0 };
+        let mut reopen_filtered = Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0, modern: unfiltered_workbench::Filter::default() };
         let v_filtered = open_view_with_improved_memory(rt, &mut sim, &mut reopen_filtered, &memory);
         assert_eq!(reopen_filtered.filter, 1);
         assert_eq!(reopen_filtered.selected, 0);
@@ -2593,7 +2611,7 @@ End
                 .insert_resource(script)
                 .insert_resource(sim)
                 .init_resource::<ButtonInput<KeyCode>>()
-                .insert_resource(RecipeMenu(Some(Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0 })))
+                .insert_resource(RecipeMenu(Some(Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0, modern: unfiltered_workbench::Filter::default() })))
                 .init_resource::<ImprovedRecipeMemory>()
                 .init_resource::<RecipeAid>()
                 .init_resource::<crate::pause::PlayClock>()
