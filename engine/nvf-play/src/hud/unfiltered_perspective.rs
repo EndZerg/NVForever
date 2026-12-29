@@ -9,6 +9,7 @@ use swash::FontRef;
 const W: usize = 512;
 const H: usize = 192;
 const MARGIN: f32 = 0.14;
+pub(super) const VITAL_BAR_WIDTH:u16=232;
 const AMBER: [u8; 3] = [202, 156, 82];
 
 #[derive(Clone, Debug)]
@@ -109,6 +110,17 @@ impl Canvas {
         }
         Some(())
     }
+    /// A thin subdued rim, matching the reference's low-key panel rather
+    /// than the bright stock brackets. Every edge is warped with the text.
+    fn backing(&mut self,geo:Geometry){
+        self.rect(2,2,508,188,[9,8,6],(geo.opacity*255.0).round() as u8);
+        let rim=(geo.opacity*105.0).round() as u8;
+        self.rect(2,2,508,2,geo.ink,rim);
+        self.rect(2,188,508,2,geo.ink,rim);
+        self.rect(2,4,2,184,geo.ink,rim);
+        self.rect(508,4,2,184,geo.ink,rim);
+    }
+
     fn image(self, geo: Geometry, right: bool) -> Image {
         let mut warped = vec![0; W * H * 4];
         for y in 0..H {
@@ -117,16 +129,39 @@ impl Canvas {
                 let py = (y as f32 / (H-1) as f32 - MARGIN) / (1.0 - 2.0*MARGIN);
                 let (u,v) = geo.inverse(px, py, right);
                 if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) { continue; }
-                let sx = (u * (W-1) as f32).round() as usize;
-                let sy = (v * (H-1) as f32).round() as usize;
-                let src = (sy * W + sx) * 4;
+                let rgba=sample_rgba(&self.0,W,H,u*(W-1) as f32,v*(H-1) as f32);
                 let dst = (y * W + x) * 4;
-                warped[dst..dst+4].copy_from_slice(&self.0[src..src+4]);
+                warped[dst..dst+4].copy_from_slice(&rgba);
             }
         }
         Image::new(Extent3d { width: W as u32, height: H as u32, depth_or_array_layers: 1 },
             TextureDimension::D2, warped, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
     }
+}
+
+/// Bilinear interpolation in premultiplied-alpha space. Transparent pixels
+/// do not contaminate the edge colour with black, and diagonal text, bars
+/// and rims are sampled by one common transform.
+fn sample_rgba(src:&[u8],w:usize,h:usize,x:f32,y:f32)->[u8;4] {
+    let x0=(x.floor() as usize).min(w-1);
+    let y0=(y.floor() as usize).min(h-1);
+    let x1=(x0+1).min(w-1);
+    let y1=(y0+1).min(h-1);
+    let fx=x.fract();
+    let fy=y.fract();
+    let taps=[(x0,y0,(1.0-fx)*(1.0-fy)),(x1,y0,fx*(1.0-fy)),
+        (x0,y1,(1.0-fx)*fy),(x1,y1,fx*fy)];
+    let mut alpha=0.0;
+    let mut rgb=[0.0;3];
+    for (x,y,weight) in taps{
+        let i=(y*w+x)*4;
+        let a=f32::from(src[i+3])*weight;
+        alpha+=a;
+        for (c,total) in rgb.iter_mut().enumerate(){*total+=f32::from(src[i+c])*a;}
+    }
+    if alpha<=0.0 {return [0;4];}
+    [(rgb[0]/alpha).round() as u8,(rgb[1]/alpha).round() as u8,
+        (rgb[2]/alpha).round() as u8,alpha.round() as u8]
 }
 
 /// The compass backing follows the same normalized arc as its ticks.
@@ -147,13 +182,20 @@ pub(super) fn compass_rail() -> Image {
 /// All visible elements are rendered into one source texture, then warped together.
 pub(super) fn vitals(hp: Option<super::unfiltered::Reading>, ap: Option<super::unfiltered::Reading>, geo: Geometry) -> Option<Image> {
     let mut canvas = Canvas::new();
-    canvas.rect(2, 2, 508, 188, [9, 8, 6], (geo.opacity * 255.0).round() as u8);
-    for (name, value, top) in [("HP", hp, 10), ("AP", ap, 104)] {
-        let Some(value) = value else { continue; };
-        canvas.text(name, 22.0, top + 37, 43.0, false, geo.ink)?;
-        canvas.text(&value.label(), 490.0, top + 37, 43.0, true, geo.ink)?;
-        canvas.rect(22, top + 49, 468, 9, geo.ink, 48);
-        canvas.rect(22, top + 49, (468.0 * value.share()).round() as i32, 9, geo.ink, 255);
+    canvas.backing(geo);
+    // Reference layout: label, restrained central bar and current/max digits
+    // on the SAME row. Do not separate bars from their numerical readings.
+    let font=FontRef::from_index(crate::vector_font::FONT_BYTES,0)?;
+    let metrics=font.glyph_metrics(&[]).scale(38.0);
+    for (name,value,baseline) in [("HP",hp,65),("AP",ap,151)]{
+        let Some(value)=value else{continue;};
+        let label=value.label();
+        let width:f32=label.chars().map(|ch|metrics.advance_width(font.charmap().map(ch))).sum();
+        let size=38.0*(144.0/width.max(1.0)).min(1.0);
+        canvas.text(name,18.0,baseline,38.0,false,geo.ink)?;
+        canvas.text(&label,492.0,baseline,size,true,geo.ink)?;
+        canvas.rect(104,baseline-24,i32::from(VITAL_BAR_WIDTH),17,geo.ink,48);
+        canvas.rect(104,baseline-24,(f32::from(VITAL_BAR_WIDTH)*value.share()).round() as i32,17,geo.ink,230);
     }
     Some(canvas.image(geo, false))
 }
@@ -161,7 +203,7 @@ pub(super) fn vitals(hp: Option<super::unfiltered::Reading>, ap: Option<super::u
 /// weapon image or glyphs. Missing art uses an explicitly generic equipment symbol.
 pub(super) fn weapon(ammo: Option<&str>, condition: Option<u16>, mask: Option<&Silhouette>, geo: Geometry) -> Option<Image> {
     let mut canvas = Canvas::new();
-    canvas.rect(2, 2, 508, 188, [9, 8, 6], (geo.opacity * 255.0).round() as u8);
+    canvas.backing(geo);
     let room_h = if condition.is_some() { 94.0 } else if ammo.is_some() { 110.0 } else { 142.0 };
     if let Some(mask) = mask.filter(|m| m.width > 0 && m.height > 0 && m.width.checked_mul(m.height) == Some(m.alpha.len())) {
         let scale = (430.0 / mask.width as f32).min(room_h / mask.height as f32);
@@ -224,6 +266,14 @@ mod tests {
         let image = weapon(Some("15/15 | 90"), Some(63), Some(&mask), Geometry::default()).unwrap();
         assert_eq!(image.data.unwrap().len(), W * H * 4);
     }
+    #[test]
+    fn bilinear_edges_keep_colour_and_alpha_without_dark_fringe() {
+        let pixels=[202,156,82,255,0,0,0,0,0,0,0,0,0,0,0,0];
+        assert_eq!(sample_rgba(&pixels,2,2,0.0,0.0),[202,156,82,255]);
+        assert_eq!(sample_rgba(&pixels,2,2,0.5,0.5),[202,156,82,64]);
+        assert_eq!(sample_rgba(&pixels,2,2,1.0,1.0),[0,0,0,0]);
+    }
+
     #[test]
     fn actual_font_and_bars_produce_visible_texture() {
         let img = vitals(super::super::unfiltered::Reading::new(55.0,100.0), None, Geometry::default()).unwrap();
