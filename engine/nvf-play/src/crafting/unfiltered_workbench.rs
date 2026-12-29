@@ -573,12 +573,45 @@ pub(super) fn fallback_controls(root: &mut ChildSpawnerCommands, look: &RecipeLo
         .with_children(|p| text(p, &look.row, "Stock detail / reset search", 10.0, 5.0, INK));
 }
 
+/// Cache only the currently selected model; repeated quantity redraws do not
+/// reparse NIF geometry. Missing art is cached too, until identity changes.
+#[derive(Default)]
+pub(super) struct PictureCache {
+    key:Option<(FormId,u8)>,
+    image:Option<(Handle<Image>,f32)>,
+}
+impl PictureCache {
+    pub(super) fn picture(&mut self,v:&View,play:Option<&crate::PlayData>,data:Option<&GameData>,images:&mut Assets<Image>)->Option<(Handle<Image>,f32)> {
+        let identity=if v.modern.tab==Some(Tab::Salvage) {
+            v.modern.salvage.selected.map(|s|(s.item,s.extra.mods))
+        }else{v.modern_outputs.first().map(|r|(r.0,0))};
+        if self.key!=identity {
+            self.key=identity;
+            self.image=identity.and_then(|(id,mods)|{
+                let image=crate::hud::unfiltered_silhouettes::workbench_picture(play?,data?,id,mods)?;
+                let size=image.texture_descriptor.size;
+                let aspect=size.width as f32/size.height.max(1) as f32;
+                Some((images.add(image),aspect))
+            });
+        }
+        self.image.clone()
+    }
+}
+fn draw_picture(root:&mut ChildSpawnerCommands,picture:Option<&(Handle<Image>,f32)>,room:(f32,f32,f32,f32))->bool {
+    let Some((image,aspect))=picture else{return false;};
+    let (x,y,w,h)=room;
+    let width=w.min(h*aspect);
+    let height=h.min(w/aspect);
+    root.spawn((at(x+(w-width)/2.0,y+(h-height)/2.0,width,height),ImageNode {color:INK,..ImageNode::new(image.clone())}));
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn(
     commands: &mut Commands, look: &RecipeLook, v: &View,
     guard: crate::menu::normal_services::Guard, words: &[String;2],
     kit: &mut crate::menu::look::Kit, data: Option<&GameData>, images: &mut Assets<Image>,
-    bc: bool, glyphs: &crate::pad::PadGlyphs,
+    bc: bool, glyphs: &crate::pad::PadGlyphs, picture:Option<&(Handle<Image>,f32)>,
 ) {
     let u = crate::interface::u;
     let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
@@ -608,7 +641,7 @@ pub(super) fn spawn(
             m.spawn((Button, ModernButton::Clear, panel(427.0, 124.0, 44.0, 43.0), BorderColor::all(TRACK)))
                 .with_children(|b| text(b, &look.row, "X", 12.0, 4.0, INK));
             if v.modern.tab==Some(Tab::Salvage) {
-                spawn_salvage(m,look,&v.modern.salvage,data,images,bc);
+                spawn_salvage(m,look,&v.modern.salvage,data,images,bc,picture);
                 m.spawn((Button,RecipeButton::Exit,panel(24.0,665.0,150.0,44.0),BorderColor::all(TRACK)))
                     .with_children(|b|text(b,&look.row,"Exit",32.0,5.0,INK));
                 return;
@@ -635,11 +668,13 @@ pub(super) fn spawn(
             m.spawn((at(486.0, 120.0, 1.0, 550.0), BackgroundColor(TRACK)));
             if let Some(row) = v.rows.get(v.selected) {
                 wrapped(m, &look.title, &row.label, 508.0, 128.0, 620.0, INK);
+                if !draw_picture(m,picture,(660.0,181.0,345.0,125.0)) {
                 if let Some(icon) = v.icon.as_deref() {
                     let path = format!("textures\\{}", icon.trim_start_matches("textures\\").trim_start_matches("Textures\\"));
                     if let Some((img, _)) = data.and_then(|d| crate::interface::texture(&path, d, images, bc)) {
                         m.spawn((at(770.0, 181.0, 125.0, 125.0), ImageNode { color: INK, ..ImageNode::new(img) }));
                     }
+                }
                 }
                 text(m, &look.row, "Materials", 508.0, 319.0, INK);
                 text(m, &look.row, "Skill Requirements", 883.0, 319.0, INK);
@@ -709,7 +744,7 @@ fn salvage_button(root:&mut ChildSpawnerCommands,look:&RecipeLook,action:ModernB
         .with_children(|p|text(p,&look.row,label,7.0,4.0,INK));
 }
 
-fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,data:Option<&GameData>,images:&mut Assets<Image>,bc:bool) {
+fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,data:Option<&GameData>,images:&mut Assets<Image>,bc:bool,picture:Option<&(Handle<Image>,f32)>) {
     if v.armed {
         let lines=v.review_lines();
         text(root,&look.title,"Review irreversible dismantling",508.0,126.0,INK);
@@ -747,12 +782,14 @@ fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,
     if let Some(s)=v.selected {
         if let Some(row)=v.rows.iter().find(|r|r.selection.item==s.item && r.selection.extra==s.extra) {
             wrapped(root,&look.title,&row.name,508.0,165.0,625.0,INK);
+            if !draw_picture(root,picture,(870.0,222.0,245.0,90.0)) {
             if let Some(icon)=row.icon.as_deref() {
                 let path=format!("textures\\{}",icon.trim_start_matches("textures\\").trim_start_matches("Textures\\"));
                 if let Some((img,_))=data.and_then(|d|crate::interface::texture(&path,d,images,bc)) {
                     root.spawn((at(965.0,222.0,130.0,130.0),ImageNode {color:INK,..ImageNode::new(img)}));
                 }
             }
+        }
         }
         salvage_button(root,look,ModernButton::SalvageAmount(-1),(508.0,218.0,50.0),"-");
         salvage_button(root,look,ModernButton::SalvageAmount(1),(710.0,218.0,50.0),"+");
