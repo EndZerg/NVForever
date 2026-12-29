@@ -510,7 +510,8 @@ pub(crate) fn weight_text(w: f32) -> String {
 /// selection on the same recipe FormID when still listed (clamping otherwise), keeps the
 /// scroll window valid, and clamps or clears any open quantity prompt.
 pub(crate) fn refresh_open(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &mut Open) {
-    let keep = open.drawn.as_ref().and_then(|d| d.rows.get(d.selected)).map(|r| r.recipe);
+    let keep=open.modern.quantity_recipe.as_ref().filter(|_|open.quantity.is_some()).map(|r|r.form)
+        .or_else(||open.drawn.as_ref().and_then(|d|d.rows.get(d.selected)).map(|r|r.recipe));
     open.drawn = None;
     open.modern.rebuild(sim.forms, Some(rt.game.data));
     let v = view(rt, sim, open);
@@ -523,6 +524,7 @@ pub(crate) fn refresh_open(rt: &mut crate::script::Runtime, sim: &mut SimState, 
         let max_make = now_recipe
             .filter(|&id| keep.is_none() || Some(id) == keep)
             .and_then(|id| selected_recipe(rt.game.data,id,&open.modern))
+            .filter(|r|!open.modern.snapshot.active || open.modern.quantity_recipe.as_ref()==Some(r))
             .map(|r| {
                 if free_crafting(rt) && !open.modern.snapshot.active { u32::MAX }
                 else { crate::script::with_world(rt,sim,|rt| max_make(rt,&r,open.modern.snapshot.active)) }
@@ -533,6 +535,7 @@ pub(crate) fn refresh_open(rt: &mut crate::script::Runtime, sim: &mut SimState, 
             open.quantity = Some((amount.clamp(1, most), most));
         } else {
             open.quantity = None;
+            open.modern.quantity_recipe=None;
         }
     }
 }
@@ -597,7 +600,10 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
                 RowView { recipe: r.form, label: label(r), ready, ysi }
             })
             .collect();
-        let selected = open.selected.min(rows.len().saturating_sub(1));
+        let selected=if open.quantity.is_some() && open.modern.snapshot.active {
+            open.modern.quantity_recipe.as_ref().and_then(|r|rows.iter().position(|row|row.recipe==r.form))
+                .unwrap_or_else(||open.selected.min(rows.len().saturating_sub(1)))
+        }else{open.selected.min(rows.len().saturating_sub(1))};
         let subcategory = filter.map(|_| subs[open.filter - 1].0.clone());
         let title = match filter {
             None if ammo_families => "All ammo families".into(),
@@ -771,6 +777,23 @@ fn keys(
     let v = open.drawn.clone().unwrap_or_else(|| view(rt, &mut sim, open));
     // The "How many?" prompt has the keys while it is open (module notes).
     if let Some((amount, most)) = open.quantity {
+        // Ready-first ordering can move a row while the quantity prompt is
+        // open. Never resolve a modern confirmation by its old list index.
+        if open.modern.snapshot.active {
+            let live=view(rt,&mut sim,open);
+            let pinned=open.modern.quantity_recipe.as_ref().filter(|r|
+                live.rows.get(live.selected).is_some_and(|row|row.recipe==r.form && row.ready))
+                .filter(|r|selected_recipe(rt.game.data,r.form,&open.modern).as_ref()==Some(*r));
+            let limit=pinned.map_or(0,|r|crate::script::with_world(rt,&mut sim,|rt|max_make(rt,r,true)));
+            if !modern_prompt_valid(pinned.is_some(),limit,most,amount){
+                open.quantity=None;
+                open.modern.quantity_recipe=None;
+                open.drawn=None;
+                for token in normal_tokens {normal.discard(token);}
+                sounds.write(UiSound{menu:UiMenu::Recipe,event:UiEvent::Refused});
+                return;
+            }
+        }
         use crate::menu::model::Command;
         let mut to = amount;
         let (mut make, mut back) = (false, false);
@@ -793,11 +816,11 @@ fn keys(
         let wasd = rt.game.tweaks.wasd_as_arrow_keys;
         let wheel = scroll.as_ref().map_or(0.0, |s| s.delta.y);
         if keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) || wheel > 0.0 || act("more") {
-            to += 1;
+            to = to.saturating_add(1);
         }
         let less_keys: &[KeyCode] = if wasd { &[KeyCode::ArrowLeft, KeyCode::KeyA] } else { &[KeyCode::ArrowLeft] };
         if keys.any_just_pressed(less_keys.iter().copied()) || wheel < 0.0 || act("less") {
-            to -= 1;
+            to = to.saturating_sub(1);
         }
         let other_changed=to!=amount || make || back;
         let mut normal_confirmed=false;
@@ -826,6 +849,7 @@ fn keys(
         if keys.any_just_pressed([KeyCode::KeyE, KeyCode::Escape]) || back || act("cancel") || act("exit") {
             info!("recipe menu: how many? cancelled");
             open.quantity = None;
+            open.modern.quantity_recipe=None;
             sounds.write(UiSound { menu: UiMenu::Recipe, event: UiEvent::Back });
             return;
         }
@@ -836,8 +860,10 @@ fn keys(
         };
         if keys.any_just_pressed(qty_accept.iter().copied()) || make || act("accept") {
             open.quantity = None;
-            let chosen = v.rows.get(open.selected.min(v.rows.len().saturating_sub(1))).map(|r| r.recipe);
-            if let Some(recipe) = chosen.and_then(|f| selected_recipe(rt.game.data,f,&open.modern)) {
+            let recipe=if open.modern.snapshot.active {open.modern.quantity_recipe.take()}
+                else{v.rows.get(open.selected.min(v.rows.len().saturating_sub(1)))
+                    .and_then(|r|selected_recipe(rt.game.data,r.recipe,&open.modern))};
+            if let Some(recipe)=recipe {
                 crate::script::with_world(rt, &mut sim, |rt| {
                     dispatch_quantity_ok_click(&mut rt.game, open.category, recipe.form, to, most);
                 });
@@ -945,6 +971,15 @@ fn keys(
     if keys.any_just_pressed(accept_keys.iter().copied()) || clicked == Some(RecipeButton::Accept) || act("accept") {
         let chosen = v.rows.get(open.selected.min(n.saturating_sub(1))).map(|r| r.recipe);
         let Some(recipe) = chosen.and_then(|f| selected_recipe(rt.game.data,f,&open.modern)) else { return };
+        if open.modern.snapshot.active {
+            // A simultaneous category/filter change or a vanished row must
+            // not craft a recipe from the preceding presentation.
+            if open.filter!=before.1 || !view(rt,&mut sim,open).rows.iter().any(|r|r.recipe==recipe.form && r.ready){
+                sounds.write(UiSound{menu:UiMenu::Recipe,event:UiEvent::Refused});
+                open.drawn=None;
+                return;
+            }
+        }
         // Any can be made: how many? (module notes)
         let most = crate::script::with_world(rt,&mut sim,|rt| max_make(rt,&recipe,open.modern.snapshot.active));
         if open.modern.snapshot.active && most == 0 && !free_crafting(rt) {
@@ -954,6 +989,7 @@ fn keys(
         if should_prompt_quantity(rt.game.improved_recipe_menu(), most) {
             info!("recipe menu: how many? 1 of {most} ({:?})", recipe.name);
             open.quantity = Some((1, most.min(i32::MAX as u32) as i32));
+            open.modern.quantity_recipe=open.modern.snapshot.active.then_some(recipe);
             sounds.write(UiSound { menu: UiMenu::Recipe, event: UiEvent::Opened });
             return;
         }
@@ -962,6 +998,11 @@ fn keys(
         // What the player has changed: draw it again.
         open.drawn = None;
     }
+}
+
+/// A modern prompt is valid only for the same recipe and capacity it displayed.
+fn modern_prompt_valid(same_recipe:bool,limit:u32,most:i32,amount:i32)->bool {
+    same_recipe && most>0 && amount>0 && amount<=most && limit.min(i32::MAX as u32)==most as u32
 }
 
 const QUANTITY_OK_BUTTON_PATH: &str = "QuantityMenu/NOGLOW_BRANCH/QM_MainRect/QM_OKButton";
@@ -1919,6 +1960,15 @@ pub fn report_progress_fixture(step: usize) -> RecipeMenu {
 mod tests {
     use super::*;
 
+    #[test]
+    fn unfiltered_quantity_prompt_rejects_changed_recipe_or_capacity() {
+        assert!(modern_prompt_valid(true,10,10,5));
+        assert!(!modern_prompt_valid(false,10,10,5));
+        assert!(!modern_prompt_valid(true,4,10,5));
+        assert!(!modern_prompt_valid(true,11,10,5));
+        assert!(!modern_prompt_valid(true,10,10,11));
+        assert!(!modern_prompt_valid(true,0,0,0));
+    }
     #[test]
     fn unfiltered_ammo_candidate_is_atomic_and_rejects_overflow() {
         let input = FormId(1); let output = FormId(2);
