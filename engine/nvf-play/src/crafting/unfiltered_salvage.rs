@@ -4,7 +4,7 @@
 use fnv_sim::{FormId, inventory::{Extra, Inventory, Pick}};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Deserialize)]
 pub enum Material {
     ScrapMetal, ScrapElectronics, ScrapPolymer, Wood, Rubber, Cloth, Leather,
     Glass, Adhesive, DuctTape, MechanicalParts, Springs, Fasteners, PrecisionParts,
@@ -20,6 +20,70 @@ impl Material {
         Self::CircuitBoards, Self::OpticalGlass, Self::OpticalComponents,
         Self::EnergyComponents, Self::AdvancedAlloys, Self::Ceramic, Self::Graphite, Self::Paper,
     ];
+}
+
+/// An explicit stable record reference: origin plugin and low 24-bit object ID.
+/// No names, guessed categories or current load-order byte are accepted as identity.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StableRecord { pub plugin: String, pub local: u32 }
+impl StableRecord {
+    fn resolve(&self, lo: &fnv_esm::LoadOrder<'_>) -> Option<(FormId,[u8;4])> {
+        if self.local == 0 || self.local > 0x00ff_ffff { return None; }
+        let mut matches = lo.plugins.iter().enumerate().filter(|(_,p)| p.name.eq_ignore_ascii_case(&self.plugin));
+        let (index,_) = matches.next()?;
+        if index >= 255 || matches.next().is_some() { return None; }
+        let id = FormId(((index as u32)<<24) | self.local);
+        let (_,record) = lo.winner(id.0)?;
+        if record.header.flags & fnv_esm::raw::record_flags::DELETED != 0 { return None; }
+        Some((id,record.header.sig))
+    }
+}
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileSpec {
+    pub item: StableRecord,
+    pub yields: BTreeMap<Material,u32>,
+    pub condition_scaled: bool,
+    pub unique: bool,
+}
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Catalog {
+    pub materials: BTreeMap<Material,StableRecord>,
+    pub profiles: Vec<ProfileSpec>,
+}
+pub struct ResolvedCatalog {
+    pub materials: BTreeMap<Material,FormId>,
+    pub profiles: BTreeMap<FormId,Profile>,
+}
+impl Catalog {
+    pub fn from_json(text: &str) -> Result<Self,serde_json::Error> { serde_json::from_str(text) }
+
+    /// Resolve only explicit authored profiles against actual winning loaded records.
+    /// No default yields or invented plugin IDs. Currency/extras/quest/hotkey policy
+    /// is still checked by the future live adapter, not inferred from record type.
+    pub fn resolve(&self, lo: &fnv_esm::LoadOrder<'_>) -> Result<ResolvedCatalog,Error> {
+        let mut materials = BTreeMap::new();
+        let mut ids = BTreeSet::new();
+        for (&key,source) in &self.materials {
+            let (id,sig) = source.resolve(lo).ok_or(Error::InvalidMapping)?;
+            if &sig != b"MISC" || !ids.insert(id) { return Err(Error::InvalidMapping); }
+            materials.insert(key,id);
+        }
+        let mut profiles = BTreeMap::new();
+        for spec in &self.profiles {
+            let (id,sig) = spec.item.resolve(lo).ok_or(Error::InvalidMapping)?;
+            if !matches!(&sig,b"WEAP"|b"ARMO"|b"MISC"|b"IMOD") || ids.contains(&id)
+                || spec.yields.is_empty() || spec.yields.iter().any(|(m,n)| *n == 0 || !materials.contains_key(m)) {
+                return Err(Error::InvalidMapping);
+            }
+            if profiles.insert(id,Profile { item:id,yields:spec.yields.clone(),condition_scaled:spec.condition_scaled,unique:spec.unique }).is_some() {
+                return Err(Error::InvalidMapping);
+            }
+        }
+        Ok(ResolvedCatalog { materials,profiles })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -196,6 +260,13 @@ mod tests {
         inv.add(FormId(4),1);
         assert_eq!(plan.apply_to(&mut inv),Err(Error::StaleInventory));
         assert_eq!(inv.count(s.item),2);
+    }
+    #[test]
+    fn catalog_requires_explicit_record_identity_and_known_material_keys() {
+        let text = r#"{"materials":{"ScrapMetal":{"plugin":"Example.esp","local":123}},"profiles":[]}"#;
+        assert!(Catalog::from_json(text).is_ok());
+        assert!(Catalog::from_json(&text.replace("ScrapMetal","Unknown")).is_err());
+        assert!(Catalog::from_json(&text.replace("local","name")).is_err());
     }
     #[test]
     fn no_recursive_materials_or_direct_profitable_cycle() {
