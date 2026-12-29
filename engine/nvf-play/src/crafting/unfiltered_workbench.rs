@@ -102,7 +102,7 @@ fn search_matches(query: &str, values: &[String]) -> bool {
 }
 
 #[derive(Component, Clone, Copy)]
-pub(super) enum ModernButton { Search, Clear, Tab(Tab) }
+pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab) }
 
 /// Search owns the physical input while focused, preventing W/A/S/E/Enter from
 /// navigating, crafting or closing the recipe menu while typing. The original
@@ -127,9 +127,11 @@ pub(super) fn input(
     if filter.snapshot.active != active {
         *filter = Filter::default();
         filter.snapshot.active = active;
-        open.selected = 0;
-        open.first = 0;
-        open.quantity = None;
+        if !active {
+            open.selected = 0;
+            open.first = 0;
+            open.quantity = None;
+        }
         open.drawn = None;
     }
     if !active || open.quantity.is_some() || !crate::console::no_console(console) { return; }
@@ -142,6 +144,12 @@ pub(super) fn input(
             ModernButton::Clear => {
                 filter.snapshot.query.clear();
                 filter.snapshot.editing = false;
+            }
+            ModernButton::Reset => {
+                filter.snapshot.query.clear();
+                filter.snapshot.tab = None;
+                filter.snapshot.editing = false;
+                open.filter = 0;
             }
             ModernButton::Tab(tab) if tab.enabled() => {
                 filter.snapshot.tab = if filter.snapshot.tab == Some(tab) { None } else { Some(tab) };
@@ -192,7 +200,20 @@ fn tint(have: u32, need: u64) -> Color {
 
 /// All row/action IDs refer to the unchanged native View and normal-service guard.
 /// Oversized ingredient lists retain stock UI instead of clipping required data.
-pub(super) fn supports_layout(v: &View) -> bool { v.ingredients.len() <= 7 }
+pub(super) fn supports_layout(v: &View, look: &RecipeLook) -> bool {
+    let amount = v.quantity.map_or(1, |(amount, _)| amount.max(1) as u32);
+    v.ingredients.len() <= 7 && v.ingredients.iter().all(|(_, name, have, need)| {
+        look.row.width(&format!("{name}  {have}/{}", quantity_need(*need, amount))) <= 355.0
+    })
+}
+
+pub(super) fn fallback_controls(root: &mut ChildSpawnerCommands, look: &RecipeLook) {
+    let node = Node { position_type: PositionType::Absolute, left: Val::Percent(2.0),
+        top: Val::Percent(2.0), width: crate::interface::u(450.0),
+        height: crate::interface::u(45.0), ..default() };
+    root.spawn((Button, ModernButton::Reset, node, BackgroundColor(PANEL)))
+        .with_children(|p| text(p, &look.row, "Stock detail / reset search", 10.0, 5.0, INK));
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn(
@@ -219,8 +240,8 @@ pub(super) fn spawn(
                 if tab.enabled() { entity.insert((Button, ModernButton::Tab(tab))); }
                 entity.with_children(|b| text(b, &look.row, tab.name(), 14.0, 5.0, color));
             }
-            let query = if v.modern.query.is_empty() { "Search recipes or compatible weapons" } else { &v.modern.query };
-            m.spawn((Button, ModernButton::Search, panel(24.0, 124.0, 397.0, 43.0),
+            let query = if v.modern.query.is_empty() { "Search recipes or weapons" } else { &v.modern.query };
+            m.spawn((Button, ModernButton::Search, Node { overflow: Overflow::clip(), ..panel(24.0, 124.0, 397.0, 43.0) },
                 BorderColor::all(if v.modern.editing { INK } else { TRACK }))).with_children(|b|
                     text(b, &look.row, query, 8.0, 4.0, INK));
             m.spawn((Button, ModernButton::Clear, panel(427.0, 124.0, 44.0, 43.0), BorderColor::all(TRACK)))
