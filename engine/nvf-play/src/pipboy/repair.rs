@@ -335,7 +335,7 @@ const REPAIR_LIST_PATH: &str = "RepairMenu/GLOW_BRANCH/RM_MainRect/RM_RepairList
 /// `OnMenuClick` hook on `RepairMenu/GLOW_BRANCH/RM_MainRect/RM_RepairList` when a
 /// repair commits via keyboard/touch/non-tiled UI (where tile pointer input did not
 /// already dispatch the click).
-fn dispatch_repair_commit_click(
+pub(crate) fn dispatch_repair_commit_click(
     game: &mut fnv_game::Game<'_>,
     target_item: FormId,
     donor_item: FormId,
