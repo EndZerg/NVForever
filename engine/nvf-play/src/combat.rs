@@ -9331,6 +9331,13 @@ impl Combat {
         self.forms.armor_struck(&worn, fnv_combat::condition::Zone::Body).into_iter().map(|id| item_condition(sim, FormId::PLAYER_REF, id)).min_by(f32::total_cmp)
     }
 
+    /// Unfiltered HUD: actual live cycle capacity, not a weapon-record guess.
+    /// Throwables and weapons without a magazine have no capacity reading.
+    pub(crate) fn unfiltered_magazine_capacity(&self) -> Option<u32> {
+        self.equipped.flatten()?;
+        self.cycle.as_ref().filter(|cy| !cy.no_ammo && cy.clip_size > 0).map(|cy| cy.clip_size)
+    }
+
     /// The equipped weapon as the HUD shows it (docs/spec-notes/hud.md §5).
     pub fn hud_weapon(&self, sim: &SimState) -> HudWeapon {
         let condition = self.equipped.flatten().map(|id| item_condition(sim, FormId::PLAYER_REF, id));
