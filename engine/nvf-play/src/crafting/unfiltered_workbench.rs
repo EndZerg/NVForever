@@ -139,6 +139,7 @@ pub(super) struct Filter {
     aliases: BTreeMap<FormId, Vec<String>>,
     basic_recipes: BTreeMap<FormId,RecipeDef>,
     families:BTreeMap<FormId,FormId>,
+    index_ready:bool,
     catalog:Option<salvage::ResolvedCatalog>,
     catalog_error:Option<salvage::Error>,
     armed:Option<(Vec<salvage::Selection>,salvage::PlayerPreview)>,
@@ -189,6 +190,7 @@ impl Filter {
     pub(super) fn rebuild(&mut self, forms: &FormStore, data: Option<&fnv_game::data::GameData>) {
         self.aliases.clear();
         self.families.clear();
+        self.index_ready=false;
         let mut memberships:BTreeMap<FormId,BTreeSet<FormId>>=BTreeMap::new();
         if self.snapshot.query.is_empty() && !self.ammo_tab() { return; }
         for (&id, base) in &forms.bases {
@@ -227,6 +229,15 @@ impl Filter {
             }
         }
         self.families=unique_families(memberships);
+        self.index_ready=true;
+    }
+
+    /// The static load-order index is reused while typing. Explicit script
+    /// refresh still rebuilds it through refresh_open.
+    fn ensure_index(&mut self,forms:&FormStore,data:Option<&fnv_game::data::GameData>){
+        if !self.index_ready && (!self.snapshot.query.is_empty() || self.ammo_tab()) {
+            self.rebuild(forms,data);
+        }
     }
 
     pub(super) fn matches(&self, recipe: &RecipeDef, forms: &FormStore) -> bool {
@@ -519,7 +530,7 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
             format!("{name} x{}{condition} M{}",s.quantity,s.extra.mods)
         }).collect();
         if !plan.is_empty() {
-            match salvage::preview_player(play,world,hotkeys,catalog,&plan,repair) {
+            match salvage::preview_player_checked(play,&rt.game,hotkeys,catalog,&plan,repair) {
                 Ok(preview)=>{
                     view.recovered=preview.recovery.materials.iter().chain(&preview.recovery.attachments)
                         .map(|(&id,&n)|(crate::menu::model::display_name(world,id),n)).collect();
@@ -599,7 +610,7 @@ pub(super) fn input(
         filter.snapshot.active = active;
         if active {
             filter.snapshot.tab=Some(if repair_allowed{Tab::Weapons}else{Tab::Ammo});
-            filter.rebuild(sim.forms,script.as_ref().and_then(|s|s.rt.as_ref().map(|rt|rt.game.data)));
+            filter.ensure_index(sim.forms,script.as_ref().and_then(|s|s.rt.as_ref().map(|rt|rt.game.data)));
         }
         if let (true,Some(play),Some(assets),Some(rt))=(active,play.as_ref(),assets.as_ref(),script.as_ref().and_then(|s|s.rt.as_ref())) {
             filter.load_skill_policy(&play.0,assets,rt.game.data);
@@ -695,7 +706,7 @@ pub(super) fn input(
         }
     }
     if before.query != filter.snapshot.query || before.tab != filter.snapshot.tab || before.ammo_mode != filter.snapshot.ammo_mode || before_filter != open.filter {
-        filter.rebuild(sim.forms, script.as_ref().and_then(|s| s.rt.as_ref().map(|rt| rt.game.data)));
+        filter.ensure_index(sim.forms,script.as_ref().and_then(|s|s.rt.as_ref().map(|rt|rt.game.data)));
         open.selected=0;
         open.first=0;
         open.pointer_pick=false;
@@ -775,7 +786,7 @@ fn detail_page_count(ingredients:usize,outputs:usize)->usize{
     ingredients.div_ceil(MATERIAL_PAGE).max(outputs.div_ceil(OUTPUT_PAGE)).max(1)
 }
 fn detail_pages(v:&View)->usize{
-    detail_page_count(v.ingredients.len(),if v.modern.tab==Some(Tab::Ammo){v.modern_outputs.len()}else{0})
+    detail_page_count(v.ingredients.len(),v.modern_outputs.len())
 }
 
 /// All row/action IDs refer to the unchanged native View and normal-service guard.
@@ -783,8 +794,8 @@ fn detail_pages(v:&View)->usize{
 pub(super) fn supports_layout(v: &View, look: &RecipeLook) -> bool {
     if matches!(v.modern.tab,Some(Tab::Salvage|Tab::Repair)){return true;}
     let amount = v.quantity.map_or(1, |(amount, _)| amount.max(1) as u32);
-    (v.modern.tab!=Some(Tab::Ammo) || v.modern_outputs.iter().all(|(id,name,have,made)|look.row.width(name)<=235.0
-        && look.row.width(&output_line(v,*id,*have,*made,amount))<=235.0)) && v.ingredients.iter().all(|(_,name,have,need)|{
+    v.modern_outputs.iter().all(|(id,name,have,made)|look.row.width(name)<=235.0
+        && look.row.width(&output_line(v,*id,*have,*made,amount))<=235.0) && v.ingredients.iter().all(|(_,name,have,need)|{
         look.row.width(&format!("{name}  {have}/{}", quantity_need(*need, amount))) <= 355.0
     })
 }
@@ -923,7 +934,7 @@ pub(super) fn spawn(
                 if let Some((name, have, need)) = &v.skill {
                     wrapped(m, &look.row, &format!("{name} {have}/{need}"), 883.0, 357.0, 253.0, tint(*have, u64::from(*need)));
                 } else { text(m, &look.row, "None", 883.0, 357.0, MUTED); }
-                if v.modern.tab == Some(Tab::Ammo) {
+                if !v.modern_outputs.is_empty() {
                     let heading = if v.modern.ammo_mode == AmmoMode::Breakdown { "Recovered" } else { "Output" };
                     text(m, &look.row, heading, 883.0, 407.0, INK);
                     for (i,(id,name,have,made)) in v.modern_outputs.iter().skip(page*OUTPUT_PAGE).take(OUTPUT_PAGE).enumerate(){
