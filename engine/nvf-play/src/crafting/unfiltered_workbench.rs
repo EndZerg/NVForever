@@ -25,7 +25,7 @@ impl Tab {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum AmmoMode { #[default] Manufacture, Breakdown }
 
-fn ammo_mode(recipe: &RecipeDef, sig: impl Fn(FormId) -> Option<[u8;4]>) -> Option<AmmoMode> {
+pub(super) fn ammo_mode(recipe: &RecipeDef, sig: impl Fn(FormId) -> Option<[u8;4]>) -> Option<AmmoMode> {
     let output_ammo = recipe.outputs.iter().any(|(id,n)| *n > 0 && sig(*id) == Some(*b"AMMO"));
     if output_ammo { return Some(AmmoMode::Manufacture); }
     let mut positive = recipe.ingredients.iter().filter(|(_,n)| *n > 0);
@@ -110,6 +110,35 @@ impl Filter {
         }
         search_matches(query, &words)
     }
+}
+
+/// Only these two observed top-level RCCT categories participate in 3.8 B.
+/// A missing or ambiguous name disables cross-station expansion; no guessed IDs.
+pub(super) fn counterpart_category(
+    categories: &std::collections::HashMap<FormId,fnv_game::crafting::RecipeCategoryDef>,
+    current: FormId,
+) -> Option<FormId> {
+    let unique = |name: &str| {
+        let mut matches = categories.iter().filter(|(_,c)| !c.subcategory && c.name.eq_ignore_ascii_case(name));
+        let id = *matches.next()?.0;
+        matches.next().is_none().then_some(id)
+    };
+    let workbench = unique("Workbench")?;
+    let reloading = unique("Reloading Bench")?;
+    if current == workbench { Some(reloading) }
+    else if current == reloading { Some(workbench) }
+    else { None }
+}
+
+/// Restricted native ammo transaction: only concrete AMMO/MISC records and
+/// plain inventory groups. Other record kinds need their own transaction path.
+pub(super) fn supported_ammo(recipe: &RecipeDef, sig: impl Fn(FormId)->Option<[u8;4]>) -> bool {
+    ammo_mode(recipe,&sig).is_some()
+        && recipe.ingredients.iter().any(|(_,n)| *n > 0)
+        && recipe.outputs.iter().any(|(_,n)| *n > 0)
+        && recipe.ingredients.iter().chain(&recipe.outputs)
+            .filter(|(_,n)| *n > 0)
+            .all(|(id,_)| matches!(sig(*id).as_ref(),Some(b"AMMO"|b"MISC")))
 }
 
 fn output_tab(sig: Option<[u8; 4]>) -> Option<Tab> {
@@ -385,6 +414,22 @@ mod tests {
         assert_eq!(ammo_mode(&recipe,sig),Some(AmmoMode::Breakdown));
         recipe.ingredients.push((part,1));
         assert_eq!(ammo_mode(&recipe,sig),None);
+    }
+    #[test]
+    fn stations_expand_only_between_unique_top_level_categories() {
+        use fnv_game::crafting::RecipeCategoryDef;
+        let mut categories = std::collections::HashMap::from([
+            (FormId(1),RecipeCategoryDef {name:"Workbench".into(),subcategory:false}),
+            (FormId(2),RecipeCategoryDef {name:"Reloading Bench".into(),subcategory:false}),
+            (FormId(3),RecipeCategoryDef {name:"Campfire".into(),subcategory:false}),
+            (FormId(4),RecipeCategoryDef {name:"Workbench".into(),subcategory:true}),
+        ]);
+        assert_eq!(counterpart_category(&categories,FormId(1)),Some(FormId(2)));
+        assert_eq!(counterpart_category(&categories,FormId(2)),Some(FormId(1)));
+        assert_eq!(counterpart_category(&categories,FormId(3)),None);
+        assert_eq!(counterpart_category(&categories,FormId(4)),None);
+        categories.insert(FormId(5),RecipeCategoryDef {name:"Workbench".into(),subcategory:false});
+        assert_eq!(counterpart_category(&categories,FormId(2)),None);
     }
     #[test]
     fn quantity_totals_do_not_overflow() {
