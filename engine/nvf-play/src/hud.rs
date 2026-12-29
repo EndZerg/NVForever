@@ -688,7 +688,7 @@ fn gather(
             let fallback = rt.game.max_health(FormId::PLAYER_REF) + temporary(&rt.game, fnv_game::actor_values::HEALTH);
             let actual = fnv_game::functions::health_and_whole(&mut rt.game, FormId::PLAYER_REF);
             if let Some(v) = vitals.as_deref_mut() {
-                v.hp = actual.as_ref().map(|&(health, max)| unfiltered::Reading::new(health as f64, max as f64)).unwrap_or(None);
+                v.hp = actual.as_ref().ok().and_then(|&(health, max)| unfiltered::Reading::new(health, max));
             }
             let (health, max) = actual.unwrap_or((fallback, fallback));
             let health_share = if max > 0.0 { (health / max) as f32 } else { 0.0 };
