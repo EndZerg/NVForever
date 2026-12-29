@@ -1173,7 +1173,8 @@ fn unfiltered_marks(
     mut cache: Local<UnfilteredMarks>,
 ) {
     ready.0 = false;
-    if !options.as_ref().is_some_and(|o| o.compass) { return; }
+    let Some(options)=options.as_ref().filter(|o|o.compass) else{return;};
+    let ink=options.hud_ink();
     let Ok((layer, parent)) = layer.single() else { cache.layer = None; cache.entries.clear(); cache.last.clear(); return; };
     if !visibility.get(parent.parent()).is_ok_and(|value| *value != Visibility::Hidden) { return; }
     if cache.art.is_none() {
@@ -1211,8 +1212,8 @@ fn unfiltered_marks(
     for (i, (&(mark, offset), &(_, entity, bar))) in view.0.iter().zip(&cache.entries).enumerate() {
         let mut colour = match mark {
             Mark::Hostile => crime_colour(),
-            Mark::Companion => crate::tweaks::companion_colour(tweaks.as_deref()).unwrap_or_else(|| amber(255.0)),
-            _ => amber(255.0),
+            Mark::Companion => crate::tweaks::companion_colour(tweaks.as_deref()).unwrap_or(ink),
+            _ => ink,
         };
         let raw_alpha=alpha.0.get(i).copied().unwrap_or(1.0);
         ready.0 &= raw_alpha.is_finite();
