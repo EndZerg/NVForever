@@ -1106,12 +1106,12 @@ fn choice_after_made(rows: &[(FormId, bool)], selected: usize, recipe: FormId) -
 /// only: no equipment/ownership/live state or leveled-list RNG can be lost.
 type CraftCandidate = (fnv_sim::Inventory,Vec<(FormId,u32)>);
 
-/// The highest safe number of batches (not the number of produced units).
-/// Checked final counts also handle recipes consuming and returning one form.
+/// All touched ingredient groups must have unambiguous plain state.
 fn concrete_inputs_plain(inventory:&fnv_sim::Inventory,recipe:&RecipeDef)->bool{
     !inventory.groups().any(|(id,extra,_)|!extra.is_plain() && recipe.ingredients.iter().any(|(input,_)|*input==id))
 }
 
+/// The highest safe number of batches, accounting for consumed and returned forms.
 fn concrete_limit(inventory:&fnv_sim::Inventory,recipe:&RecipeDef,free:bool)->u32 {
     if recipe.outputs.is_empty() || !concrete_inputs_plain(inventory,recipe){return 0;}
     let mut upper=if recipe.ingredients.is_empty(){1}else{i32::MAX as u32};
@@ -1760,7 +1760,7 @@ fn spawn(commands: &mut Commands, look: &RecipeLook, presentation:(&View,crate::
                 });
             }
         });
-        if v.modern.active { unfiltered_workbench::fallback_controls(root, look); }
+        if v.modern.active { unfiltered_workbench::fallback_controls(root,look,v); }
         // The "How many?" prompt over the menu (module notes).
         if let Some(quantity) = v.quantity {
             spawn_prompt(root, quantity, words, kit, data, images, bc, glyphs);
