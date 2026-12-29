@@ -322,7 +322,7 @@ impl Plugin for CompassPlugin {
             .init_resource::<CompassRise>()
             .init_resource::<CompassNear>()
             .add_systems(Update, place.after(PlaySet::Physics).before(PlaySet::Activation))
-            .add_systems(Update, (discover, crate::challenges::notices, crate::game_start::notice, gather, draw).chain().in_set(PlaySet::Ui).after(crate::hud::HudSet))
+            .add_systems(Update, (discover, crate::challenges::notices, crate::game_start::notice, gather, draw, unfiltered_marks).chain().in_set(PlaySet::Ui).after(crate::hud::HudSet))
             .add_systems(Update, crate::pipboy::data::refresh_quest_targets.in_set(PlaySet::Ui));
         crate::save::add_save_hook(app, SAVE_HOOK);
     }
@@ -1116,6 +1116,123 @@ fn draw(
         });
     }
     spawned.0 = out;
+}
+
+// Native Unfiltered marker layer reuses the actual stock mark identities, pinned
+// offsets, distance alpha and height indicators. Keep the original marker layer
+// available until in-game parity is established.
+#[derive(Component)]
+pub(crate) struct UnfilteredMarkerLayer;
+#[derive(Default)]
+struct UnfilteredMarks {
+    layer: Option<Entity>,
+    art: Option<Art>,
+    entries: Vec<(Mark, Entity, Entity)>,
+}
+
+fn unfiltered_mark_node(offset: f32, mark: Mark, height_bar: bool, rise: i8) -> Node {
+    let angle = (offset * 360.0 / STRIP.x).clamp(-90.0,90.0);
+    let x = angle / 90.0;
+    let actor = matches!(mark, Mark::Actor | Mark::Hostile | Mark::Companion);
+    let y = 55.0 + 35.0*x*x + if actor { 0.0 } else { 23.0 };
+    let width = if height_bar { 1.0 } else if actor { 1.1 } else { 3.8 };
+    Node { position_type: PositionType::Absolute,
+        left: Val::Percent(50.0 + 48.0*x - width/2.0),
+        top: Val::Percent(y + if height_bar { if rise > 0 { -9.0 } else { 27.0 } } else { 0.0 }),
+        width: Val::Percent(width),
+        height: Val::Vh(if height_bar { 0.25 } else if actor { 1.0 } else { 2.2 }),
+        ..default() }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn unfiltered_marks(
+    mut commands: Commands,
+    view: Res<CompassView>,
+    alpha: Res<CompassAlpha>,
+    rise: Res<CompassRise>,
+    layer: Query<Entity, With<UnfilteredMarkerLayer>>,
+    options: Option<Res<crate::hud::unfiltered_settings::Options>>,
+    data: Option<Res<GameData>>,
+    mut images: ResMut<Assets<Image>>,
+    formats: Option<Res<CompressedImageFormatSupport>>,
+    tweaks: Option<Res<crate::tweaks::TweakSettings>>,
+    mut cache: Local<UnfilteredMarks>,
+) {
+    if !options.as_ref().is_some_and(|o| o.compass) { return; }
+    let Ok(layer) = layer.single() else { cache.layer = None; cache.entries.clear(); return; };
+    if cache.art.is_none() {
+        let Some(data) = data.as_deref() else { return; };
+        let bc = bc_supported(formats.as_deref());
+        let mut read = |p: &str| texture(p, data, &mut images, bc).map(|t| t.0);
+        cache.art = Some(Art { tick: read(TICK), landmark: read(LANDMARK), found: read(LANDMARK_FOUND),
+            quest: read(QUEST), player: read(PLAYER_MARKER), door: read(DOOR) });
+    }
+    let recreate = cache.layer != Some(layer) || cache.entries.len() != view.0.len()
+        || cache.entries.iter().zip(&view.0).any(|(a,b)| a.0 != b.0);
+    if recreate {
+        commands.entity(layer).despawn_related::<Children>();
+        cache.entries.clear();
+        cache.layer = Some(layer);
+        for &(mark, _) in &view.0 {
+            let icon = match mark {
+                Mark::Actor | Mark::Hostile | Mark::Companion => &cache.art.as_ref().unwrap().tick,
+                Mark::Place => &cache.art.as_ref().unwrap().landmark,
+                Mark::Found => &cache.art.as_ref().unwrap().found,
+                Mark::Quest => &cache.art.as_ref().unwrap().quest,
+                Mark::Player => &cache.art.as_ref().unwrap().player,
+                Mark::Door => &cache.art.as_ref().unwrap().door,
+            };
+            let mut e = commands.spawn((Node::default(), Pickable::IGNORE, ChildOf(layer)));
+            if let Some(icon) = icon { e.insert(ImageNode::new(icon.clone())); }
+            let entity = e.id();
+            let bar = commands.spawn((Node::default(), Pickable::IGNORE, ChildOf(layer))).id();
+            cache.entries.push((mark, entity, bar));
+        }
+    }
+    for (i, (&(mark, offset), &(_, entity, bar))) in view.0.iter().zip(&cache.entries).enumerate() {
+        let mut colour = match mark {
+            Mark::Hostile => crime_colour(),
+            Mark::Companion => crate::tweaks::companion_colour(tweaks.as_deref()).unwrap_or_else(|| amber(255.0)),
+            _ => amber(255.0),
+        };
+        let distance_alpha = alpha.0.get(i).copied().unwrap_or(1.0).clamp(0.0,1.0);
+        let fade = if tweaks.as_ref().is_some_and(|t| t.compass_fade_left)
+            && !matches!(mark, Mark::Quest | Mark::Player) { left_fade(offset) } else { 1.0 };
+        colour = colour.with_alpha(colour.alpha()*distance_alpha*fade);
+        let r = rise.0.get(i).copied().unwrap_or(0);
+        let art = cache.art.as_ref().unwrap();
+        let icon = match mark {
+            Mark::Actor | Mark::Hostile | Mark::Companion => &art.tick,
+            Mark::Place => &art.landmark,
+            Mark::Found => &art.found,
+            Mark::Quest => &art.quest,
+            Mark::Player => &art.player,
+            Mark::Door => &art.door,
+        };
+        let mut e = commands.entity(entity);
+        e.insert(unfiltered_mark_node(offset, mark, false, r));
+        if let Some(icon) = icon {
+            e.insert(ImageNode { color: colour, ..ImageNode::new(icon.clone()) });
+        } else {
+            e.insert(BackgroundColor(colour));
+        }
+        commands.entity(bar).insert((unfiltered_mark_node(offset, mark, true, r), BackgroundColor(colour),
+            if r == 0 { Visibility::Hidden } else { Visibility::Inherited }));
+    }
+}
+
+#[cfg(test)]
+mod unfiltered_marker_tests {
+    use super::*;
+    #[test]
+    fn native_marks_follow_bearing_and_keep_height() {
+        let a = unfiltered_mark_node(-50.0, Mark::Quest, false, 0);
+        let b = unfiltered_mark_node(50.0, Mark::Quest, false, 0);
+        assert_ne!(a.left,b.left);
+        assert_eq!(a.top,b.top);
+        assert_ne!(unfiltered_mark_node(0.0, Mark::Quest, true, -1).top,
+            unfiltered_mark_node(0.0, Mark::Quest, true, 1).top);
+    }
 }
 
 #[cfg(test)]
