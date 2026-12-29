@@ -430,6 +430,35 @@ fn listed(rt: &mut crate::script::Runtime, category: FormId) -> Vec<std::borrow:
     out
 }
 
+/// Modern Workbench only: combine repeated positive entries of the same form
+/// before computing availability, displaying quantities or executing the recipe.
+/// Preserve the first occurrence's order (including the primary output).
+/// A malformed/overflowing recipe is excluded rather than partially crafted.
+fn normalize_modern_recipe(mut recipe: RecipeDef) -> Option<RecipeDef> {
+    fn combine(entries: &[(FormId,i32)]) -> Option<Vec<(FormId,i32)>> {
+        let mut result: Vec<(FormId,i32)> = Vec::new();
+        for &(id,n) in entries {
+            if n <= 0 { continue; }
+            if id == FormId(0) { return None; }
+            if let Some((_,total)) = result.iter_mut().find(|(form,_)| *form == id) {
+                *total = total.checked_add(n)?;
+            } else {
+                result.push((id,n));
+            }
+        }
+        Some(result)
+    }
+    recipe.ingredients = combine(&recipe.ingredients)?;
+    recipe.outputs = combine(&recipe.outputs)?;
+    if recipe.outputs.is_empty() { return None; }
+    Some(recipe)
+}
+
+fn selected_recipe(data: &fnv_game::data::GameData, id: FormId, modern: bool) -> Option<RecipeDef> {
+    let recipe = data.recipe(id)?;
+    if modern { normalize_modern_recipe(recipe) } else { Some(recipe) }
+}
+
 /// God mode with the Free Crafting tweak: recipes need nothing.
 fn free_crafting(rt: &crate::script::Runtime) -> bool {
     crate::combat::god_mode() && rt.game.tweaks.god_mode_free_crafting
@@ -468,7 +497,7 @@ pub(crate) fn refresh_open(rt: &mut crate::script::Runtime, sim: &mut SimState, 
         let now_recipe = v.rows.get(open.selected).map(|r| r.recipe);
         let max_make = now_recipe
             .filter(|&id| keep.is_none() || Some(id) == keep)
-            .and_then(|id| rt.game.data.recipe(id))
+            .and_then(|id| selected_recipe(rt.game.data,id,open.modern.snapshot.active))
             .map(|r| {
                 if free_crafting(rt) {
                     u32::MAX
@@ -498,7 +527,10 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
     let forms = sim.forms;
     crate::script::with_world(rt, sim, |rt| {
         let data = rt.game.data;
-        let all = listed(rt, open.category);
+        let mut all = listed(rt, open.category);
+        if open.modern.snapshot.active {
+            all = all.into_iter().filter_map(|r| normalize_modern_recipe(r.into_owned()).map(std::borrow::Cow::Owned)).collect();
+        }
         // The subcategories in the list, by name.
         // The player's tweak shows them in capitals [design: docs/design/tweaks.md].
         let caps = rt.game.tweaks.capitalize_recipe_categories;
@@ -759,7 +791,7 @@ fn keys(
         if keys.any_just_pressed(qty_accept.iter().copied()) || make || act("accept") {
             open.quantity = None;
             let chosen = v.rows.get(open.selected.min(v.rows.len().saturating_sub(1))).map(|r| r.recipe);
-            if let Some(recipe) = chosen.and_then(|f| rt.game.data.recipe(f)) {
+            if let Some(recipe) = chosen.and_then(|f| selected_recipe(rt.game.data,f,open.modern.snapshot.active)) {
                 crate::script::with_world(rt, &mut sim, |rt| {
                     dispatch_quantity_ok_click(&mut rt.game, open.category, recipe.form, to, most);
                 });
@@ -866,7 +898,7 @@ fn keys(
     };
     if keys.any_just_pressed(accept_keys.iter().copied()) || clicked == Some(RecipeButton::Accept) || act("accept") {
         let chosen = v.rows.get(open.selected.min(n.saturating_sub(1))).map(|r| r.recipe);
-        let Some(recipe) = chosen.and_then(|f| rt.game.data.recipe(f)) else { return };
+        let Some(recipe) = chosen.and_then(|f| selected_recipe(rt.game.data,f,open.modern.snapshot.active)) else { return };
         // Any can be made: how many? (module notes)
         let most = crate::script::with_world(rt, &mut sim, |rt| {
             if !lacks(rt, &recipe).is_empty() {
@@ -1530,7 +1562,7 @@ fn spawn_prompt(root: &mut ChildSpawnerCommands, (amount, most): (i32, i32), wor
 /// [`view`] with the selected output's effects (`forms`: where they are read from).
 pub(crate) fn view_with_effects(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &Open, forms: Option<&mut EffectForms>) -> View {
     let mut v = view(rt, sim, open);
-    let output = v.rows.get(v.selected).and_then(|r| rt.game.data.recipe(r.recipe)).and_then(|r| r.outputs.first().copied()).map(|o| o.0);
+    let output = v.rows.get(v.selected).and_then(|r| selected_recipe(rt.game.data,r.recipe,open.modern.snapshot.active)).and_then(|r| r.outputs.first().copied()).map(|o| o.0);
     v.effects = output.zip(forms).and_then(|(o, f)| effects_of(sim, f, o));
     v
 }
@@ -1744,6 +1776,31 @@ pub fn report_progress_fixture(step: usize) -> RecipeMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unfiltered_modern_recipe_combines_duplicate_inputs_and_outputs() {
+        let r = RecipeDef {
+            ingredients: vec![(FormId(1),2),(FormId(2),1),(FormId(1),3),(FormId(1),-4)],
+            outputs: vec![(FormId(4),2),(FormId(3),1),(FormId(4),3)],
+            ..Default::default()
+        };
+        let r = normalize_modern_recipe(r).unwrap();
+        assert_eq!(r.ingredients,vec![(FormId(1),5),(FormId(2),1)]);
+        assert_eq!(r.outputs,vec![(FormId(4),5),(FormId(3),1)]);
+        let have = |id| if id == FormId(1) { 4 } else { 10 };
+        assert_eq!(times_possible(&r,have),0);
+        assert!(!missing(&r,1,|_| 0.0,have).is_empty());
+    }
+
+    #[test]
+    fn unfiltered_modern_recipe_rejects_invalid_entries() {
+        let r = RecipeDef { ingredients:vec![(FormId(1),i32::MAX),(FormId(1),1)],
+            outputs:vec![(FormId(2),1)],..Default::default() };
+        assert!(normalize_modern_recipe(r).is_none());
+        let r = RecipeDef { outputs:vec![(FormId(0),1)],..Default::default() };
+        assert!(normalize_modern_recipe(r).is_none());
+        assert!(normalize_modern_recipe(RecipeDef::default()).is_none());
+    }
 
     #[test]
     fn the_most_that_can_be_made_is_set_by_the_scarcest_ingredient() {
