@@ -97,6 +97,11 @@ fn refresh_texture(images: &mut Assets<Image>, handle: &mut Handle<Image>, textu
     *handle = images.add(texture);
 }
 
+/// Position and display size affect the UI node, never the source pixels.
+fn raster_geometry(geo:Geometry)->Geometry {
+    Geometry{inset:0.0,bottom:0.0,scale:1.0,..geo}
+}
+
 type RasterReading = (String, u16);
 pub(super) type VitalsKey = (Option<RasterReading>, Option<RasterReading>);
 
@@ -139,7 +144,7 @@ pub(super) fn sync(
                 commands.spawn((Panel, Name::new("Unfiltered projective HP/AP"),
                     panel_node(geo, allowed), ImageNode::new(images.add(texture)),
                     Visibility::Hidden, Pickable::IGNORE));
-                *cached = Some((raster_key(hp, ap), geo));
+                *cached = Some((raster_key(hp, ap), raster_geometry(geo)));
             }
         }
         // Never hide original widgets before the new panel exists.
@@ -150,7 +155,7 @@ pub(super) fn sync(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        let key = (raster_key(hp, ap), geo);
+        let key = (raster_key(hp, ap), raster_geometry(geo));
         if cached.as_ref() != Some(&key) || images.get(&image.image).is_none() {
             let Some(texture) = perspective::vitals(hp, ap, geo,&mut warp) else {
                 visibility.set_if_neq(Visibility::Hidden);
@@ -361,6 +366,24 @@ pub(super) struct WeaponCache {
     mask: Option<Silhouette>,
     rendered: Option<WeaponRasterKey>,
     warp:perspective::WarpCache,
+    recent:RecentMasks,
+}
+type WeaponIdentity=(FormId,u8);
+const MASK_CACHE_LIMIT:usize=8;
+#[derive(Default)]
+struct RecentMasks {
+    entries:std::collections::VecDeque<(WeaponIdentity,Option<Silhouette>)>,
+}
+impl RecentMasks {
+    fn get_or_load(&mut self,identity:WeaponIdentity,load:impl FnOnce()->Option<Silhouette>)->Option<Silhouette>{
+        let hit=self.entries.iter().position(|(id,_)|*id==identity);
+        let entry=hit.and_then(|i|self.entries.remove(i)).unwrap_or_else(||(identity,load()));
+        let mask=entry.1.clone();
+        self.entries.push_front(entry);
+        self.entries.truncate(MASK_CACHE_LIMIT);
+        mask
+    }
+    fn clear(&mut self){self.entries.clear();}
 }
 
 #[derive(Clone, PartialEq)]
@@ -396,6 +419,12 @@ pub(super) fn sync_weapon(
     coop:Option<Res<crate::lobby::CoopSwitch>>,
 ) {
     let cache=&mut *cache;
+    // Do not retain local masks across a replaced or unloaded game data set.
+    if play.as_ref().is_none_or(|p|p.is_added()) || data.as_ref().is_none_or(|d|d.is_added()) {
+        cache.recent.clear();
+        cache.loaded=None;
+        cache.rendered=None;
+    }
     let (enabled, geo) = (options.weapon, options.geometry);
     let xml_hud=tiles.as_ref().is_none_or(|t|t.hud);
     let allowed=native_allowed(enabled,options.replace,xml_hud,coop.as_ref().is_some_and(|c|c.on));
@@ -410,19 +439,20 @@ pub(super) fn sync_weapon(
     };
     let loaded = (identity, data.is_some() && play.is_some());
     if cache.loaded != Some(loaded) {
-        cache.mask = play.as_ref().zip(data.as_ref()).and_then(|(play, data)| {
-            unfiltered_silhouettes::path(play.lo, identity.0, identity.1)
-                .and_then(|path| unfiltered_silhouettes::load(data, &path))
-                .or_else(|| unfiltered_silhouettes::model_mask(&play.0, data, identity.0, identity.1))
-                .and_then(Silhouette::trimmed)
-        });
+        cache.mask = play.as_ref().zip(data.as_ref()).and_then(|(play,data)|
+            cache.recent.get_or_load(identity,||
+                unfiltered_silhouettes::path(play.lo,identity.0,identity.1)
+                    .and_then(|path|unfiltered_silhouettes::load(data,&path))
+                    .or_else(||unfiltered_silhouettes::model_mask(&play.0,data,identity.0,identity.1))
+                    .and_then(Silhouette::trimmed)));
+
         cache.loaded = Some(loaded);
         cache.rendered = None;
     }
     let ammo = ammo_string(&view, &vitals);
     let condition = view.weapon.condition.filter(|c| options.weapon_condition && c.is_finite())
         .map(|c| (c.clamp(0.0, 1.0) * 100.0).round() as u16);
-    let key = WeaponRasterKey { identity, ammo, condition, geo };
+    let key = WeaponRasterKey { identity, ammo, condition, geo:raster_geometry(geo) };
     let replaces = replace_allowed(options.replace, xml_hud, true);
     if panels.is_empty() {
         if let Some(texture) = perspective::weapon(key.ammo.as_deref(), key.condition, cache.mask.as_ref(), geo,&mut cache.warp) {
@@ -457,6 +487,26 @@ pub(super) fn sync_weapon(
 #[cfg(test)]
 mod secondary_tests {
     use super::*;
+    #[test]
+    fn weapon_masks_are_bounded_and_attachment_specific() {
+        let mut cache=RecentMasks::default();
+        let mask=||Some(Silhouette{width:1,height:1,alpha:vec![255]});
+        assert!(cache.get_or_load((FormId(1),0),mask).is_some());
+        assert!(cache.get_or_load((FormId(1),1),||None).is_none());
+        assert!(cache.get_or_load((FormId(1),0),||panic!("cache miss")).is_some());
+        assert!(cache.get_or_load((FormId(1),1),||panic!("negative cache miss")).is_none());
+        for i in 2..=10 {assert!(cache.get_or_load((FormId(i),0),mask).is_some());}
+        assert_eq!(cache.entries.len(),MASK_CACHE_LIMIT);
+        assert!(cache.get_or_load((FormId(1),0),||None).is_none());
+        cache.clear();
+        assert!(cache.get_or_load((FormId(1),0),mask).is_some());
+    }
+    #[test]
+    fn movement_and_size_do_not_invalidate_raster_pixels() {
+        let geo=Geometry::default();
+        assert_eq!(raster_geometry(geo),raster_geometry(Geometry{scale:1.4,inset:9.0,bottom:10.0,..geo}));
+        assert_ne!(raster_geometry(geo),raster_geometry(Geometry{depth:0.35,..geo}));
+    }
     #[test]
     fn native_hud_never_replaces_xml_or_runs_in_coop() {
         assert!(native_allowed(true,true,false,false));
