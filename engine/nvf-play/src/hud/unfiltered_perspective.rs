@@ -286,22 +286,46 @@ fn mask_coverage(mask:&Silhouette,x:usize,y:usize,w:usize,h:usize)->u8 {
     (sum/((right-left)*(bottom-top))).round() as u8
 }
 
+/// Reuse resampled coverage during shots/reloads. The caller clears the
+/// cache whenever the equipped model identity or local asset context changes.
+#[derive(Default)]
+pub(super) struct MaskScaleCache {
+    room:usize,
+    mask:Option<Silhouette>,
+}
+impl MaskScaleCache {
+    fn fit(&mut self,mask:Option<&Silhouette>,room:usize)->Option<&Silhouette>{
+        let Some(mask)=mask.filter(|m|m.width>0 && m.height>0 && m.width.checked_mul(m.height)==Some(m.alpha.len())) else {
+            self.mask=None;
+            return None;
+        };
+        if self.room!=room || self.mask.is_none(){
+            let scale=(430.0/mask.width as f32).min(room as f32/mask.height as f32);
+            let width=((mask.width as f32*scale).round() as usize).clamp(1,430);
+            let height=((mask.height as f32*scale).round() as usize).clamp(1,room);
+            let mut alpha=Vec::with_capacity(width*height);
+            for y in 0..height {
+                for x in 0..width {alpha.push(mask_coverage(mask,x,y,width,height));}
+            }
+            self.mask=Some(Silhouette{width,height,alpha});
+            self.room=room;
+        }
+        self.mask.as_ref()
+    }
+}
+
 /// Draw an actual weapon-specific alpha mask when supplied, never reverse the
 /// weapon image or glyphs. Missing art uses an explicitly generic equipment symbol.
-pub(super) fn weapon(ammo: Option<&str>, condition: Option<u16>, mask: Option<&Silhouette>, geo: Geometry,warp:&mut WarpCache) -> Option<Image> {
+pub(super) fn weapon(ammo: Option<&str>, condition: Option<u16>, mask: Option<&Silhouette>, geo: Geometry,warp:&mut WarpCache,scaled:&mut MaskScaleCache) -> Option<Image> {
     let mut canvas = Canvas::new();
     canvas.backing(geo);
-    let room_h = if condition.is_some() { 94.0 } else if ammo.is_some() { 110.0 } else { 142.0 };
-    if let Some(mask) = mask.filter(|m| m.width > 0 && m.height > 0 && m.width.checked_mul(m.height) == Some(m.alpha.len())) {
-        let scale = (430.0 / mask.width as f32).min(room_h / mask.height as f32);
-        let width = ((mask.width as f32 * scale).round() as usize).clamp(1, 430);
-        let height = ((mask.height as f32 * scale).round() as usize).clamp(1, room_h as usize);
-        let x = (W - width) / 2;
-        let y = 8 + (room_h as usize - height) / 2;
-        for dy in 0..height {
-            for dx in 0..width {
-                let alpha=mask_coverage(mask,dx,dy,width,height);
-                canvas.pixel((x + dx) as i32, (y + dy) as i32, geo.ink, alpha);
+    let room_h=if condition.is_some(){94}else if ammo.is_some(){110}else{142};
+    if let Some(mask)=scaled.fit(mask,room_h){
+        let x=(W-mask.width)/2;
+        let y=8+(room_h-mask.height)/2;
+        for dy in 0..mask.height {
+            for dx in 0..mask.width {
+                canvas.pixel((x+dx) as i32,(y+dy) as i32,geo.ink,mask.alpha[dy*mask.width+dx]);
             }
         }
     } else {
@@ -356,11 +380,21 @@ mod tests {
         assert_eq!(mask_coverage(&mask,7,1,8,2),0);
     }
     #[test]
+    fn fitted_mask_reuses_coverage_until_room_or_model_changes() {
+        let mask=Silhouette{width:3,height:2,alpha:vec![0,255,255,0,255,0]};
+        let mut cache=MaskScaleCache::default();
+        let first=cache.fit(Some(&mask),94).unwrap().alpha.as_ptr();
+        assert_eq!(first,cache.fit(Some(&mask),94).unwrap().alpha.as_ptr());
+        let next=cache.fit(Some(&mask),142).unwrap();
+        assert_eq!(next.height,142);
+        assert!(cache.fit(None,142).is_none());
+    }
+    #[test]
     fn color_validation_and_weapon_mask() {
         assert_eq!(parse_color("#ca9c52"), Some(AMBER));
         assert!(parse_color("invalid").is_none());
         let mask = Silhouette { width: 2, height: 1, alpha: vec![255, 0] };
-        let image = weapon(Some("15/15 | 90"), Some(63), Some(&mask), Geometry::default(),&mut WarpCache::default()).unwrap();
+        let image = weapon(Some("15/15 | 90"), Some(63), Some(&mask), Geometry::default(),&mut WarpCache::default(),&mut MaskScaleCache::default()).unwrap();
         assert_eq!(image.data.unwrap().len(), W * H * 4);
     }
     #[test]
