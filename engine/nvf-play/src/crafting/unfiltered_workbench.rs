@@ -117,14 +117,14 @@ pub(super) fn input(
     keyboard: Option<Res<Messages<KeyboardInput>>>,
     mut cursor: Local<bevy::ecs::message::MessageCursor<KeyboardInput>>,
     buttons: Query<(&PointerState, &ModernButton), Changed<PointerState>>,
-    mut enabled: Local<Option<bool>>,
+    options: Option<Res<crate::hud::unfiltered_settings::Options>>,
 ) {
     let events: Vec<_> = match keyboard.as_deref() {
         Some(messages) => cursor.read(messages).collect(),
         None => Vec::new(),
     };
     let Some(open) = menu.0.as_mut() else { return; };
-    let active = *enabled.get_or_insert_with(|| std::env::var("NVF_UNFILTERED_WORKBENCH_PREVIEW").as_deref() == Ok("1"))
+    let active = options.as_ref().is_some_and(|o| o.workbench)
         && tiles.as_ref().is_some_and(|t| !t.recipe) && tiled.as_ref().is_none_or(|t| t.menu.is_none());
     let filter = &mut open.modern;
     filter.consumed = false;
