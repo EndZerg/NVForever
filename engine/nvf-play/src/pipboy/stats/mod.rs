@@ -435,6 +435,7 @@ pub struct Input<'w, 's> {
     taken: Option<Res<'w, super::KeysTaken>>,
     pads: crate::pad::ActionPads<'w, 's>,
     bindings: Option<Res<'w, crate::bindings::Bindings>>,
+    overview_body: Query<'w, 's, (), With<super::unfiltered::StatusOverview>>,
 }
 
 /// Keep a cached [`read::Forms`] aligned with the active [`crate::PlayWorld`]'s load
@@ -575,13 +576,17 @@ pub fn prepare(
                 MouseScrollUnit::Pixel => w.y / 20.0,
             };
         }
+        let overview_active = tab == 0 && view.status == 0 && !input.overview_body.is_empty();
+        let rep_len = prepared.snap.as_ref().map_or(0, |s| s.overview.standings.len());
         let whole = mem.wheel.trunc();
         if whole != 0.0 {
             mem.wheel -= whole;
             // The tiles' description is where the file put it, for the page they drew; a tab
             // or frame changed this frame has the hand-built place until they say otherwise.
             let area = tiles.and_then(|t| t.desc_area_for(tab, pip.frame)).or_else(|| desc_rect(tab));
-            if pointer.is_some_and(|p| area.is_some_and(|r| r.contains(p))) {
+            if overview_active && pointer.is_some_and(overview::reputation_contains) {
+                change(&mut view, |v| overview::scroll(v, -whole as i32, rep_len));
+            } else if pointer.is_some_and(|p| area.is_some_and(|r| r.contains(p))) {
                 change(&mut view, |v| v.scroll_desc(-whole as i32));
             } else if tab > 0 {
                 change(&mut view, |v| v.scroll(tab, -whole as i32));
@@ -593,13 +598,13 @@ pub fn prepare(
         // description on S.P.E.C.I.A.L., Skills and Perks while held (#9475; [`STICK_SPEED`]).
         let controller = input.bindings.as_ref().is_some_and(|b| b.device == crate::bindings::InputDevice::Controller);
         let eff = tab == 0 && view.status == 2;
-        let push = if controller && (eff || (1..=3).contains(&tab)) { crate::pad::stick(&input.pads, false).y } else { 0.0 };
-        let step = if eff { EFF_ROW } else { DESC_STEP };
+        let push = if controller && (overview_active || eff || (1..=3).contains(&tab)) { crate::pad::stick(&input.pads, false).y } else { 0.0 };
+        let step = if overview_active { 30.0 } else if eff { EFF_ROW } else { DESC_STEP };
         let by = stick_steps(&mut mem.stick, push, input.time.delta_secs_f64() as f32, step);
         if by != 0 {
-            change(&mut view, |v| if eff { v.scroll_effects(by) } else { v.scroll_desc(by) });
+            change(&mut view, |v| if overview_active { overview::scroll(v, by, rep_len) } else if eff { v.scroll_effects(by) } else { v.scroll_desc(by) });
         }
-        if mem.sticking && push == 0.0 {
+        if mem.sticking && push == 0.0 && !overview_active {
             let (what, at, most) = if eff { ("EFF list", view.top[0], view.list_most(0)) } else { ("description", view.desc, view.desc_bound()) };
             info!("pipboy stats: {what} scrolled by the right stick to {at} of {most}");
         }

@@ -12,6 +12,7 @@ const CORE: Rect = Rect { min: Vec2::new(573.0, 126.0), max: Vec2::new(905.0, 30
 const REP: Rect = Rect { min: Vec2::new(573.0, 308.0), max: Vec2::new(905.0, 552.0) };
 const REP_ROWS: usize = 6;
 const FONT: usize = 3;
+const RANGER_TEXTURE: &str = "Interface\\Unfiltered\\RangerCondition.dds";
 
 fn fraction(value: Option<(f64, f64)>) -> f32 {
     value.filter(|(v, m)| v.is_finite() && m.is_finite() && *m > 0.0)
@@ -22,6 +23,7 @@ fn panel(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, title: &str) {
     let line = amber(LINE);
     c.boxed(p, r, line, Some(amber(22.0).with_alpha(0.32)));
     if !title.is_empty() {
+        c.line(p, r.min.x + 2.0, r.min.y + 2.0, r.width() - 4.0, 27.0, amber(55.0).with_alpha(0.32));
         c.text(p, FONT, title, r.min.x + 8.0, r.min.y + 3.0, Align::Left, c.bright());
         c.line(p, r.min.x + 2.0, r.min.y + 29.0, r.width() - 4.0, 1.0, line);
     }
@@ -31,6 +33,20 @@ fn bar(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, value: f32) {
     c.boxed(p, r, amber(LINE), None);
     if value > 0.0 {
         c.line(p, r.min.x + 2.0, r.min.y + 2.0, (r.width() - 4.0) * value, r.height() - 4.0, c.bright());
+    }
+}
+
+fn segments(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, fraction: f32, count: usize) {
+    let pitch = r.width() / count as f32;
+    let units = fraction.clamp(0.0, 1.0) * count as f32;
+    for i in 0..count {
+        let x = r.min.x + i as f32 * pitch;
+        let w = (pitch - 2.0).max(1.0);
+        c.line(p, x, r.min.y, w, r.height(), amber(65.0).with_alpha(0.35));
+        let filled = (units - i as f32).clamp(0.0, 1.0);
+        if filled > 0.0 {
+            c.line(p, x, r.min.y, w * filled, r.height(), c.bright());
+        }
     }
 }
 
@@ -53,8 +69,13 @@ fn text_button(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, label: &str) 
     c.text(p, FONT, &label, r.min.x + r.width() / 2.0, r.min.y + 3.0, Align::Centre, c.bright());
 }
 
-fn paperdoll(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) {
-    // Use the installed game's stock body textures until the approved independent Ranger artwork exists.
+fn paperdoll(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) -> bool {
+    // Optional independent alpha-mask DDS in the player's data/mod directory.
+    // No bundled game textures, no fake live equipment preview.
+    if c.image(p, RANGER_TEXTURE, at(130.0, 130.0, 110.0, 280.0), c.bright()).is_some() {
+        return true;
+    }
+    // Fall back to the installed game's stock body textures until the Ranger artwork exists.
     let z = 0.77;
     let head = Vec2::new(152.0, 130.0);
     let size = HEAD * z;
@@ -73,11 +94,12 @@ fn paperdoll(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) {
         let zoom = z * c.picture_zoom(&path, 128.0);
         c.image_cut(p, &path, torso.x + place.x * z, torso.y + place.y * z, size.x * z, size.y * z, zoom, c.bright());
     }
+    false
 }
 
 fn condition(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &StatsView, s: &Snapshot) {
     panel(p, c, LEFT, "CONDITION");
-    paperdoll(p, c, s);
+    let ranger = paperdoll(p, c, s);
     // Anatomical left is the viewer's right. Keep native Limb indices for aid actions.
     let cards = [
         ("Head", Rect::new(137.0, 82.0, 233.0, 127.0), Vec2::new(185.0, 143.0)),
@@ -87,7 +109,11 @@ fn condition(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &StatsView, s: &Snaps
         ("Left Leg", Rect::new(216.0, 387.0, 314.0, 432.0), Vec2::new(210.0, 319.0)),
         ("Right Leg", Rect::new(56.0, 387.0, 154.0, 432.0), Vec2::new(161.0, 319.0)),
     ];
-    for (i, (name, r, anchor)) in cards.into_iter().enumerate() {
+    // Exact anchor map for the optional front-facing alpha-mask image (head/chest/arms/legs).
+    let ranger_points = [Vec2::new(185.0, 157.0), Vec2::new(185.0, 224.0), Vec2::new(230.0, 244.0),
+        Vec2::new(140.0, 244.0), Vec2::new(207.0, 352.0), Vec2::new(163.0, 352.0)];
+    for (i, (name, r, fallback_anchor)) in cards.into_iter().enumerate() {
+        let anchor = if ranger { ranger_points[i] } else { fallback_anchor };
         let centre = r.center();
         let edge = if anchor.y < r.min.y { r.min.y } else { r.max.y };
         let y = anchor.y;
@@ -98,15 +124,20 @@ fn condition(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &StatsView, s: &Snaps
         c.boxed(p, r, if active { c.bright() } else { amber(LINE) }, Some(amber(10.0)));
         let name = super::fit_text_width(c, FONT, name, r.width() - 6.0);
         c.text(p, FONT, &name, centre.x, r.min.y + 1.0, Align::Centre, c.bright());
-        let value = if !s.game { "--".into() } else if s.limbs[i] <= 0.0 { "Crippled".into() } else { format!("{:.0}%", s.limbs[i] * 100.0) };
-        c.text(p, FONT, &value, centre.x, r.min.y + 21.0, Align::Centre, c.bright());
+        let known = s.game && s.overview.limb_known[i];
+        let value = if !known { "--".into() } else if s.limbs[i] <= 0.0 { "Crippled".into() } else { format!("{:.0}%", s.limbs[i] * 100.0) };
+        c.text(p, FONT, &value, centre.x, r.min.y + 17.0, Align::Centre, c.bright());
+        segments(p, c, Rect::new(r.min.x + 5.0, r.max.y - 7.0, r.max.x - 3.0, r.max.y - 3.0), if known { fraction(Some((s.limbs[i], 1.0))) } else { 0.0 }, 8);
         super::spot(p, r, Spot::Limb(i));
     }
     if s.hardcore {
-        // Raw game need counters, not invented percentages or reverse satiety meters.
-        for (i, name) in ["Water (H2O)", "Food", "Sleep"].into_iter().enumerate() {
-            let y = 449.0 + i as f32 * 30.0;
-            row(p, c, Rect::new(LEFT.min.x, y, LEFT.max.x, y + 29.0), name, &super::model::whole(s.needs[i]));
+        // Native Hardcore counters increase with deprivation, as the stock 0..1000 meters do.
+        for (i, name) in ["Water", "Food", "Sleep"].into_iter().enumerate() {
+            let y = 438.0 + i as f32 * 36.0;
+            let value = s.overview.need_known[i].then_some((s.needs[i], super::RAD_MAX));
+            let text = value.map_or("--".into(), |(v, _)| super::model::whole(v));
+            row(p, c, Rect::new(LEFT.min.x, y, LEFT.max.x, y + 25.0), name, &text);
+            segments(p, c, Rect::new(LEFT.min.x + 8.0, y + 25.0, LEFT.max.x - 6.0, y + 32.0), fraction(value), 12);
         }
     }
 }
@@ -119,9 +150,15 @@ fn bounded_top(top: usize, by: i32, len: usize) -> usize {
     next.min(len.saturating_sub(REP_ROWS))
 }
 
+pub(super) fn reputation_contains(p: Vec2) -> bool { REP.contains(p) }
+
+pub(super) fn scroll(v: &mut StatsView, by: i32, len: usize) {
+    v.overview_top = bounded_top(v.overview_top, by, len);
+}
+
 fn rep_click(event: On<PointerClick>, step: Query<&RepStep>, view: Option<ResMut<StatsView>>, prepared: Res<super::Prepared>) {
     let (Ok(step), Some(mut view), Some(snap)) = (step.get(event.entity), view, prepared.snap.as_ref()) else { return };
-    super::change(&mut view, |v| v.overview_top = bounded_top(v.overview_top, step.0, snap.overview.standings.len()));
+    super::change(&mut view, |v| scroll(v, step.0, snap.overview.standings.len()));
 }
 
 fn reputation(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &Snapshot) {
@@ -130,8 +167,13 @@ fn reputation(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &
     v.overview_top = bounded_top(v.overview_top, 0, list.len());
     for (i, st) in list.iter().skip(v.overview_top).take(REP_ROWS).enumerate() {
         let y = REP.min.y + 33.0 + i as f32 * 30.0;
-        // The actual tier preserves the two-dimensional fame/infamy result. No fake linear bar.
-        row(p, c, Rect::new(REP.min.x, y, REP.max.x, y + 29.0), &st.name, &st.title);
+        // Display the actual title and separate three-tier fame/infamy tracks, not a fictional single score.
+        row(p, c, Rect::new(REP.min.x, y, REP.max.x, y + 20.0), &st.name, &st.title);
+        if let Some((_, [fame, infamy])) = s.overview.rep_levels.iter().find(|(form, _)| *form == st.form) {
+            let x = REP.min.x + 8.0;
+            segments(p, c, Rect::new(x, y + 24.0, x + 70.0, y + 28.0), *fame as f32 / 3.0, 3);
+            segments(p, c, Rect::new(x + 76.0, y + 24.0, x + 146.0, y + 28.0), *infamy as f32 / 3.0, 3);
+        }
     }
     if list.is_empty() {
         c.text(p, FONT, "No reputation data", REP.center().x, REP.min.y + 65.0, Align::Centre, amber(LINE));
@@ -156,7 +198,8 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView,
     let level = s.level.map_or("Level --".into(), |l| format!("Level {l}"));
     c.text(p, FONT, &level, HEADER.min.x + 8.0, HEADER.min.y + 33.0, Align::Left, c.bright());
     let xp = Rect::new(HEADER.min.x + 245.0, HEADER.min.y + 5.0, HEADER.max.x - 5.0, HEADER.max.y - 5.0);
-    meter(p, c, xp, "XP", s.xp);
+    row(p, c, xp, "XP", &super::figures(s.xp));
+    bar(p, c, Rect::new(xp.min.x + 7.0, xp.max.y - 13.0, xp.max.x - 7.0, xp.max.y - 2.0), fraction(s.overview.xp_progress.map(|v| (v, 1.0))));
 
     panel(p, c, SPECIAL, "S.P.E.C.I.A.L.");
     for (i, name) in ["Strength", "Perception", "Endurance", "Charisma", "Intelligence", "Agility", "Luck"].into_iter().enumerate() {
@@ -174,7 +217,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView,
         row(p, c, Rect::new(DERIVED.min.x, y, DERIVED.max.x, y + 29.0), name, &value);
     }
     panel(p, c, CORE, "CORE STATS");
-    for (i, (name, value)) in [("Health (HP)", s.hp), ("Action Points (AP)", s.ap), ("Radiation (RAD)", s.game.then_some((s.rads, super::RAD_MAX)))].into_iter().enumerate() {
+    for (i, (name, value)) in [("Health (HP)", s.hp), ("Action Points (AP)", s.ap), ("Radiation (RAD)", s.overview.rad_known.then_some((s.rads, super::RAD_MAX)))].into_iter().enumerate() {
         let y = CORE.min.y + 30.0 + i as f32 * 46.0;
         meter(p, c, Rect::new(CORE.min.x, y, CORE.max.x, y + 43.0), name, value);
     }
@@ -208,6 +251,13 @@ mod tests {
         assert_eq!(fraction(Some((2.0, 1.0))), 1.0);
         assert_eq!(fraction(Some((-1.0, 1.0))), 0.0);
         assert_eq!(fraction(Some((50.0, 100.0))), 0.5);
+    }
+    #[test]
+    fn unfiltered_pipboy_overview_xp_is_level_relative() {
+        assert_eq!(super::super::model::level_progress(750.0, 550.0, 1050.0), Some(0.4));
+        assert_eq!(super::super::model::level_progress(550.0, 550.0, 1050.0), Some(0.0));
+        assert_eq!(super::super::model::level_progress(1200.0, 550.0, 1050.0), Some(1.0));
+        assert_eq!(super::super::model::level_progress(5.0, 5.0, 5.0), None);
     }
     #[test]
     fn unfiltered_pipboy_overview_reputation_can_reach_last_row() {

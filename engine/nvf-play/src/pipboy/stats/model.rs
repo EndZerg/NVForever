@@ -19,6 +19,12 @@ pub fn xp_for_level(level: f64, base: f64, bump: f64) -> f64 {
     (level - 1.0) * ((level - 2.0) / 2.0 * bump + base)
 }
 
+/// Fraction through the current level; cumulative XP is not a level-progress fraction.
+pub fn level_progress(xp: f64, from: f64, to: f64) -> Option<f64> {
+    (xp.is_finite() && from.is_finite() && to.is_finite() && to > from)
+        .then(|| ((xp - from) / (to - from)).clamp(0.0, 1.0))
+}
+
 /// "(+)" or "(-)" after a value raised or lowered from its permanent value (base and
 /// permanent modifier) [observed: "34 (+)" for the owner's Melee Weapons with the Vault
 /// Jumpsuit's +2 worn; hypothesis: a lowered value shows "(-)"].
@@ -206,6 +212,12 @@ impl Hints {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Overview {
     pub carry: Option<(f64, f64)>,
+    pub xp_progress: Option<f64>,
+    pub limb_known: [bool; 6],
+    pub need_known: [bool; 3],
+    pub rad_known: bool,
+    /// Real reputation tiers, in fame/infamy order, keyed by REPU form.
+    pub rep_levels: Vec<(FormId, [usize; 2])>,
     pub speed: Option<f64>,
     pub dr: Option<f64>,
     pub dt: Option<f32>,

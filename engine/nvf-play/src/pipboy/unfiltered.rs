@@ -105,6 +105,7 @@ pub(super) fn draw(root:&mut ChildSpawnerCommands,c:&mut Ctx,page:Page,tab:usize
             .with_children(|b|{
                 c.boxed(b,Rect::new(0.0,0.0,width,height),ink,
                     selected.then_some(ink.with_alpha(0.38)));
+                if selected { c.line(b, 2.0, height - 4.0, width - 4.0, 2.0, bright); }
                 c.text(b,font,section.name(),width/2.0,text_top,Align::Centre,
                     if selected{bright}else{crate::interface::pipboy_amber(frame::DIMMED)});
             }).observe(click);

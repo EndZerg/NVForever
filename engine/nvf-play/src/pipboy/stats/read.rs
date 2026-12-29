@@ -336,18 +336,20 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
         };
         s.hp = whole(g, av::HEALTH);
         s.ap = whole(g, av::ACTION_POINTS);
-        s.overview.carry = g.world.encumbrance(p).ok().map(|e| (f64::from(e.weight), f64::from(e.capacity)));
+        s.overview.carry = g.world.encumbrance(p).ok().map(|e| (e.weight, e.capacity));
         s.overview.speed = value(g, av::SPEED_MULTIPLIER).map(|v| v.0);
         s.overview.dr = value(g, av::DAMAGE_RESISTANCE).map(|v| v.0);
         s.xp = Some((g.player.xp, model::xp_for_level(level + 1.0, xp_base, xp_bump)));
         // The player's tweak: the way through this level as a percentage [design: docs/design/tweaks.md].
+        let (from, to) = (model::xp_for_level(level, xp_base, xp_bump), model::xp_for_level(level + 1.0, xp_base, xp_bump));
+        s.overview.xp_progress = model::level_progress(g.player.xp, from, to);
         if g.tweaks.stats_xp_percent {
-            let (from, to) = (model::xp_for_level(level, xp_base, xp_bump), model::xp_for_level(level + 1.0, xp_base, xp_bump));
-            s.xp_percent = Some(if to > from { ((g.player.xp - from) / (to - from) * 100.0).clamp(0.0, 100.0) } else { 100.0 });
+            s.xp_percent = Some(s.overview.xp_progress.unwrap_or(1.0) * 100.0);
         }
         for (i, &code) in LIMBS.iter().enumerate() {
             if let Some((v, max)) = value(g, code).filter(|v| v.1 > 0.0) {
                 s.limbs[i] = (v / max).clamp(0.0, 1.0);
+                s.overview.limb_known[i] = v.is_finite() && max.is_finite();
             }
         }
         // The CND hints lit while they would heal (`model::refusal` on the body).
@@ -357,9 +359,15 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
             s.hints.lit[hint] = model::refusal_with(hint, None, s.hints.counts[hint], hp, &s.limbs, hardcore, g.tweaks.aid_at_full_health).is_none();
         }
         s.rad_resist = value(g, av::RAD_RESISTANCE).map(|v| v.0);
-        s.rads = value(g, 54).map_or(0.0, |v| v.0.max(0.0));
+        let rad = value(g, 54).map(|v| v.0).filter(|v| v.is_finite());
+        s.overview.rad_known = rad.is_some();
+        s.rads = rad.unwrap_or(0.0).max(0.0);
         s.hardcore = hardcore;
-        s.needs = [fnv_game::aid::DEHYDRATION, fnv_game::aid::HUNGER, fnv_game::aid::SLEEP_DEPRIVATION].map(|code| value(g, code).map_or(0.0, |v| v.0.max(0.0)));
+        for (i, code) in [fnv_game::aid::DEHYDRATION, fnv_game::aid::HUNGER, fnv_game::aid::SLEEP_DEPRIVATION].into_iter().enumerate() {
+            let need = value(g, code).map(|v| v.0).filter(|v| v.is_finite());
+            s.overview.need_known[i] = need.is_some();
+            s.needs[i] = need.unwrap_or(0.0).max(0.0);
+        }
         for (rows, codes) in [(&mut s.special, SPECIALS.collect::<Vec<_>>()), (&mut skills, SKILLS.filter(|&c| c != av::BIG_GUNS).collect())] {
             for (row, code) in rows.iter_mut().zip(codes) {
                 if let Some((shown, permanent)) = value(g, code) {
@@ -413,7 +421,9 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
             }
             let scale = g.data.reputations.get(&rep).copied().unwrap_or(0.0) as f64;
             let t = forms.text(rep.0).clone();
-            let title = crate::reputation::title_shown(gf::reputation_level(fame, scale), gf::reputation_level(infamy, scale), |n| crate::reputation::string_setting(&sim.forms.settings, n));
+            let levels = [gf::reputation_level(fame, scale), gf::reputation_level(infamy, scale)];
+            s.overview.rep_levels.push((rep, levels));
+            let title = crate::reputation::title_shown(levels[0], levels[1], |n| crate::reputation::string_setting(&sim.forms.settings, n));
             // The player's tweak shows fame and infamy [design: docs/design/tweaks.md].
             let name = if g.tweaks.show_fame_infamy { format!("{} (fame {fame:.0}, infamy {infamy:.0})", t.name) } else { t.name };
             standings.push(Standing { form: rep, name, title, fame, infamy, icon: t.icon });
@@ -428,6 +438,7 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
             if t.name.trim().is_empty() { continue; }
             let title = crate::reputation::title_shown(0, 0, |n| crate::reputation::string_setting(&sim.forms.settings, n));
             s.overview.standings.push(Standing { form: rep, name: t.name, title, fame: 0.0, infamy: 0.0, icon: t.icon });
+            s.overview.rep_levels.push((rep, [0, 0]));
         }
         s.overview.standings.sort_by(|a, b| a.name.cmp(&b.name));
         s.standings = standings;
