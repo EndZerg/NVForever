@@ -66,6 +66,7 @@ pub mod sounds;
 pub mod stats;
 mod test_aid;
 pub mod transition;
+mod unfiltered;
 
 use crate::control::{PlayerControl, Pov};
 use fnv_game::game::menus;
@@ -733,6 +734,7 @@ impl Plugin for PipBoyPlugin {
             .add_systems(Update, glance::hold_controls.before(PlaySet::Input))
             .add_systems(Update, ((glance::update, glance::lower_on_events, glance::refresh_inventory).chain().after(crate::menu::MenuSystems).before(follow_menu), glance::tab_keys.run_if(takes_keys).before(apply_input), glance::page_buttons.run_if(takes_keys).before(apply_input), glance::mirror.after(advance)).in_set(PlaySet::Ui));
         glance::setup(app);
+        unfiltered::register(app);
         test_aid::setup(app);
         crate::save::add_save_hook(app, data::CUSTOM_MARKER_SAVE_HOOK);
         crate::settings::add_setting(
