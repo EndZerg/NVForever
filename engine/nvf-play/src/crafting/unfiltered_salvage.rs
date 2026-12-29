@@ -419,17 +419,25 @@ pub(super) fn commit_player(
             return Err(Error::ScriptedOrOverridden);
         }
     }
-    // Static and overlay recipes from every known category; an uncategorized
-    // runtime recipe is still a remaining economy audit gate.
-    if game.data.recipes.values().any(|r| r.outputs.iter().any(|(id,n)|*n>0 && selections.iter().any(|s|s.item==*id)))
-        || game.data.recipe_categories.keys().any(|&category| game.data.recipes_in_category(category).iter()
-            .any(|r|r.outputs.iter().any(|(id,n)|*n>0 && selections.iter().any(|s|s.item==*id)))) {
-        return Err(Error::RecipeCycle);
-    }
+    let sources:BTreeSet<_>=selections.iter().map(|s|s.item).collect();
+    if game.data.recipe_produces_any(&sources)!=Some(false) {return Err(Error::RecipeCycle);}
     let inventory=game.world.inventory_mut(FormId::PLAYER_REF).map_err(|_|Error::MissingInventory)?;
     let result=plan.apply_to(inventory)?;
     game.world.prune_equip_locks(FormId::PLAYER_REF);
     Ok(result)
+}
+
+/// Base-record value comparison for local catalog auditing. Not actual vendor
+/// prices (condition, perks and merchant multipliers are separate).
+pub fn profile_base_values(world:&fnv_sim::World<'_>,catalog:&ResolvedCatalog,profile:&Profile)->Option<(u64,u64)> {
+    let value=|id|world.resolve_item(id)?.value.and_then(|v|u64::try_from(v).ok());
+    let source=value(profile.item)?;
+    let mut recovery=0u64;
+    for (material,count) in &profile.yields {
+        let id=*catalog.materials.get(material)?;
+        recovery=recovery.checked_add(value(id)?.checked_mul(u64::from(*count))?)?;
+    }
+    Some((source,recovery))
 }
 
 /// Reject a direct craft -> dismantle loop unless recovery is a strict subset
