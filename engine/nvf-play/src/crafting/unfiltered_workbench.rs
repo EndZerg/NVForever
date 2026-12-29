@@ -53,11 +53,22 @@ struct SalvageView {
     missing:usize,
     batch:Vec<salvage::Selection>,
     batch_labels:Vec<String>,
+    review_page:usize,
+    reviewed:usize,
 }
 impl SalvageView {
     fn plan(&self)->Vec<salvage::Selection> {
         if self.batch.is_empty(){self.selected.into_iter().collect()}else{self.batch.clone()}
     }
+    fn review_lines(&self)->Vec<String>{
+        let mut lines=vec!["Items to dismantle".into()];
+        lines.extend(self.batch_labels.iter().cloned());
+        lines.push("Total recovery (materials and returned mods)".into());
+        lines.extend(self.recovered.iter().map(|(name,n)|format!("{name}  +{n}")));
+        lines
+    }
+    fn review_pages(&self)->usize {self.review_lines().len().div_ceil(REVIEW_ROWS).max(1)}
+    fn review_complete(&self)->bool {self.reviewed>=self.review_pages() && self.review_page+1==self.review_pages()}
 }
 fn same_group(a:salvage::Selection,b:salvage::Selection)->bool {
     a.item==b.item && a.extra==b.extra
@@ -268,9 +279,10 @@ fn search_matches(query: &str, values: &[String]) -> bool {
 
 #[derive(Component, Clone, Copy)]
 pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab), AmmoMode(AmmoMode),
-    SalvageRow(usize), SalvagePage(i32), SalvageAmount(i32), SalvageMax, SalvageQueue, SalvageRemove, SalvageClear, SalvageArm, SalvageConfirm, SalvageCancel }
+    SalvageRow(usize), SalvagePage(i32), SalvageAmount(i32), SalvageMax, SalvageQueue, SalvageRemove, SalvageClear, SalvageArm, SalvageConfirm, SalvageCancel, SalvageReview(i32) }
 
 const SALVAGE_PAGE:usize=7;
+const REVIEW_ROWS:usize=8;
 
 fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::Runtime,
     sim:&mut crate::sim::SimState,hotkeys:&crate::hotkeys::Hotkeys,action:Option<ModernButton>) {
@@ -283,6 +295,8 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
     let mut page=previous.page;
     let mut batch=previous.batch.clone();
     let mut confirm=false;
+    let mut review_page=previous.review_page;
+    let mut reviewed=previous.reviewed;
     match action {
         Some(ModernButton::SalvageRow(index))=>{wanted=previous.rows.get(index).map(|r|r.selection);filter.armed=None;}
         Some(ModernButton::SalvagePage(by))=>{page=page.saturating_add_signed(by as isize);filter.armed=None;}
@@ -300,8 +314,15 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
             filter.armed=None;
         }
         Some(ModernButton::SalvageClear)=>{batch.clear();filter.armed=None;}
-        Some(ModernButton::SalvageArm)=>{filter.armed=previous.preview.clone().map(|p|(previous.plan(),p));}
-        Some(ModernButton::SalvageConfirm)=>{confirm=true;}
+        Some(ModernButton::SalvageArm)=>{
+            filter.armed=previous.preview.clone().map(|p|(previous.plan(),p));
+            review_page=0; reviewed=1;
+        }
+        Some(ModernButton::SalvageReview(by)) if previous.armed=>{
+            review_page=review_page.saturating_add_signed(by as isize).min(previous.review_pages()-1);
+            if review_page<=reviewed {reviewed=reviewed.max(review_page+1);}
+        }
+        Some(ModernButton::SalvageConfirm)=>{confirm=previous.armed && previous.review_complete();}
         Some(ModernButton::SalvageCancel)=>{filter.armed=None;}
         _=>{}
     }
@@ -324,12 +345,12 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
             let selection=salvage::Selection {quantity:wanted.map_or(1,|s|s.quantity.min(row.owned).max(1)),..row.selection};
             view.selected=Some(selection);
         }
-        view.batch_labels=view.batch.iter().map(|s|{
+        let plan=view.plan();
+        view.batch_labels=plan.iter().map(|s|{
             let name=crate::menu::model::display_name(world,s.item);
             let condition=s.extra.condition.map_or("".into(),|c|format!(" CND {:.0}%",c*100.0));
             format!("{name} x{}{condition} M{}",s.quantity,s.extra.mods)
         }).collect();
-        let plan=view.plan();
         if !plan.is_empty() {
             match salvage::preview_player(play,world,hotkeys,catalog,&plan,repair) {
                 Ok(preview)=>{
@@ -343,7 +364,8 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
         if view.rows.is_empty() && plan.is_empty() {view.message="No mapped inventory items".into();}
         if confirm {
             if let (Some((selections,expected)),Some(preview))=(filter.armed.take(),view.preview.as_ref()) {
-                if selections==plan && &expected==preview && view.recovered.len()<=8 && view.batch.len()<=4 {
+                if selections==plan && &expected==preview
+                    && previous.review_lines()==view.review_lines() {
                     match salvage::commit_player(play,&mut rt.game,hotkeys,catalog,&plan,repair,&expected,true) {
                         Ok(_)=>{filter.salvage_notice="Dismantled".into();view.selected=None;view.preview=None;view.recovered.clear();view.rows.clear();view.batch.clear();view.batch_labels.clear();}
                         Err(error)=>filter.salvage_notice=format!("Refused: {error:?}"),
@@ -352,7 +374,15 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
             }
         }
         view.armed=filter.armed.as_ref().is_some_and(|(s,p)|*s==view.plan() && view.preview.as_ref()==Some(p));
-        if !view.armed {filter.armed=None;}
+        if view.armed {
+            if previous.armed && previous.review_lines()!=view.review_lines() {
+                view.armed=false;filter.armed=None;
+                view.message="Recovery labels changed; review again".into();
+            } else {
+                view.review_page=review_page.min(view.review_pages()-1);
+                view.reviewed=reviewed.min(view.review_pages());
+            }
+        } else {filter.armed=None;}
         if !filter.salvage_notice.is_empty() {view.message=filter.salvage_notice.clone();}
         view
     });
@@ -375,6 +405,7 @@ pub(super) fn input(
     buttons: Query<(&PointerState, &ModernButton), Changed<PointerState>>,
     options: Option<Res<crate::hud::unfiltered_settings::Options>>,
     (play,assets,hotkeys,coop):(Option<Res<crate::PlayWorld>>,Option<Res<GameData>>,Option<Res<crate::hotkeys::Hotkeys>>,Option<Res<crate::lobby::CoopSwitch>>),
+    scroll:Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
 ) {
     let events: Vec<_> = match keyboard.as_deref() {
         Some(messages) => cursor.read(messages).collect(),
@@ -483,6 +514,12 @@ pub(super) fn input(
         filter.salvage_notice.clear();
         let batch=if before.tab==filter.snapshot.tab {std::mem::take(&mut filter.snapshot.salvage.batch)}else{Vec::new()};
         filter.snapshot.salvage=SalvageView {batch,..Default::default()};
+    }
+    if displayed && salvage_action_count==0 && filter.salvage_tab() && !filter.snapshot.editing {
+        if let Some(by)=scroll.as_ref().map(|s|s.delta.y).filter(|y|y.is_finite() && *y!=0.0) {
+            let step=if by>0.0 {-1}else{1};
+            salvage_action=Some(if filter.snapshot.salvage.armed {ModernButton::SalvageReview(step)}else{ModernButton::SalvagePage(step)});
+        }
     }
     if salvage_action_count>1 {
         salvage_action=None;
@@ -673,6 +710,26 @@ fn salvage_button(root:&mut ChildSpawnerCommands,look:&RecipeLook,action:ModernB
 }
 
 fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,data:Option<&GameData>,images:&mut Assets<Image>,bc:bool) {
+    if v.armed {
+        let lines=v.review_lines();
+        text(root,&look.title,"Review irreversible dismantling",508.0,126.0,INK);
+        text(root,&look.row,&format!("Page {} / {}   (wheel or arrows)",v.review_page+1,v.review_pages()),508.0,185.0,INK);
+        let fits=lines.iter().all(|line|look.row.width(line)<=610.0);
+        for (i,line) in lines.iter().skip(v.review_page*REVIEW_ROWS).take(REVIEW_ROWS).enumerate(){
+            root.spawn(Node {overflow:Overflow::clip(),..at(508.0,235.0+i as f32*43.0,620.0,41.0)})
+                .with_children(|p|wrapped(p,&look.row,line,0.0,0.0,615.0,INK));
+        }
+        salvage_button(root,look,ModernButton::SalvageReview(-1),(508.0,600.0,90.0),"<");
+        salvage_button(root,look,ModernButton::SalvageReview(1),(1040.0,600.0,90.0),">");
+        salvage_button(root,look,ModernButton::SalvageCancel,(704.0,665.0,160.0),"Cancel");
+        if v.review_complete() && fits {
+            let label=if v.preview.as_ref().is_some_and(|p|p.requires_unique_confirmation) {"Confirm unique"}else{"Confirm"};
+            salvage_button(root,look,ModernButton::SalvageConfirm,(880.0,665.0,250.0),label);
+        } else if !fits {
+            text(root,&look.row,"Text too wide; reduce UI text size",508.0,650.0,BAD);
+        } else {text(root,&look.row,"Review all pages before confirming",508.0,650.0,MUTED);}
+        return;
+    }
     salvage_button(root,look,ModernButton::SalvagePage(-1),(24.0,177.0,44.0),"<");
     salvage_button(root,look,ModernButton::SalvagePage(1),(427.0,177.0,44.0),">");
     text(root,&look.row,&format!("Inventory {}/{}",v.page+1,v.rows.len().div_ceil(SALVAGE_PAGE).max(1)),80.0,182.0,INK);
@@ -719,17 +776,10 @@ fn spawn_salvage(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&SalvageView,
             root.spawn(Node {overflow:Overflow::clip(),..at(508.0,352.0+i as f32*29.0,recovery_width,28.0)})
                 .with_children(|p|text(p,&look.row,&format!("{name}  +{n}"),0.0,0.0,GOOD));
         }
-        let fits=v.recovered.len()<=8 && v.batch.len()<=4
-            && v.batch_labels.iter().all(|label|look.row.width(label)<=560.0)
-            && v.recovered.iter().all(|(name,n)|look.row.width(&format!("{name}  +{n}"))<=recovery_width);
-        if v.preview.is_some() && fits {
-            if v.armed {
-                let label=if v.preview.as_ref().is_some_and(|p|p.requires_unique_confirmation) {"Confirm unique"}else{"Confirm"};
-                text(root,&look.row,"Irreversible: review recovery",508.0,600.0,BAD);
-                salvage_button(root,look,ModernButton::SalvageCancel,(704.0,665.0,160.0),"Cancel");
-                salvage_button(root,look,ModernButton::SalvageConfirm,(880.0,665.0,250.0),label);
-            } else {salvage_button(root,look,ModernButton::SalvageArm,(880.0,665.0,250.0),"Dismantle");}
-        } else if v.preview.is_some(){text(root,&look.row,"Batch or recovery too large; split selection",508.0,600.0,BAD);}
+        if v.preview.is_some() {
+            text(root,&look.row,"Review complete batch on next screen",508.0,600.0,MUTED);
+            salvage_button(root,look,ModernButton::SalvageArm,(880.0,665.0,250.0),"Review batch");
+        }
     }
     if !v.message.is_empty(){wrapped(root,&look.row,&v.message,508.0,566.0,620.0,BAD);}
 }
@@ -772,6 +822,19 @@ mod tests {
         assert_eq!(filter.apply_skill(changed).skill,recipe.skill);
         filter.snapshot.active=false;
         assert_eq!(filter.apply_skill(recipe.clone()).skill,recipe.skill);
+    }
+    #[test]
+    fn salvage_review_has_no_fixed_batch_or_recovery_row_cap() {
+        let mut view=SalvageView {batch_labels:(0..20).map(|i|format!("Item {i}")).collect(),
+            recovered:(0..25).map(|i|(format!("Material {i}"),1)).collect(),..Default::default()};
+        assert_eq!(view.review_lines().len(),47);
+        assert_eq!(view.review_pages(),6);
+        view.reviewed=5;view.review_page=5;
+        assert!(!view.review_complete());
+        view.reviewed=6;
+        assert!(view.review_complete());
+        view.review_page=0;
+        assert!(!view.review_complete());
     }
     #[test]
     fn salvage_batch_is_explicit_and_never_implicitly_includes_selected_row() {
