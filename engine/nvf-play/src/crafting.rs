@@ -362,6 +362,7 @@ pub(crate) struct RowView {
 pub(crate) struct View {
     title: String,
     modern: unfiltered_workbench::Snapshot,
+    modern_max: u32,
     pub(crate) rows: Vec<RowView>,
     /// The subcategories the arrows go through, by name.
     pub(crate) filters: usize,
@@ -397,7 +398,7 @@ pub(crate) struct View {
 impl View {
     pub(crate) fn normal_quantity(&self)->Option<(i32,i32)> {self.quantity}
     pub(crate) fn normal_matches(&self,other:&Self)->bool {
-        self.modern==other.modern && self.rows==other.rows && self.filters==other.filters
+        self.modern==other.modern && self.modern_max==other.modern_max && self.rows==other.rows && self.filters==other.filters
             && self.subcategory==other.subcategory && self.filtered==other.filtered && self.selected==other.selected
             && self.skill.as_ref().map(|(_,have,need)|(*have,*need))==other.skill.as_ref().map(|(_,have,need)|(*have,*need))
             && self.ingredients==other.ingredients && self.quantity==other.quantity
@@ -557,7 +558,13 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
         let first = if open.pointer_pick {open.first.min(rows.len().saturating_sub(1))}
             else {keep_in_view(open.first, selected, rows.len(), ROWS)};
         let filtered = known - rows.len();
-        View { title, modern: open.modern.snapshot.clone(), rows, filters: subs.len(), subcategory, filtered, selected, first, made_at, skill, skill_record, ingredients, ingredient_ysi, weight, value, icon, effects: None, quantity: open.quantity, labels: crate::pad::labels(), wasd: rt.game.tweaks.wasd_as_arrow_keys }
+        let modern_max = if open.modern.snapshot.active && rows.get(selected).is_some_and(|r| r.ready) {
+            chosen.map_or(0, |recipe| {
+                let max = times_possible(recipe, |id| ingredients.iter().find(|r| r.0 == id).map_or(0, |r| i64::from(r.2)));
+                if free_crafting(rt) { max.max(1) } else { max }
+            })
+        } else { 0 };
+        View { title, modern: open.modern.snapshot.clone(), modern_max, rows, filters: subs.len(), subcategory, filtered, selected, first, made_at, skill, skill_record, ingredients, ingredient_ysi, weight, value, icon, effects: None, quantity: open.quantity, labels: crate::pad::labels(), wasd: rt.game.tweaks.wasd_as_arrow_keys }
     })
 }
 
@@ -1703,6 +1710,7 @@ pub fn report_progress_fixture(step: usize) -> RecipeMenu {
     o.drawn = Some(View {
         title: String::new(),
         modern: unfiltered_workbench::Snapshot::default(),
+        modern_max: 0,
         rows: (0..20).map(|i| RowView { recipe: FormId(100 + i), label: format!("Synthetic recipe {i}"), ready: true, ysi: None }).collect(),
         filters: 1,
         subcategory: None,
