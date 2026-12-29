@@ -140,40 +140,73 @@ impl Canvas {
         self.rect(508,4,2,184,geo.ink,rim);
     }
 
-    fn image(self, geo: Geometry, right: bool) -> Image {
-        let mut warped = vec![0; W * H * 4];
-        for y in 0..H {
-            for x in 0..W {
-                let px = x as f32 / (W-1) as f32;
-                let py = (y as f32 / (H-1) as f32 - MARGIN) / (1.0 - 2.0*MARGIN);
-                let (u,v) = geo.inverse(px, py, right);
-                if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) { continue; }
-                let rgba=sample_rgba(&self.0,W,H,u*(W-1) as f32,v*(H-1) as f32);
-                let dst = (y * W + x) * 4;
-                warped[dst..dst+4].copy_from_slice(&rgba);
-            }
-        }
+    fn image(self, geo: Geometry, right: bool, warp: &mut WarpCache) -> Image {
+        let warped=warp.render(&self.0,geo,right);
         Image::new(Extent3d { width: W as u32, height: H as u32, depth_or_array_layers: 1 },
             TextureDimension::D2, warped, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+    }
+}
+
+/// Geometry-only lookup: two bounded maps, one per live corner panel.
+/// Cache coordinates and interpolation weights, not any player statistics.
+/// Rebuild only when the homography changes, not when HP/AP/ammo changes.
+#[derive(Default)]
+pub(super) struct WarpCache {
+    key:Option<(f32,f32,bool)>,
+    taps:Vec<WarpTap>,
+}
+#[derive(Clone,Copy)]
+struct WarpTap {
+    dst:usize,
+    src:[usize;4],
+    weight:[f32;4],
+}
+impl WarpCache {
+    fn prepare(&mut self,geo:Geometry,right:bool) {
+        let key=(geo.depth,geo.lift,right);
+        if self.key==Some(key){return;}
+        self.taps.clear();
+        for y in 0..H {
+            for x in 0..W {
+                let px=x as f32/(W-1) as f32;
+                let py=(y as f32/(H-1) as f32-MARGIN)/(1.0-2.0*MARGIN);
+                let (u,v)=geo.inverse(px,py,right);
+                if !(0.0..=1.0).contains(&u)||!(0.0..=1.0).contains(&v){continue;}
+                let (src,weight)=sample_taps(W,H,u*(W-1) as f32,v*(H-1) as f32);
+                self.taps.push(WarpTap{dst:(y*W+x)*4,src,weight});
+            }
+        }
+        self.key=Some(key);
+    }
+    fn render(&mut self,source:&[u8],geo:Geometry,right:bool)->Vec<u8> {
+        self.prepare(geo,right);
+        let mut pixels=vec![0;W*H*4];
+        for tap in &self.taps{
+            let rgba=blend_taps(source,tap.src,tap.weight);
+            pixels[tap.dst..tap.dst+4].copy_from_slice(&rgba);
+        }
+        pixels
     }
 }
 
 /// Bilinear interpolation in premultiplied-alpha space. Transparent pixels
 /// do not contaminate the edge colour with black, and diagonal text, bars
 /// and rims are sampled by one common transform.
-fn sample_rgba(src:&[u8],w:usize,h:usize,x:f32,y:f32)->[u8;4] {
+fn sample_taps(w:usize,h:usize,x:f32,y:f32)->([usize;4],[f32;4]) {
     let x0=(x.floor() as usize).min(w-1);
     let y0=(y.floor() as usize).min(h-1);
     let x1=(x0+1).min(w-1);
     let y1=(y0+1).min(h-1);
     let fx=x.fract();
     let fy=y.fract();
-    let taps=[(x0,y0,(1.0-fx)*(1.0-fy)),(x1,y0,fx*(1.0-fy)),
-        (x0,y1,(1.0-fx)*fy),(x1,y1,fx*fy)];
+    ([(y0*w+x0)*4,(y0*w+x1)*4,(y1*w+x0)*4,(y1*w+x1)*4],
+        [(1.0-fx)*(1.0-fy),fx*(1.0-fy),(1.0-fx)*fy,fx*fy])
+}
+
+fn blend_taps(src:&[u8],indices:[usize;4],weights:[f32;4])->[u8;4] {
     let mut alpha=0.0;
     let mut rgb=[0.0;3];
-    for (x,y,weight) in taps{
-        let i=(y*w+x)*4;
+    for (i,weight) in indices.into_iter().zip(weights){
         let a=f32::from(src[i+3])*weight;
         alpha+=a;
         for (c,total) in rgb.iter_mut().enumerate(){*total+=f32::from(src[i+c])*a;}
@@ -199,7 +232,7 @@ pub(super) fn compass_rail() -> Image {
 }
 
 /// All visible elements are rendered into one source texture, then warped together.
-pub(super) fn vitals(hp: Option<super::unfiltered::Reading>, ap: Option<super::unfiltered::Reading>, geo: Geometry) -> Option<Image> {
+pub(super) fn vitals(hp: Option<super::unfiltered::Reading>, ap: Option<super::unfiltered::Reading>, geo: Geometry, warp:&mut WarpCache) -> Option<Image> {
     let mut canvas = Canvas::new();
     canvas.backing(geo);
     // Reference layout: label, restrained central bar and current/max digits
@@ -216,11 +249,11 @@ pub(super) fn vitals(hp: Option<super::unfiltered::Reading>, ap: Option<super::u
         canvas.rect(104,baseline-24,i32::from(VITAL_BAR_WIDTH),17,geo.ink,48);
         canvas.rect(104,baseline-24,(f32::from(VITAL_BAR_WIDTH)*value.share()).round() as i32,17,geo.ink,230);
     }
-    Some(canvas.image(geo, false))
+    Some(canvas.image(geo, false,warp))
 }
 /// Draw an actual weapon-specific alpha mask when supplied, never reverse the
 /// weapon image or glyphs. Missing art uses an explicitly generic equipment symbol.
-pub(super) fn weapon(ammo: Option<&str>, condition: Option<u16>, mask: Option<&Silhouette>, geo: Geometry) -> Option<Image> {
+pub(super) fn weapon(ammo: Option<&str>, condition: Option<u16>, mask: Option<&Silhouette>, geo: Geometry,warp:&mut WarpCache) -> Option<Image> {
     let mut canvas = Canvas::new();
     canvas.backing(geo);
     let room_h = if condition.is_some() { 94.0 } else if ammo.is_some() { 110.0 } else { 142.0 };
@@ -261,7 +294,7 @@ pub(super) fn weapon(ammo: Option<&str>, condition: Option<u16>, mask: Option<&S
         let jam_mark = 114 + (269.0 * super::JAM_CONDITION).round() as i32;
         canvas.rect(jam_mark, 158, 3, 15, [22, 16, 8], 255);
     }
-    Some(canvas.image(geo, true))
+    Some(canvas.image(geo, true,warp))
 }
 
 #[cfg(test)]
@@ -282,7 +315,7 @@ mod tests {
         assert_eq!(parse_color("#ca9c52"), Some(AMBER));
         assert!(parse_color("invalid").is_none());
         let mask = Silhouette { width: 2, height: 1, alpha: vec![255, 0] };
-        let image = weapon(Some("15/15 | 90"), Some(63), Some(&mask), Geometry::default()).unwrap();
+        let image = weapon(Some("15/15 | 90"), Some(63), Some(&mask), Geometry::default(),&mut WarpCache::default()).unwrap();
         assert_eq!(image.data.unwrap().len(), W * H * 4);
     }
     #[test]
@@ -296,14 +329,35 @@ mod tests {
     #[test]
     fn bilinear_edges_keep_colour_and_alpha_without_dark_fringe() {
         let pixels=[202,156,82,255,0,0,0,0,0,0,0,0,0,0,0,0];
-        assert_eq!(sample_rgba(&pixels,2,2,0.0,0.0),[202,156,82,255]);
-        assert_eq!(sample_rgba(&pixels,2,2,0.5,0.5),[202,156,82,64]);
-        assert_eq!(sample_rgba(&pixels,2,2,1.0,1.0),[0,0,0,0]);
+        let sample=|x,y|{let (src,weights)=sample_taps(2,2,x,y);blend_taps(&pixels,src,weights)};
+        assert_eq!(sample(0.0,0.0),[202,156,82,255]);
+        assert_eq!(sample(0.5,0.5),[202,156,82,64]);
+        assert_eq!(sample(1.0,1.0),[0,0,0,0]);
+    }
+
+    #[test]
+    fn cached_warp_is_identical_and_invalidates_only_for_geometry() {
+        let mut warp=WarpCache::default();
+        let geo=Geometry::default();
+        let mut source=Canvas::new();
+        source.backing(geo);
+        let first=warp.render(&source.0,geo,false);
+        let key=warp.key;
+        let pointer=warp.taps.as_ptr();
+        assert_eq!(first,warp.render(&source.0,geo,false));
+        let moved=Geometry{inset:7.0,scale:1.0,..geo};
+        assert_eq!(first,warp.render(&source.0,moved,false));
+        assert_eq!(key,warp.key);
+        assert_eq!(pointer,warp.taps.as_ptr());
+        let next=warp.render(&source.0,Geometry{depth:0.35,..geo},false);
+        assert_ne!(first,next);
+        let right=warp.render(&source.0,geo,true);
+        assert_ne!(first,right);
     }
 
     #[test]
     fn actual_font_and_bars_produce_visible_texture() {
-        let img = vitals(super::super::unfiltered::Reading::new(55.0,100.0), None, Geometry::default()).unwrap();
+        let img = vitals(super::super::unfiltered::Reading::new(55.0,100.0), None, Geometry::default(),&mut WarpCache::default()).unwrap();
         let rgba = img.data.unwrap();
         assert_eq!(rgba.len(), W*H*4);
         assert!(rgba.as_chunks::<4>().0.iter().any(|p| p[0] > 170 && p[3] > 0));
