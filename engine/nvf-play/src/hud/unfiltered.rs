@@ -2,6 +2,7 @@
 //! Uses the stock HUD's actor-value sampling. Stock HUD remains intact until
 //! selective replacement of both hand-built and XML tiles is verified.
 use super::{HudHidden, HudView};
+use super::unfiltered_perspective::{self as perspective, Geometry};
 use bevy::prelude::*;
 use bevy::text::{FontSize, FontSource};
 use bevy::window::PrimaryWindow;
@@ -20,11 +21,11 @@ impl Reading {
         Some(Self { current: current.max(0.0), maximum })
     }
 
-    fn share(self) -> f32 {
+    pub(super) fn share(self) -> f32 {
         (self.current / self.maximum).clamp(0.0, 1.0) as f32
     }
 
-    fn label(self) -> String {
+    pub(super) fn label(self) -> String {
         format!("{:.0}/{:.0}", self.current, self.maximum)
     }
 }
@@ -50,24 +51,19 @@ impl Meter {
         }
     }
 
-    fn name(self) -> &'static str {
-        match self { Self::Hp => "HP", Self::Ap => "AP" }
-    }
 }
 
-#[derive(Component)]
-struct Fill(Meter);
-#[derive(Component)]
-struct ValueText(Meter);
-#[derive(Component)]
-struct Row(Meter);
+use crate::unfiltered_ui::{INK, PANEL, hud_font_size};
 
-use crate::unfiltered_ui::{INK, TRACK, PANEL, hud_font_size};
+/// Explicit, default-off selective replacement. XML/tile HUD remains untouched.
+#[derive(Resource, Default)]
+pub(super) struct Replacement {
+    pub(super) hp: bool,
+    pub(super) ap: bool,
+}
 
-fn inward() -> UiTransform {
-    // All descendants inherit this same affine transform, including glyphs.
-    // True projective foreshortening is a later rendering task.
-    UiTransform { rotation: Rot2::radians(-8.0_f32.to_radians()), ..default() }
+fn replace_allowed(requested: bool, tiles: bool, ready: bool) -> bool {
+    requested && !tiles && ready
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Node {
@@ -75,31 +71,13 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Node {
         top: Val::Percent(y), width: Val::Percent(w), height: Val::Percent(h), ..default() }
 }
 
-fn spawn(commands: &mut Commands, font: Handle<bevy::text::Font>) {
-    commands.spawn((
-        Panel, Name::new("Unfiltered HP/AP preview"),
-        Node { position_type: PositionType::Absolute, left: Val::Vh(4.5),
-            bottom: Val::Vh(16.0), width: Val::Vh(23.0), height: Val::Vh(8.5), ..default() },
-        inward(), BackgroundColor(PANEL), Visibility::Hidden, Pickable::IGNORE,
-    )).with_children(|panel| {
-        for (meter, y) in [(Meter::Hp, 8.0), (Meter::Ap, 54.0)] {
-            panel.spawn((Row(meter), rect(5.0, y, 90.0, 38.0), Pickable::IGNORE))
-                .with_children(|row| {
-                    let text_font = TextFont { font: FontSource::Handle(font.clone()), font_size: FontSize::Px(16.0), ..default() };
-                    row.spawn((PreviewLabel, Text::new(meter.name()), text_font.clone(), TextColor(INK),
-                        rect(0.0, 0.0, 25.0, 70.0), Pickable::IGNORE));
-                    row.spawn((ValueText(meter), Text::new(""), text_font, TextColor(INK),
-                        TextLayout::new(Justify::Right, LineBreak::NoWrap),
-                        rect(25.0, 0.0, 75.0, 70.0), Pickable::IGNORE));
-                    row.spawn((rect(0.0, 78.0, 100.0, 18.0), BackgroundColor(TRACK), Pickable::IGNORE))
-                        .with_children(|track| {
-                            track.spawn((Fill(meter), rect(0.0, 0.0, 0.0, 100.0),
-                                BackgroundColor(INK), Pickable::IGNORE));
-                        });
-                });
-        }
-    });
+fn panel_node(geo: Geometry, replace: bool) -> Node {
+    Node { position_type: PositionType::Absolute, left: Val::Vh(geo.inset),
+        bottom: Val::Vh(if replace { geo.bottom } else { geo.bottom.max(16.0) }),
+        width: Val::Vh(25.0 * geo.scale), height: Val::Vh(9.375 * geo.scale), ..default() }
 }
+
+type VitalsKey = (Option<Reading>, Option<Reading>);
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn sync(
@@ -107,55 +85,64 @@ pub(super) fn sync(
     view: Res<HudView>,
     hidden: Res<HudHidden>,
     vitals: Res<Vitals>,
-    mut fonts: Option<ResMut<Assets<bevy::text::Font>>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    mut enabled: Local<Option<bool>>,
-    mut panels: Query<&mut Visibility, (With<Panel>, Without<Row>)>,
-    mut rows: Query<(&Row, &mut Visibility), Without<Panel>>,
-    mut fills: Query<(&Fill, &mut Node)>,
-    mut texts: Query<(&ValueText, &mut Text)>,
-    mut sizes: Query<&mut TextFont, Or<(With<ValueText>, With<PreviewLabel>)>>,
+    mut replacement: ResMut<Replacement>,
+    tiles: Option<Res<crate::tiles::vanilla::TileMenus>>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    mut options: Local<Option<(bool, bool, Geometry)>>,
+    mut cached: Local<Option<VitalsKey>>,
+    mut panels: Query<(&mut Visibility, &mut ImageNode, &mut Node), With<Panel>>,
 ) {
-    if !*enabled.get_or_insert_with(|| std::env::var("NVF_UNFILTERED_HUD_PREVIEW").as_deref() == Ok("1")) {
-        return;
-    }
+    *replacement = Replacement::default();
+    let (enabled, requested, geo) = *options.get_or_insert_with(|| (
+        enabled_flag("NVF_UNFILTERED_HUD_PREVIEW"),
+        enabled_flag("NVF_UNFILTERED_HUD_REPLACE"),
+        Geometry::from_env(),
+    ));
     let hp = Meter::Hp.reading(&vitals, &hidden);
     let ap = Meter::Ap.reading(&vitals, &hidden);
-    let shown = view.shown && (hp.is_some() || ap.is_some());
+    let shown = enabled && view.shown && (hp.is_some() || ap.is_some());
+    let Some(images) = images.as_deref_mut() else { return; };
+    let allowed = requested && !tiles.is_some_and(|t| t.hud);
     if panels.is_empty() {
+        *cached = None;
         if shown {
-            if let Some(fonts) = fonts.as_deref_mut() {
-                spawn(&mut commands, crate::vector_font::ensure_font(fonts));
+            if let Some(texture) = perspective::vitals(hp, ap, geo) {
+                commands.spawn((Panel, Name::new("Unfiltered projective HP/AP"),
+                    panel_node(geo, allowed), ImageNode::new(images.add(texture)),
+                    Visibility::Hidden, Pickable::IGNORE));
+                *cached = Some((hp, ap));
             }
         }
+        // Never hide original widgets before the new panel exists.
         return;
     }
-    for mut visibility in &mut panels {
-        visibility.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
-    }
-    for (row, mut visibility) in &mut rows {
-        visibility.set_if_neq(if row.0.reading(&vitals, &hidden).is_some() {
-            Visibility::Inherited
-        } else { Visibility::Hidden });
-    }
-    for (fill, mut node) in &mut fills {
-        let width = Val::Percent(fill.0.reading(&vitals, &hidden).map_or(0.0, Reading::share) * 100.0);
-        if node.width != width { node.width = width; }
-    }
-    for (value, mut text) in &mut texts {
-        let label = value.0.reading(&vitals, &hidden).map_or_else(String::new, Reading::label);
-        if **text != label { **text = label; }
-    }
-    if let Ok(window) = windows.single() {
-        let size = hud_font_size(window.height());
-        for mut font in &mut sizes {
-            if font.font_size != FontSize::Px(size) { font.font_size = FontSize::Px(size); }
+    for (mut visibility, mut image, mut node) in &mut panels {
+        if !shown {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
         }
+        let key = (hp, ap);
+        if *cached != Some(key) || images.get(&image.image).is_none() {
+            let Some(texture) = perspective::vitals(hp, ap, geo) else {
+                visibility.set_if_neq(Visibility::Hidden);
+                continue;
+            };
+            if let Some(old) = images.get_mut(&image.image) {
+                *old = texture;
+            } else {
+                image.image = images.add(texture);
+            }
+            *cached = Some(key);
+        }
+        let ready = images.get(&image.image).is_some();
+        let replaces = replace_allowed(allowed, false, ready);
+        let target = panel_node(geo, replaces);
+        node.bottom = target.bottom;
+        visibility.set_if_neq(if ready { Visibility::Inherited } else { Visibility::Hidden });
+        replacement.hp = replaces && hp.is_some();
+        replacement.ap = replaces && ap.is_some();
     }
 }
-
-#[derive(Component)]
-struct PreviewLabel;
 
 #[cfg(test)]
 mod tests {
@@ -185,8 +172,11 @@ mod tests {
         assert!(Meter::Hp.reading(&vitals, &HudHidden::default()).is_some());
     }
     #[test]
-    fn the_panel_has_a_non_identity_transform() {
-        assert_ne!(inward(), UiTransform::IDENTITY);
+    fn replacement_is_opt_in_and_never_touches_tile_hud() {
+        assert!(replace_allowed(true, false, true));
+        assert!(!replace_allowed(true, true, true));
+        assert!(!replace_allowed(false, false, true));
+        assert!(!replace_allowed(true, false, false));
     }
 }
 
