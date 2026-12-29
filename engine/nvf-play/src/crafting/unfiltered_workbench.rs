@@ -353,12 +353,12 @@ fn safe_repair_record(game:&fnv_game::Game<'_>,id:FormId)->bool {
 }
 fn safe_repair_extra(extra:fnv_sim::inventory::Extra)->bool {
     !extra.live && extra.owner.is_none() && extra.magazine.is_none_or(|n|n==0)
-        && extra.condition.is_none_or(f32::is_finite)
+        && extra.condition.is_none_or(|c|c.is_finite() && (0.0..=1.0).contains(&c))
 }
 /// Consume a donor and change exactly one target on a private candidate.
 /// Never consume an ambiguous unit, an equipped donor or an installed mod.
 fn repair_candidate(inv:&fnv_sim::Inventory,target:salvage::Selection,donor:&crate::pipboy::repair::Part,to:f32)->Option<fnv_sim::Inventory> {
-    if !safe_repair_extra(target.extra) || !safe_repair_extra(donor.extra) || donor.extra.equipped
+    if target.quantity!=1 || !safe_repair_extra(target.extra) || !safe_repair_extra(donor.extra) || donor.extra.equipped
         || donor.extra.mods!=0 || !to.is_finite() || to<=target.extra.condition_or_whole() || to>1.0 {return None;}
     let mut after=inv.clone();
     let removed=after.take_at(donor.item,1,fnv_sim::Pick::row(donor.extra.condition,donor.extra.mods));
@@ -953,9 +953,10 @@ pub(super) fn spawn(
                 } else {
                     text(m, &look.row, &format!("Max craft: {}", v.modern_max), 508.0, 665.0, INK);
                 }
-                if !row.ready && v.ingredients.iter().all(|(_,_,have,need)|have>=need)
-                    && v.skill.as_ref().is_none_or(|(_,have,need)|have>=need) {
-                    text(m,&look.row,"Unavailable / protected",883.0,631.0,BAD);
+                if let Some(reason)=v.modern_reason {
+                    // Use the actual gate failure rather than attributing
+                    // every unavailable recipe to a missing material.
+                    text(m,&look.row,reason,883.0,631.0,BAD);
                 }
                 let mut action = m.spawn((panel(910.0, 654.0, 222.0, 55.0), BorderColor::all(if row.ready { INK } else { TRACK }),
                     BackgroundColor(if row.ready { TRACK } else { Color::NONE })));
@@ -1226,6 +1227,23 @@ mod tests {
         assert!(repair_candidate(&inv,target,&part,0.2).is_none());
         let modded=crate::pipboy::repair::Part{extra:Extra{mods:1,..part.extra},..part};
         assert!(repair_candidate(&inv,target,&modded,0.6).is_none());
+    }
+    #[test]
+    fn unfiltered_repair_same_form_requires_two_exact_units(){
+        use fnv_sim::inventory::Extra;
+        let target=salvage::Selection{item:FormId(1),extra:Extra{condition:Some(0.3),..Default::default()},quantity:1};
+        let donor=crate::pipboy::repair::Part{item:target.item,extra:target.extra,name:"Same item".into(),condition:0.3,kit:false};
+        let mut inv=fnv_sim::Inventory::default();
+        inv.add_extra(target.item,1,target.extra);
+        assert!(repair_candidate(&inv,target,&donor,0.6).is_none());
+        inv.add_extra(target.item,1,target.extra);
+        let before=inv.clone();
+        let after=repair_candidate(&inv,target,&donor,0.6).unwrap();
+        assert_eq!(inv,before);
+        assert_eq!(after.count(target.item),1);
+        assert!(after.groups().any(|(id,e,n)|id==target.item && e.condition==Some(0.6) && n==1));
+        assert!(repair_candidate(&inv,salvage::Selection{quantity:2,..target},&donor,0.6).is_none());
+        assert!(!safe_repair_extra(Extra{condition:Some(-0.2),..Default::default()}));
     }
     #[test]
     fn salvage_review_has_no_fixed_batch_or_recovery_row_cap() {
