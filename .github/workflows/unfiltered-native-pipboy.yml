@@ -1,0 +1,97 @@
+name: Unfiltered native Pip-Boy checks and Windows build
+on:
+  push:
+    branches: [feature/unfiltered-native-pipboy]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: unfiltered-native-pipboy-${{ github.ref }}
+  # Let a running compile finish; intermediate queued commits may be superseded.
+  cancel-in-progress: false
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Linux system libraries for Bevy
+        run: bash .github/scripts/linux-libs.sh
+      - name: Record revision
+        run: |
+          git rev-parse HEAD
+          rustc --version
+      - name: Native play compile check
+        working-directory: engine
+        run: cargo check --release --locked -p nvf-play
+      - name: Focused native HUD and UI tests
+        working-directory: engine
+        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support -- unfiltered
+      - name: Native play lint
+        working-directory: engine
+        run: cargo clippy --release --locked -p nvf-play --all-targets -- -D warnings
+  windows:
+    needs: checks
+    if: github.ref == 'refs/heads/feature/unfiltered-native-pipboy'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      NVF_GIT_COMMIT: ${{ github.sha }}
+      NVF_CHANNEL: stable
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - name: Record revision
+        run: |
+          git rev-parse HEAD
+          rustc --version
+      - name: Build Windows game executable
+        working-directory: engine
+        run: cargo build --release --locked -p nvforever
+      - name: Generate third-party notices
+        run: python tools/release/third_party_licenses.py --target x86_64-pc-windows-msvc --out engine/target/release/THIRD-PARTY-LICENSES.txt
+      - name: Package native Pip-Boy test executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path dist/unfiltered-pipboy -Force | Out-Null
+          Copy-Item engine/target/release/nvforever.exe dist/unfiltered-pipboy/
+          Copy-Item schemas,lang -Destination dist/unfiltered-pipboy/ -Recurse
+          Copy-Item LICENSE,LEGAL.md,README.md,engine/target/release/THIRD-PARTY-LICENSES.txt -Destination dist/unfiltered-pipboy/
+          @"
+          Fallout Unfiltered Pip-Boy - NVForever 0.10.2 Windows x64 TEST BUILD
+          Source: https://github.com/EndZerg/NVForever/tree/$env:NVF_GIT_COMMIT
+          Not an official release; no game data, no installer, no game test.
+          Extract outside the game folder. Back up your NVForever executable,
+          settings and saves; use a separate MO2 test executable/profile.
+          Set the executable to the extracted nvforever.exe, with the
+          extracted folder as Start in. Keep your existing game-data path
+          and test on a disposable save. Do not overwrite your working build.
+          Settings > Unfiltered: enable Pip-Boy navigation preview.
+          Use hand-built Pip-Boy pages, not active XML tile pages.
+          Keep existing mods and original executable; test in an isolated profile.
+          This navigation milestone uses the previously verified HUD base,
+          not the newer separately developed Workbench checkpoint.
+          Singleplayer only; no TTW. Restore the original executable if needed.
+          "@ | Set-Content dist/unfiltered-pipboy/UNFILTERED-README.txt -Encoding utf8
+          Get-FileHash dist/unfiltered-pipboy/nvforever.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash)  nvforever.exe" } |
+            Set-Content dist/unfiltered-pipboy/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Fallout-Unfiltered-PipBoy-0.10.2-Windows-x64
+          path: dist/unfiltered-pipboy/
+          if-no-files-found: error
+          retention-days: 14
