@@ -3,6 +3,7 @@
 //! selective replacement of both hand-built and XML tiles is verified.
 use super::{HudHidden, HudView};
 use bevy::prelude::*;
+use bevy::text::{FontSize, FontSource};
 use bevy::window::PrimaryWindow;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,7 +85,7 @@ fn spawn(commands: &mut Commands, font: Handle<bevy::text::Font>) {
         for (meter, y) in [(Meter::Hp, 8.0), (Meter::Ap, 54.0)] {
             panel.spawn((Row(meter), rect(5.0, y, 90.0, 38.0), Pickable::IGNORE))
                 .with_children(|row| {
-                    let text_font = TextFont { font: font.clone(), font_size: 16.0, ..default() };
+                    let text_font = TextFont { font: FontSource::Handle(font.clone()), font_size: FontSize::Px(16.0), ..default() };
                     row.spawn((PreviewLabel, Text::new(meter.name()), text_font.clone(), TextColor(INK),
                         rect(0.0, 0.0, 25.0, 70.0), Pickable::IGNORE));
                     row.spawn((ValueText(meter), Text::new(""), text_font, TextColor(INK),
@@ -148,7 +149,7 @@ pub(super) fn sync(
     if let Ok(window) = windows.single() {
         let size = hud_font_size(window.height());
         for mut font in &mut sizes {
-            if font.font_size != size { font.font_size = size; }
+            if font.font_size != FontSize::Px(size) { font.font_size = FontSize::Px(size); }
         }
     }
 }
@@ -236,8 +237,8 @@ fn spawn_compass(commands: &mut Commands, font: Handle<bevy::text::Font>) {
             for i in -5..=5 {
                 panel.spawn((BearingTick(i), rect(50.0, 20.0, 0.35, 14.0),
                     BackgroundColor(INK), Pickable::IGNORE));
-                panel.spawn((BearingLabel(i), Text::new(""), TextFont { font: font.clone(),
-                    font_size: 14.0, ..default() }, TextColor(INK),
+                panel.spawn((BearingLabel(i), Text::new(""), TextFont { font: FontSource::Handle(font.clone()),
+                    font_size: FontSize::Px(14.0), ..default() }, TextColor(INK),
                     TextLayout::new(Justify::Center, LineBreak::NoWrap),
                     rect(46.0, 40.0, 8.0, 50.0), Pickable::IGNORE));
             }
@@ -252,7 +253,7 @@ fn spawn_ammo(commands: &mut Commands, font: Handle<bevy::text::Font>) {
         UiTransform { rotation: Rot2::radians(8.0_f32.to_radians()), ..default() },
         BackgroundColor(PANEL), Visibility::Hidden, Pickable::IGNORE))
         .with_children(|panel| {
-            panel.spawn((AmmoReadout, Text::new(""), TextFont { font, font_size: 18.0, ..default() },
+            panel.spawn((AmmoReadout, Text::new(""), TextFont { font: FontSource::Handle(font), font_size: FontSize::Px(18.0), ..default() },
                 TextColor(INK), TextLayout::new(Justify::Center, LineBreak::NoWrap),
                 rect(4.0, 20.0, 92.0, 60.0), Pickable::IGNORE));
         });
@@ -303,7 +304,7 @@ pub(super) fn sync_secondary(
             node.left = Val::Percent(x - 4.0);
             node.top = Val::Percent(y + 17.0);
             if **text != name { **text = name.to_owned(); }
-            font.font_size = size * 0.875;
+            if font.font_size != FontSize::Px(size * 0.875) { font.font_size = FontSize::Px(size * 0.875); }
         }
     }
 
@@ -320,7 +321,7 @@ pub(super) fn sync_secondary(
     for (mut text, mut font) in &mut rounds {
         let value = reading.as_deref().unwrap_or("");
         if **text != value { **text = value.to_owned(); }
-        font.font_size = size * 1.125;
+        if font.font_size != FontSize::Px(size * 1.125) { font.font_size = FontSize::Px(size * 1.125); }
     }
 }
 
