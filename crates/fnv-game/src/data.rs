@@ -3187,6 +3187,15 @@ impl GameData {
         out
     }
 
+    /// Conservative economy query, including uncategorized runtime recipes.
+    /// None means the overlay could not be inspected; callers must fail closed.
+    pub fn recipe_produces_any(&self,items:&std::collections::BTreeSet<FormId>)->Option<bool> {
+        let produces=|r:&crate::crafting::RecipeDef|r.outputs.iter().any(|(id,n)|*n>0 && items.contains(id));
+        if self.recipes.values().any(produces){return Some(true);}
+        let overlay=self.runtime_overlay.read().ok()?;
+        Some(overlay.recipes.values().any(produces))
+    }
+
     /// Total number of recipes (vanilla + runtime overlay).
     pub fn total_recipes_len(&self) -> usize {
         let extra = if self.has_runtime_overlay.load(std::sync::atomic::Ordering::Acquire) {
