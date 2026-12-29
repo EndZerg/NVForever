@@ -57,6 +57,12 @@ pub struct ResolvedCatalog {
     pub materials: BTreeMap<Material,FormId>,
     pub profiles: BTreeMap<FormId,Profile>,
 }
+impl ResolvedCatalog {
+    /// Explicit coverage report; missing records are never synthesized.
+    pub fn missing_materials(&self) -> Vec<Material> {
+        Material::ALL.into_iter().filter(|m| !self.materials.contains_key(m)).collect()
+    }
+}
 impl Catalog {
     pub fn from_json(text: &str) -> Result<Self,serde_json::Error> { serde_json::from_str(text) }
 
@@ -113,7 +119,7 @@ pub struct Protection {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     MissingProfile, InvalidQuantity, Protected, Confirmation, AmbiguousInstance,
-    LoadedMagazine, InvalidMapping, UnsupportedAttachment, NoYield, Overflow, StaleInventory,
+    LoadedMagazine, InvalidMapping, UnsupportedAttachment, NoYield, Overflow, StaleInventory, MissingInventory,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -249,6 +255,87 @@ fn remove_and_recover(
     Ok(recovery)
 }
 
+/// Read-only player-inventory adapter. The supplied catalog must have been
+/// resolved against this PlayData's current load order. No direct mutation,
+/// no caller-supplied quest or favorite flags, and no fabricated durability.
+/// All hotkeyed copies of a form are protected conservatively.
+#[derive(Clone, Debug)]
+pub struct PlayerPreview {
+    pub recovery: Recovery,
+    pub requires_unique_confirmation: bool,
+}
+
+fn hotkeyed(hotkeys: &crate::hotkeys::Hotkeys, id: FormId) -> bool {
+    hotkeys.0.iter().flatten().any(|slot| slot.item == id.0)
+}
+
+fn protected_record(world: &fnv_sim::World<'_>, hotkeys: &crate::hotkeys::Hotkeys, id: FormId) -> bool {
+    world.is_quest_item(id) || hotkeyed(hotkeys,id) || world.effective_non_playable(id)
+}
+
+fn eligible_source(world: &fnv_sim::World<'_>, id: FormId) -> bool {
+    use fnv_sim::forms::ItemKind;
+    let Some(item) = world.resolve_item(id) else { return false; };
+    let Some(base) = world.forms.get(id) else { return false; };
+    // Caps001 is the engine's documented caps record. Explicitly exclude the
+    // currency EDIDs as well as native CMNY/CHIP kinds; catalog authors still
+    // must audit any mod-defined currency represented as ordinary MISC.
+    let currency = base.edid.as_deref().is_some_and(|edid| {
+        ["Caps001","MoneyNCR5","MoneyNCR20","MoneyNCR100","MoneyLegion1","MoneyLegion25","MoneyLegion100"]
+            .iter().any(|name| edid.eq_ignore_ascii_case(name))
+    });
+    !id.is_dynamic() && !currency && item.money.is_none() && !item.cant_drop
+        && matches!(item.kind,ItemKind::Weapon|ItemKind::Armor|ItemKind::Misc|ItemKind::ItemMod)
+}
+
+pub fn preview_player(
+    play: &crate::PlayData, world: &fnv_sim::World<'_>, hotkeys: &crate::hotkeys::Hotkeys,
+    catalog: &ResolvedCatalog, selections: &[Selection], repair: f32,
+) -> Result<PlayerPreview,Error> {
+    let inv = world.inspect_inventory(FormId::PLAYER_REF).map_err(|_| Error::MissingInventory)?;
+    let mut entries = Vec::new();
+    let mut unique = false;
+    for &selection in selections {
+        let id = selection.item;
+        let profile = catalog.profiles.get(&id).ok_or(Error::MissingProfile)?;
+        if !eligible_source(world,id) || protected_record(world,hotkeys,id) { return Err(Error::Protected); }
+        let slots = if world.forms.sig(id) == Some(*b"WEAP") {
+            let item = world.resolve_item(id).ok_or(Error::InvalidMapping)?;
+            let traits = item.weapon_traits.as_ref().ok_or(Error::UnsupportedAttachment)?;
+            let record = fnv_actor::records::ActorForms::weapon_record(play.lo,play.schema,id)
+                .ok_or(Error::UnsupportedAttachment)?;
+            // Dynamic addons and runtime overrides have no verified recovery path yet.
+            if !record.addons.is_empty() || (selection.extra.mods != 0 && world.item_override(id).is_some()) {
+                return Err(Error::UnsupportedAttachment);
+            }
+            traits.mods
+        } else {
+            if selection.extra.mods != 0 { return Err(Error::UnsupportedAttachment); }
+            [None;3]
+        };
+        for (index,slot) in slots.iter().enumerate() {
+            if selection.extra.mods & (1 << index) == 0 { continue; }
+            let id = slot.ok_or(Error::UnsupportedAttachment)?;
+            if world.forms.sig(id) != Some(*b"IMOD") || !eligible_source(world,id) || protected_record(world,hotkeys,id) {
+                return Err(Error::UnsupportedAttachment);
+            }
+        }
+        unique |= profile.unique;
+        // Confirmation is intentionally bypassed only to compute a read-only
+        // preview. No Candidate or apply capability escapes this function.
+        entries.push(BatchEntry { selection,profile,slots,protection:Protection {
+            irreversible_confirmed:true,unique_confirmed:true,..Default::default()
+        } });
+    }
+    let plan = preview_batch(inv,&entries,&catalog.materials,repair)?;
+    for &id in plan.recovery().materials.keys() {
+        if world.forms.sig(id) != Some(*b"MISC") || !eligible_source(world,id) || protected_record(world,hotkeys,id) {
+            return Err(Error::InvalidMapping);
+        }
+    }
+    Ok(PlayerPreview { recovery:plan.recovery().clone(),requires_unique_confirmation:unique })
+}
+
 /// Reject a direct craft -> dismantle loop unless recovery is a strict subset
 /// of the crafting inputs, for the same number of crafted units. Multi-recipe
 /// conversion and vendor-economy audit is a separate required gate.
@@ -340,6 +427,16 @@ mod tests {
         let row = BatchEntry { selection:s,profile:&p,slots:[Some(FormId(3)),None,None],protection:confirm() };
         assert!(matches!(preview_batch(&inv,&[row],&m,100.0),Err(Error::Overflow)));
         assert_eq!(inv,before);
+    }
+    #[test]
+    fn player_preview_policy_protects_all_copies_in_hotkey_slots() {
+        let mut keys = crate::hotkeys::Hotkeys::default();
+        keys.0[3] = Some(crate::hotkeys::Slot::new(42,1));
+        assert!(hotkeyed(&keys,FormId(42)));
+        assert!(!hotkeyed(&keys,FormId(43)));
+        let catalog = ResolvedCatalog { materials:BTreeMap::from([(Material::ScrapMetal,FormId(2))]),profiles:BTreeMap::new() };
+        assert_eq!(catalog.missing_materials().len(),24);
+        assert!(!catalog.missing_materials().contains(&Material::ScrapMetal));
     }
     #[test]
     fn catalog_requires_explicit_record_identity_and_known_material_keys() {
