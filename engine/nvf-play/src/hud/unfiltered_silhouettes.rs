@@ -63,7 +63,7 @@ pub(super) fn model_mask(play: &crate::PlayData, data: &GameData, id: FormId, mo
     let bytes = data.read_at_most(&path, 16*1024*1024, 16*1024*1024)?.ok()?;
     // The engine also guards its NIF decoder against broken third-party files.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        project_nif(&bytes, &data.schema)
+        project_nif(&bytes, &data.schema, true)
     })).ok().flatten()
 }
 
@@ -94,7 +94,7 @@ pub(crate) fn workbench_picture(play:&crate::PlayData,data:&GameData,id:FormId,m
         }?;
         let path=fnv_actor::resolve::mesh_path(&name);
         let bytes=data.read_at_most(&path,16*1024*1024,16*1024*1024)?.ok()?;
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(||project_nif(&bytes,&data.schema))).ok().flatten()
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(||project_nif(&bytes,&data.schema,false))).ok().flatten()
     }else{None}?;
     if mask.width==0 || mask.height==0 || mask.width.checked_mul(mask.height)!=Some(mask.alpha.len()){return None;}
     let rgba:Vec<u8>=mask.alpha.into_iter().flat_map(|a|[255,255,255,a]).collect();
@@ -106,7 +106,7 @@ fn transform_point(t: fnv_nif::scene::Transform, p: [f32;3]) -> [f32;3] {
     std::array::from_fn(|i| t.translation[i] + t.scale*(0..3).map(|j| t.rotation[i*3+j]*p[j]).sum::<f32>())
 }
 
-fn project_nif(bytes: &[u8], schema: &fnv_nif::Schema) -> Option<Silhouette> {
+fn project_nif(bytes: &[u8], schema: &fnv_nif::Schema, weapon: bool) -> Option<Silhouette> {
     use fnv_nif::scene::{Decoded, scene_objects, mesh_data};
     let file = fnv_nif::file::NifFile::parse(bytes, Some(schema)).ok()?;
     if file.blocks.len() > 4096 { return None; }
@@ -122,7 +122,8 @@ fn project_nif(bytes: &[u8], schema: &fnv_nif::Schema) -> Option<Silhouette> {
             if chain.len() > 64 { return None; }
             let o = by_block.get(&block)?;
             let raw = decoded.blocks.get(block)?.as_ref().ok()?;
-            if raw.int("flags").unwrap_or(0) & 1 != 0 { hidden = true; break; }
+            let beam = weapon && o.name.as_deref().is_some_and(|name| name.eq_ignore_ascii_case("##LaserSightBeam"));
+            if beam || raw.int("flags").unwrap_or(0) & 1 != 0 { hidden = true; break; }
             // These need runtime selection/animation, not a static mask.
             if o.type_name.contains("Switch") || o.type_name.contains("LOD") { return None; }
             chain.push(o.transform);
@@ -140,10 +141,10 @@ fn project_nif(bytes: &[u8], schema: &fnv_nif::Schema) -> Option<Silhouette> {
             triangles.push(t);
         }
     }
-    rasterize(&triangles)
+    rasterize(&triangles, weapon)
 }
 
-fn rasterize(triangles: &[[[f32;3];3]]) -> Option<Silhouette> {
+fn rasterize(triangles: &[[[f32;3];3]], weapon: bool) -> Option<Silhouette> {
     const W: usize = 320;
     const H: usize = 128;
     let mut min = [f32::INFINITY;3];
@@ -151,14 +152,23 @@ fn rasterize(triangles: &[[[f32;3];3]]) -> Option<Silhouette> {
     for p in triangles.iter().flatten() {
         for i in 0..3 { min[i] = min[i].min(p[i]); max[i] = max[i].max(p[i]); }
     }
-    let axis = usize::from(max[1]-min[1] > max[0]-min[0]);
-    let dx = max[axis]-min[axis];
-    let dy = max[2]-min[2];
+    let extent: [f32; 3] = std::array::from_fn(|axis| max[axis] - min[axis]);
+    let (horizontal, vertical) = if weapon {
+        // Weapon meshes can be authored with their up axis in Y. Project
+        // their broad side, leaving the thinnest axis as depth.
+        let mut axes = [0, 1, 2];
+        axes.sort_by(|&a, &b| extent[b].total_cmp(&extent[a]));
+        (axes[0], axes[1])
+    } else {
+        (usize::from(extent[1] > extent[0]), 2)
+    };
+    let dx = extent[horizontal];
+    let dy = extent[vertical];
     if !dx.is_finite() || !dy.is_finite() || dx <= 1e-5 || dy <= 1e-5 { return None; }
     let scale = ((W-4) as f32/dx).min((H-4) as f32/dy);
     let project = |p:[f32;3]| [
-        (W as f32-dx*scale)*0.5+(p[axis]-min[axis])*scale,
-        (H as f32-dy*scale)*0.5+(max[2]-p[2])*scale,
+        (W as f32-dx*scale)*0.5+(p[horizontal]-min[horizontal])*scale,
+        (H as f32-dy*scale)*0.5+(max[vertical]-p[vertical])*scale,
     ];
     let edge = |a:[f32;2],b:[f32;2],p:[f32;2]| (b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]);
     let mut alpha = vec![0;W*H];
@@ -191,12 +201,23 @@ mod tests {
     use super::*;
     #[test]
     fn actual_triangle_projection_is_not_a_bounding_box() {
-        let mask = rasterize(&[[[0.0,0.0,0.0],[10.0,0.0,0.0],[0.0,0.0,3.0]]]).unwrap();
+        let mask = rasterize(&[[[0.0,0.0,0.0],[10.0,0.0,0.0],[0.0,0.0,3.0]]], true).unwrap();
         assert_eq!(mask.alpha.len(),mask.width*mask.height);
         let filled = mask.alpha.iter().filter(|&&a| a == 255).count();
         assert!(filled > 1000 && filled < mask.alpha.len()/2);
-        assert!(rasterize(&[]).is_none());
+        assert!(rasterize(&[], true).is_none());
     }
+    #[test]
+    fn weapon_side_keeps_y_up_geometry() {
+        let triangles = [[[0.0, 0.0, 0.0], [22.0, 12.0, 0.0], [1.0, 12.0, 4.0]]];
+        let side = rasterize(&triangles, true).unwrap();
+        let top = rasterize(&triangles, false).unwrap();
+        let occupied_rows = |mask: Silhouette| {
+            mask.alpha.chunks_exact(mask.width).filter(|row| row.contains(&255)).count()
+        };
+        assert!(occupied_rows(side) > occupied_rows(top));
+    }
+
     #[test]
     fn stable_paths_include_plugin_and_mod_identity() {
         assert_eq!(asset_path("FalloutNV.esm", 0x01001234, "Patch.esp", 3),

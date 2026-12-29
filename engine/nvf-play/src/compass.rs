@@ -321,6 +321,7 @@ impl Plugin for CompassPlugin {
             .init_resource::<CompassAlpha>()
             .init_resource::<CompassRise>()
             .init_resource::<CompassNear>()
+            .init_resource::<UnfilteredCompassReady>()
             .add_systems(Update, place.after(PlaySet::Physics).before(PlaySet::Activation))
             .add_systems(Update, (discover, crate::challenges::notices, crate::game_start::notice, gather, draw, unfiltered_marks).chain().in_set(PlaySet::Ui).after(crate::hud::HudSet))
             .add_systems(Update, crate::pipboy::data::refresh_quest_targets.in_set(PlaySet::Ui));
@@ -1123,6 +1124,9 @@ fn draw(
 // available until in-game parity is established.
 #[derive(Component)]
 pub(crate) struct UnfilteredMarkerLayer;
+
+#[derive(Resource, Default)]
+pub(crate) struct UnfilteredCompassReady(pub(crate) bool);
 #[derive(Default)]
 struct UnfilteredMarks {
     layer: Option<Entity>,
@@ -1149,7 +1153,9 @@ fn unfiltered_marks(
     view: Res<CompassView>,
     alpha: Res<CompassAlpha>,
     rise: Res<CompassRise>,
-    layer: Query<Entity, With<UnfilteredMarkerLayer>>,
+    layer: Query<(Entity, &ChildOf), With<UnfilteredMarkerLayer>>,
+    visibility: Query<&Visibility>,
+    mut ready: ResMut<UnfilteredCompassReady>,
     options: Option<Res<crate::hud::unfiltered_settings::Options>>,
     data: Option<Res<GameData>>,
     mut images: ResMut<Assets<Image>>,
@@ -1157,8 +1163,10 @@ fn unfiltered_marks(
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
     mut cache: Local<UnfilteredMarks>,
 ) {
+    ready.0 = false;
     if !options.as_ref().is_some_and(|o| o.compass) { return; }
-    let Ok(layer) = layer.single() else { cache.layer = None; cache.entries.clear(); return; };
+    let Ok((layer, parent)) = layer.single() else { cache.layer = None; cache.entries.clear(); return; };
+    if !visibility.get(parent.parent()).is_ok_and(|value| *value != Visibility::Hidden) { return; }
     if cache.art.is_none() {
         let Some(data) = data.as_deref() else { return; };
         let bc = bc_supported(formats.as_deref());
@@ -1188,6 +1196,7 @@ fn unfiltered_marks(
             cache.entries.push((mark, entity, bar));
         }
     }
+    ready.0 = true;
     for (i, (&(mark, offset), &(_, entity, bar))) in view.0.iter().zip(&cache.entries).enumerate() {
         let mut colour = match mark {
             Mark::Hostile => crime_colour(),
@@ -1208,6 +1217,7 @@ fn unfiltered_marks(
             Mark::Player => &art.player,
             Mark::Door => &art.door,
         };
+        ready.0 &= icon.is_some();
         let mut e = commands.entity(entity);
         e.insert(unfiltered_mark_node(offset, mark, false, r));
         if let Some(icon) = icon {

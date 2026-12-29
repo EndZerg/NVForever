@@ -764,11 +764,13 @@ impl Plugin for HudPlugin {
             .add_plugins((crate::hud_target::HudTargetPlugin, crate::hud_limbs::HudLimbsPlugin, crate::hud_needs::HudNeedsPlugin, crate::hud_breath::HudBreathPlugin, crate::grenade_indicator::GrenadeIndicatorPlugin, crate::heartbeat::HeartbeatPlugin, crate::marker_added::MarkerAddedPlugin))
             .init_resource::<HudHidden>()
             .init_resource::<crate::vector_hud::VectorPictures>()
-            .add_systems(Update, (gather, draw, sharp_strip, relabel, pips, texts, enemy_colours, place_name, armor_row, unfiltered::sync, suppress_stock_vitals, unfiltered::sync_secondary, unfiltered::sync_weapon).chain().in_set(HudSet).in_set(PlaySet::Ui))
+            .add_systems(Update, (gather, draw, sharp_strip, relabel, pips, texts, enemy_colours, place_name, armor_row, unfiltered::sync, unfiltered::sync_secondary, unfiltered::sync_weapon).chain().in_set(HudSet).in_set(PlaySet::Ui))
             // The decorations in vector while Sharp (`crate::vector_hud`): the HUD's, the
             // compass's, the experience and radiation meters'.
             .add_systems(PostUpdate, (crate::vector_hud::follow_decor, crate::vector_hud::follow_sharp_fills).before(bevy::ui::UiSystems::Layout))
             .add_systems(PostUpdate, crate::vector_hud::follow_sharp_parts.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+            .add_systems(PostUpdate, suppress_stock_vitals.after(crate::vector_hud::follow_sharp_parts).before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+            .add_systems(PostUpdate, hide_replaced_details.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
             .add_systems(PostUpdate, hide_parts.before(crate::tiles::vanilla::hide_hand_built).before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
     }
 }
@@ -993,6 +995,9 @@ enum Bar {
     ActionPoints,
     Enemy,
 }
+
+#[derive(Component)]
+struct StockCornerBracket(Bar);
 
 /// The weapon condition's bar.
 #[derive(Component)]
@@ -1320,7 +1325,8 @@ fn spawn_hud(commands: &mut Commands, art: &mut Art, images: &mut Assets<Image>,
         });
         root.spawn((screen.clone(), Pickable::IGNORE, crate::hud_readability::HudSize(crate::hud_readability::Part::Health))).with_children(|wrapper| {
           wrapper.spawn((HpPiece, piece.clone(), DrawnByTiles)).with_children(|p| {
-            spawn_bracket(p, &art.left_bracket, 0.0, &[LEFT_UPRIGHT], color, Decoration::LeftBracket);
+            p.spawn((StockCornerBracket(Bar::Health), at(0.0, 0.0, HP_PANEL.x, HP_PANEL.y)))
+                .with_children(|p| spawn_bracket(p, &art.left_bracket, 0.0, &[LEFT_UPRIGHT], color, Decoration::LeftBracket));
             label(p, HudLabel { bold: true, ..HudLabel::at(hp(), places.hp_label, UPPER_BASE) });
             let vector = VectorRow { bracket: Decoration::LeftBracket, picture_x: 0.0, lift: 0.0 };
             spawn_row(p, Bar::Health, places.hp_meter, places.meter_y, METER_WIDTH, PIPS, amber(METER_BRIGHTNESS), vector);
@@ -1371,7 +1377,8 @@ fn spawn_hud(commands: &mut Commands, art: &mut Art, images: &mut Assets<Image>,
         let piece = Node { position_type: PositionType::Absolute, right: u(MARGIN_X), bottom: u(MARGIN_Y), width: u(AP_PANEL.x), height: u(AP_PANEL.y), ..default() };
         root.spawn((screen.clone(), Pickable::IGNORE, crate::hud_readability::HudSize(crate::hud_readability::Part::ActionPoints))).with_children(|wrapper| {
           wrapper.spawn((ApPiece, piece, DrawnByTiles)).with_children(|p| {
-            spawn_bracket(p, &art.right_bracket, RIGHT_BRACKET_X, &[RIGHT_UPRIGHT, DIVIDER], color, Decoration::RightBracket);
+            p.spawn((StockCornerBracket(Bar::ActionPoints), at(0.0, 0.0, AP_PANEL.x, AP_PANEL.y)))
+                .with_children(|p| spawn_bracket(p, &art.right_bracket, RIGHT_BRACKET_X, &[RIGHT_UPRIGHT, DIVIDER], color, Decoration::RightBracket));
             let vector = VectorRow { bracket: Decoration::RightBracket, picture_x: RIGHT_BRACKET_X, lift: 0.0 };
             spawn_row(p, Bar::ActionPoints, places.ap_meter, places.meter_y, METER_WIDTH, PIPS, amber(METER_BRIGHTNESS), vector);
             label(p, HudLabel { end: Some((AP_LABEL_END, ap())), bold: true, ..HudLabel::at(ap(), places.ap_label, UPPER_BASE) });
@@ -1711,11 +1718,40 @@ fn suppress_stock_vitals(
             Bar::Enemy => continue,
         };
         visibility.set_if_neq(visible(hide));
-        if let Some(holder) = holder {
-            if let Ok(mut visibility) = holders.get_mut(holder.0) {
-                visibility.set_if_neq(visible(hide));
+        if hide {
+            if let Some(mut visibility) = holder.and_then(|holder| holders.get_mut(holder.0).ok()) {
+                visibility.set_if_neq(Visibility::Hidden);
             }
         }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn hide_replaced_details(
+    view: Res<HudView>,
+    options: Res<unfiltered_settings::Options>,
+    replacement: Res<unfiltered::Replacement>,
+    compass: Option<Res<crate::compass::UnfilteredCompassReady>>,
+    mut details: Query<
+        (&mut Visibility, Option<&StockCornerBracket>, Has<ConditionRow>, Has<AmmoText>),
+        Or<(With<StockCornerBracket>, With<ConditionRow>, With<AmmoText>,
+            With<CompassWindow>, With<CompassMarks>, With<CompassTicks>)>,
+    >,
+) {
+    let compass = options.replace && compass.as_ref().is_some_and(|ready| ready.0);
+    for (mut visibility, bracket, condition, ammo) in &mut details {
+        let hide = match bracket.map(|corner| corner.0) {
+            Some(Bar::Health) => replacement.hp && compass,
+            Some(Bar::ActionPoints) => replacement.ap
+                && (replacement.ammo || replacement.condition)
+                && (view.weapon.ammo.is_none() || replacement.ammo)
+                && (view.weapon.condition.is_none() || replacement.condition),
+            Some(Bar::Enemy) => false,
+            None if condition => replacement.condition || view.weapon.condition.is_none(),
+            None if ammo => replacement.ammo,
+            None => compass,
+        };
+        visibility.set_if_neq(if hide { Visibility::Hidden } else { Visibility::Inherited });
     }
 }
 

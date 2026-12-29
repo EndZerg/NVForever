@@ -30,7 +30,7 @@ pub(super) struct Geometry {
 }
 impl Default for Geometry {
     fn default() -> Self {
-        Self { depth: 0.18, lift: 0.09, opacity: 0.54, scale: 1.0, inset: 4.5, bottom: 16.0, ink: AMBER }
+        Self { depth: 0.18, lift: 0.09, opacity: 0.72, scale: 1.28, inset: 4.5, bottom: 6.0, ink: AMBER }
     }
 }
 fn number(name: &str, fallback: f32, min: f32, max: f32) -> f32 {
@@ -129,14 +129,29 @@ impl Canvas {
     }
 }
 
+/// The compass backing follows the same normalized arc as its ticks.
+pub(super) fn compass_rail() -> Image {
+    let mut canvas = Canvas::new();
+    for x in 10..502 {
+        let outward = (x as f32 - 256.0) / 246.0;
+        let y = (22.0 + 49.0 * outward * outward).round() as i32;
+        let fade = (1.0 - outward.abs().powi(12)).clamp(0.0, 1.0);
+        canvas.rect(x, y, 1, 84, [9, 8, 6], (190.0 * fade).round() as u8);
+        canvas.rect(x, y, 1, 3, AMBER, (145.0 * fade).round() as u8);
+        canvas.rect(x, y + 81, 1, 3, AMBER, (80.0 * fade).round() as u8);
+    }
+    Image::new(Extent3d { width: W as u32, height: H as u32, depth_or_array_layers: 1 },
+        TextureDimension::D2, canvas.0, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+}
+
 /// All visible elements are rendered into one source texture, then warped together.
 pub(super) fn vitals(hp: Option<super::unfiltered::Reading>, ap: Option<super::unfiltered::Reading>, geo: Geometry) -> Option<Image> {
     let mut canvas = Canvas::new();
     canvas.rect(2, 2, 508, 188, [9, 8, 6], (geo.opacity * 255.0).round() as u8);
     for (name, value, top) in [("HP", hp, 10), ("AP", ap, 104)] {
         let Some(value) = value else { continue; };
-        canvas.text(name, 22.0, top + 36, 36.0, false, geo.ink)?;
-        canvas.text(&value.label(), 490.0, top + 36, 36.0, true, geo.ink)?;
+        canvas.text(name, 22.0, top + 37, 43.0, false, geo.ink)?;
+        canvas.text(&value.label(), 490.0, top + 37, 43.0, true, geo.ink)?;
         canvas.rect(22, top + 49, 468, 9, geo.ink, 48);
         canvas.rect(22, top + 49, (468.0 * value.share()).round() as i32, 9, geo.ink, 255);
     }
@@ -144,10 +159,10 @@ pub(super) fn vitals(hp: Option<super::unfiltered::Reading>, ap: Option<super::u
 }
 /// Draw an actual weapon-specific alpha mask when supplied, never reverse the
 /// weapon image or glyphs. Missing art uses an explicitly generic equipment symbol.
-pub(super) fn weapon(ammo: Option<&str>, mask: Option<&Silhouette>, geo: Geometry) -> Option<Image> {
+pub(super) fn weapon(ammo: Option<&str>, condition: Option<u16>, mask: Option<&Silhouette>, geo: Geometry) -> Option<Image> {
     let mut canvas = Canvas::new();
     canvas.rect(2, 2, 508, 188, [9, 8, 6], (geo.opacity * 255.0).round() as u8);
-    let room_h = if ammo.is_some() { 104.0 } else { 142.0 };
+    let room_h = if condition.is_some() { 94.0 } else if ammo.is_some() { 110.0 } else { 142.0 };
     if let Some(mask) = mask.filter(|m| m.width > 0 && m.height > 0 && m.width.checked_mul(m.height) == Some(m.alpha.len())) {
         let scale = (430.0 / mask.width as f32).min(room_h / mask.height as f32);
         let width = ((mask.width as f32 * scale).round() as usize).clamp(1, 430);
@@ -173,7 +188,17 @@ pub(super) fn weapon(ammo: Option<&str>, mask: Option<&Silhouette>, geo: Geometr
         let size = 43.0;
         let metrics = font.glyph_metrics(&[]).scale(size);
         let width: f32 = ammo.chars().map(|c| metrics.advance_width(font.charmap().map(c))).sum();
-        canvas.text(ammo, (W as f32 - width)/2.0, 158, size, false, geo.ink)?;
+        let fit = (468.0 / width.max(1.0)).min(1.0);
+        let baseline = if condition.is_some() { 137 } else { 158 };
+        canvas.text(ammo, (W as f32 - width * fit) / 2.0, baseline, size * fit, false, geo.ink)?;
+    }
+    if let Some(condition) = condition {
+        canvas.text("CND", 24.0, 175, 29.0, false, geo.ink)?;
+        canvas.text(&format!("{condition}%"), 488.0, 175, 29.0, true, geo.ink)?;
+        canvas.rect(114, 160, 269, 11, geo.ink, 48);
+        canvas.rect(114, 160, (269.0 * f32::from(condition) / 100.0).round() as i32, 11, geo.ink, 255);
+        let jam_mark = 114 + (269.0 * super::JAM_CONDITION).round() as i32;
+        canvas.rect(jam_mark, 158, 3, 15, [22, 16, 8], 255);
     }
     Some(canvas.image(geo, true))
 }
@@ -196,7 +221,7 @@ mod tests {
         assert_eq!(parse_color("#ca9c52"), Some(AMBER));
         assert!(parse_color("invalid").is_none());
         let mask = Silhouette { width: 2, height: 1, alpha: vec![255, 0] };
-        let image = weapon(Some("15/15 | 90"), Some(&mask), Geometry::default()).unwrap();
+        let image = weapon(Some("15/15 | 90"), Some(63), Some(&mask), Geometry::default()).unwrap();
         assert_eq!(image.data.unwrap().len(), W * H * 4);
     }
     #[test]

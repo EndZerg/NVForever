@@ -46,7 +46,7 @@ pub(super) fn register(app: &mut App) {
         }
     }
     toggle!(vitals, "unfiltered-vitals-v1", "HP/AP preview", "Show the native perspective health and action point panel.");
-    toggle!(replace, "unfiltered-replace-v1", "Replace stock HP/AP", "Hide the old vitals only on the hand-built HUD when the new panel is ready.");
+    toggle!(replace, "unfiltered-replace-v1", "Replace stock readouts", "Replace ready native HP/AP, compass, ammo and condition on the hand-built HUD.");
     toggle!(compass, "unfiltered-compass-v1", "Compass preview", "Show the curved compass. The original remains available.");
     toggle!(weapon, "unfiltered-weapon-v1", "Weapon preview", "Show the equipped weapon and its ammunition in the mirrored panel.");
     toggle!(workbench, "unfiltered-workbench-v1", "Modern Workbench", "Use the experimental native recipe layout when XML menus are inactive.");
