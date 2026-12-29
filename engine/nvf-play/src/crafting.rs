@@ -456,7 +456,7 @@ pub(crate) fn weight_text(w: f32) -> String {
 pub(crate) fn refresh_open(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &mut Open) {
     let keep = open.drawn.as_ref().and_then(|d| d.rows.get(d.selected)).map(|r| r.recipe);
     open.drawn = None;
-    open.modern.rebuild(sim.forms);
+    open.modern.rebuild(sim.forms, Some(rt.game.data));
     let v = view(rt, sim, open);
     open.selected = keep
         .and_then(|id| v.rows.iter().position(|r| r.recipe == id))
