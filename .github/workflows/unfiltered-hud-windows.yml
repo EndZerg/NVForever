@@ -1,0 +1,70 @@
+name: Unfiltered HUD Windows test build
+on:
+  push:
+    branches: [feature/unfiltered-native-hud-ui]
+    paths: [.github/workflows/unfiltered-hud-windows.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: unfiltered-hud-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/feature/unfiltered-native-hud-ui'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      NVF_GIT_COMMIT: ${{ github.sha }}
+      NVF_CHANNEL: stable
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - name: Record revision
+        run: |
+          git rev-parse HEAD
+          rustc --version
+      - name: Build Windows game executable
+        working-directory: engine
+        run: cargo build --release --locked -p nvforever
+      - name: Generate third-party notices
+        run: python tools/release/third_party_licenses.py --target x86_64-pc-windows-msvc --out engine/target/release/THIRD-PARTY-LICENSES.txt
+      - name: Package native HUD test executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path dist/unfiltered-hud -Force | Out-Null
+          Copy-Item engine/target/release/nvforever.exe dist/unfiltered-hud/
+          Copy-Item schemas,lang -Destination dist/unfiltered-hud/ -Recurse
+          Copy-Item LICENSE,LEGAL.md,README.md,engine/target/release/THIRD-PARTY-LICENSES.txt -Destination dist/unfiltered-hud/
+          @"
+          Fallout Unfiltered HUD - NVForever 0.10.2 Windows x64 TEST BUILD
+          Source: https://github.com/EndZerg/NVForever/tree/$env:NVF_GIT_COMMIT
+          Not an official release; no game data, no installer, no game test.
+          Extract outside the game folder. Back up your NVForever executable,
+          settings and saves; use a separate MO2 test executable/profile.
+          Set the executable to the extracted nvforever.exe, with the
+          extracted folder as Start in. Keep your existing game-data path
+          and test on a disposable save. Do not overwrite your working build.
+          Settings > Unfiltered: enable HP/AP preview, Weapon preview,
+          Compass preview, Replace stock readouts. Keep Modern Workbench
+          off; disable Optional weapon condition for the approved HUD.
+          Native replacement requires the hand-built HUD, not the XML HUD.
+          Singleplayer only; no TTW. Restore the original executable if needed.
+          "@ | Set-Content dist/unfiltered-hud/UNFILTERED-README.txt -Encoding utf8
+          Get-FileHash dist/unfiltered-hud/nvforever.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash)  nvforever.exe" } |
+            Set-Content dist/unfiltered-hud/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Fallout-Unfiltered-HUD-0.10.2-Windows-x64
+          path: dist/unfiltered-hud/
+          if-no-files-found: error
+          retention-days: 14
