@@ -321,12 +321,48 @@ fn search_matches(query: &str, values: &[String]) -> bool {
         .all(|q| hay.iter().any(|s| s.contains(&q)))
 }
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component,Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab), AmmoMode(AmmoMode), DetailPage(i32),
     SalvageRow(usize), SalvagePage(i32), SalvageAmount(i32), SalvageMax, SalvageQueue, SalvageRemove, SalvageClear, SalvageArm, SalvageConfirm, SalvageCancel, SalvageReview(i32), SalvageSort, SalvageCategory, RepairTarget(usize), RepairDonor(usize), RepairPage(i32), RepairDonorPage(i32), RepairApply }
 
 const SALVAGE_PAGE:usize=7;
 const REVIEW_ROWS:usize=8;
+
+fn adjacent(current:Option<usize>,len:usize,by:i32)->Option<usize>{
+    if len==0{return None;}
+    Some(current.map_or(if by<0{len-1}else{0},|i|i.saturating_add_signed(by as isize).min(len-1)))
+}
+
+/// Navigation only. Keyboard movement never confirms a destructive operation.
+/// Physical confirmation remains a separate explicit button.
+fn inventory_key_action(s:&Snapshot,key:KeyCode)->Option<ModernButton>{
+    let step=match key{
+        KeyCode::ArrowUp|KeyCode::ArrowLeft|KeyCode::PageUp=>-1,
+        KeyCode::ArrowDown|KeyCode::ArrowRight|KeyCode::PageDown=>1,
+        _=>return None,
+    };
+    match s.tab{
+        Some(Tab::Salvage) if s.salvage.armed=>Some(ModernButton::SalvageReview(step)),
+        Some(Tab::Salvage)=>{
+            if matches!(key,KeyCode::PageUp|KeyCode::PageDown|KeyCode::ArrowLeft|KeyCode::ArrowRight){
+                return Some(ModernButton::SalvagePage(step));
+            }
+            let current=s.salvage.selected.and_then(|selected|s.salvage.rows.iter().position(|row|same_group(selected,row.selection)));
+            adjacent(current,s.salvage.rows.len(),step).map(ModernButton::SalvageRow)
+        }
+        Some(Tab::Repair)=>{
+            if matches!(key,KeyCode::PageUp|KeyCode::PageDown){return Some(ModernButton::RepairPage(step));}
+            if matches!(key,KeyCode::ArrowLeft|KeyCode::ArrowRight){
+                let offer=s.repair.offer.as_ref()?;
+                let current=s.repair.donor.as_ref().and_then(|d|offer.parts.iter().position(|p|p==d));
+                return adjacent(current,offer.parts.len(),step).map(ModernButton::RepairDonor);
+            }
+            let current=s.repair.target.and_then(|target|s.repair.rows.iter().position(|row|same_group(target,row.selection)));
+            adjacent(current,s.repair.rows.len(),step).map(ModernButton::RepairTarget)
+        }
+        _=>None,
+    }
+}
 
 #[derive(Clone,Debug,Default,PartialEq)]
 struct RepairView {
@@ -375,8 +411,8 @@ fn repair_view(previous:&RepairView,query:&str,game:&mut fnv_game::Game<'_>,hotk
     let mut page=previous.page;
     let mut donor_page=previous.donor_page;
     match action {
-        Some(ModernButton::RepairTarget(index))=>{target=previous.rows.get(index).map(|r|r.selection);donor=None;donor_page=0;}
-        Some(ModernButton::RepairDonor(index))=>{donor=previous.offer.as_ref().and_then(|o|o.parts.get(index)).cloned();}
+        Some(ModernButton::RepairTarget(index))=>{target=previous.rows.get(index).map(|r|r.selection);page=index/SALVAGE_PAGE;donor=None;donor_page=0;}
+        Some(ModernButton::RepairDonor(index))=>{donor=previous.offer.as_ref().and_then(|o|o.parts.get(index)).cloned();donor_page=index/5;}
         Some(ModernButton::RepairPage(by))=>page=page.saturating_add_signed(by as isize),
         Some(ModernButton::RepairDonorPage(by))=>donor_page=donor_page.saturating_add_signed(by as isize),
         _=>{}
@@ -467,7 +503,7 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
     match action {
         Some(ModernButton::SalvageSort)=>{sort=sort.next();page=0;filter.armed=None;}
         Some(ModernButton::SalvageCategory)=>{category=category.next();page=0;filter.armed=None;}
-        Some(ModernButton::SalvageRow(index))=>{wanted=previous.rows.get(index).map(|r|r.selection);filter.armed=None;}
+        Some(ModernButton::SalvageRow(index))=>{wanted=previous.rows.get(index).map(|r|r.selection);page=index/SALVAGE_PAGE;filter.armed=None;}
         Some(ModernButton::SalvagePage(by))=>{page=page.saturating_add_signed(by as isize);filter.armed=None;}
         Some(ModernButton::SalvageAmount(by))=>{if let Some(s)=wanted.as_mut(){s.quantity=s.quantity.saturating_add_signed(by).max(1);}filter.armed=None;}
         Some(ModernButton::SalvageMax)=>{if let Some(s)=wanted.as_mut(){s.quantity=u32::MAX;}filter.armed=None;}
@@ -690,7 +726,7 @@ pub(super) fn input(
     }
     if filter.snapshot.editing {
         filter.consumed = true;
-        for event in events {
+        for event in &events {
             if event.state != ButtonState::Pressed { continue; }
             match event.key_code {
                 KeyCode::Escape | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Tab => {
@@ -738,6 +774,13 @@ pub(super) fn input(
             salvage_action=Some(ModernButton::RepairPage(if by>0.0{-1}else{1}));
             filter.consumed=true;
         }
+    }
+    if displayed && before.tab==filter.snapshot.tab && before.query==filter.snapshot.query
+        && !before.editing && !filter.snapshot.editing && filter.inventory_tab()
+        && !filter.consumed && salvage_action_count==0 && salvage_action.is_none(){
+        salvage_action=events.iter().filter(|e|e.state==ButtonState::Pressed)
+            .find_map(|e|inventory_key_action(&filter.snapshot,e.key_code));
+        filter.consumed=salvage_action.is_some();
     }
     if salvage_action_count>1 {
         salvage_action=None;
@@ -800,12 +843,21 @@ pub(super) fn supports_layout(v: &View, look: &RecipeLook) -> bool {
     })
 }
 
-pub(super) fn fallback_controls(root: &mut ChildSpawnerCommands, look: &RecipeLook) {
-    let node = Node { position_type: PositionType::Absolute, left: Val::Percent(2.0),
-        top: Val::Percent(2.0), width: crate::interface::u(450.0),
-        height: crate::interface::u(45.0), ..default() };
-    root.spawn((Button, ModernButton::Reset, node, BackgroundColor(PANEL)))
-        .with_children(|p| text(p, &look.row, "Stock detail / reset search", 10.0, 5.0, INK));
+pub(super) fn fallback_controls(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&View){
+    let u=crate::interface::u;
+    let node=Node{position_type:PositionType::Absolute,left:Val::Percent(2.0),
+        top:Val::Percent(2.0),width:u(1010.0),height:u(45.0),..default()};
+    root.spawn(node).with_children(|row|{
+        for (i,tab) in Tab::ALL.into_iter().enumerate(){
+            let enabled=(tab!=Tab::Repair || v.modern.repair_allowed) && (tab!=Tab::Salvage || v.modern.salvage_allowed);
+            let mut item=row.spawn((panel(i as f32*151.0,0.0,146.0,42.0),BackgroundColor(PANEL),
+                BorderColor::all(if v.modern.tab==Some(tab){INK}else{TRACK})));
+            if enabled{item.insert((Button,ModernButton::Tab(tab)));}
+            item.with_children(|b|text(b,&look.row,tab.name(),7.0,4.0,if enabled{INK}else{MUTED}));
+        }
+        row.spawn((Button,ModernButton::Reset,panel(755.0,0.0,250.0,42.0),BackgroundColor(PANEL),BorderColor::all(TRACK)))
+            .with_children(|b|text(b,&look.row,"Reset search",7.0,4.0,INK));
+    });
 }
 
 /// Cache only the currently selected model; repeated quantity redraws do not
@@ -822,7 +874,12 @@ impl PictureCache {
         }else if v.modern.tab==Some(Tab::Repair){
             v.modern.repair.target.map(|s|(s.item,s.extra.mods))
         }else{v.modern_outputs.first().map(|r|(r.0,0))};
-        if self.key!=identity {
+        if play.is_none() || data.is_none(){
+            self.key=None;
+            self.image=None;
+            return None;
+        }
+        if self.key!=identity || self.image.as_ref().is_some_and(|(handle,_)|images.get(handle).is_none()){
             self.key=identity;
             self.image=identity.and_then(|(id,mods)|{
                 let image=crate::hud::unfiltered_silhouettes::workbench_picture(play?,data?,id,mods)?;
@@ -1227,6 +1284,23 @@ mod tests {
         assert!(repair_candidate(&inv,target,&part,0.2).is_none());
         let modded=crate::pipboy::repair::Part{extra:Extra{mods:1,..part.extra},..part};
         assert!(repair_candidate(&inv,target,&modded,0.6).is_none());
+    }
+    #[test]
+    fn unfiltered_inventory_keys_navigate_but_never_confirm(){
+        let mut s=Snapshot{active:true,tab:Some(Tab::Salvage),..Default::default()};
+        s.salvage.rows=(0..9).map(|i|SalvageRow{
+            selection:salvage::Selection{item:FormId(i+1),extra:Default::default(),quantity:1},
+            owned:1,name:format!("Item {i}"),icon:None,value:None,
+        }).collect();
+        assert_eq!(inventory_key_action(&s,KeyCode::ArrowDown),Some(ModernButton::SalvageRow(0)));
+        s.salvage.selected=Some(s.salvage.rows[6].selection);
+        assert_eq!(inventory_key_action(&s,KeyCode::ArrowDown),Some(ModernButton::SalvageRow(7)));
+        s.salvage.armed=true;
+        assert_eq!(inventory_key_action(&s,KeyCode::ArrowRight),Some(ModernButton::SalvageReview(1)));
+        assert_eq!(inventory_key_action(&s,KeyCode::Enter),None);
+        s.tab=Some(Tab::Repair);
+        assert_eq!(inventory_key_action(&s,KeyCode::PageDown),Some(ModernButton::RepairPage(1)));
+        assert_eq!(inventory_key_action(&s,KeyCode::Enter),None);
     }
     #[test]
     fn unfiltered_repair_same_form_requires_two_exact_units(){
