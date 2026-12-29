@@ -93,6 +93,10 @@ impl Canvas {
     fn pixel(&mut self, x: i32, y: i32, rgb: [u8; 3], alpha: u8) {
         if x < 0 || y < 0 || x >= W as i32 || y >= H as i32 || alpha == 0 { return; }
         let i = (y as usize * W + x as usize) * 4;
+        if alpha==255 || self.0[i+3]==0 {
+            self.0[i..i+4].copy_from_slice(&[rgb[0],rgb[1],rgb[2],alpha]);
+            return;
+        }
         let a = f32::from(alpha) / 255.0;
         let b = f32::from(self.0[i + 3]) / 255.0 * (1.0 - a);
         let total = a + b;
@@ -220,8 +224,10 @@ fn blend_taps(src:&[u8],indices:[usize;4],weights:[f32;4])->[u8;4] {
 pub(super) fn compass_rail() -> Image {
     let mut canvas = Canvas::new();
     for x in 10..502 {
-        let outward = (x as f32 - 256.0) / 246.0;
-        let y = (22.0 + 49.0 * outward * outward).round() as i32;
+        // The rail image occupies 126% of the parent height and 100% of
+        // its width; the shared arc places ticks within the same 96% span.
+        let outward=((x as f32/(W-1) as f32-0.5)/0.48).clamp(-1.0,1.0);
+        let y=((crate::compass::unfiltered_arc_y(outward)-6.0)*H as f32/126.0).round() as i32;
         let fade = (1.0 - outward.abs().powi(12)).clamp(0.0, 1.0);
         canvas.rect(x, y, 1, 84, [9, 8, 6], (190.0 * fade).round() as u8);
         canvas.rect(x, y, 1, 3, AMBER, (145.0 * fade).round() as u8);
