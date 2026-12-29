@@ -72,8 +72,30 @@ pub(super) fn model_mask(play: &crate::PlayData, data: &GameData, id: FormId, mo
 pub(crate) fn workbench_picture(play:&crate::PlayData,data:&GameData,id:FormId,mods:u8)->Option<bevy::prelude::Image> {
     use bevy::asset::RenderAssetUsages;
     use bevy::render::render_resource::{Extent3d,TextureDimension,TextureFormat};
-    let mask=path(play.lo,id,mods).and_then(|p|load(data,&p))
-        .or_else(||model_mask(play,data,id,mods))?;
+    let (_,record)=play.lo.winner(id.0)?;
+    if record.header.flags & fnv_esm::raw::record_flags::DELETED != 0 {return None;}
+    let mask=if record.header.sig==*b"WEAP" {
+        path(play.lo,id,mods).and_then(|p|load(data,&p)).or_else(||model_mask(play,data,id,mods))
+    }else if mods==0 {
+        // For nonweapons use the actual static inventory/ground model, never
+        // a worn or skinned body mesh. Ambiguous male/female ground art falls
+        // back to the authored item icon instead of guessing.
+        use fnv_sim::extract::{decode,first,text};
+        let decoded=decode(record,play.schema).ok()?;
+        let get=|tag:&[u8;4]|first(&decoded,tag).and_then(text).filter(|s|!s.trim().is_empty());
+        let name=match &record.header.sig {
+            b"MISC"|b"AMMO"|b"IMOD"|b"ALCH"|b"BOOK"=>get(b"MODL"),
+            b"ARMO"=>match (get(b"MOD2"),get(b"MOD4")){
+                (Some(a),Some(b)) if a.eq_ignore_ascii_case(&b)=>Some(a),
+                (Some(a),None)|(None,Some(a))=>Some(a),
+                _=>None,
+            },
+            _=>None,
+        }?;
+        let path=fnv_actor::resolve::mesh_path(&name);
+        let bytes=data.read_at_most(&path,16*1024*1024,16*1024*1024)?.ok()?;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(||project_nif(&bytes,&data.schema))).ok().flatten()
+    }else{None}?;
     if mask.width==0 || mask.height==0 || mask.width.checked_mul(mask.height)!=Some(mask.alpha.len()){return None;}
     let rgba:Vec<u8>=mask.alpha.into_iter().flat_map(|a|[255,255,255,a]).collect();
     Some(bevy::prelude::Image::new(Extent3d{width:mask.width as u32,height:mask.height as u32,depth_or_array_layers:1},
