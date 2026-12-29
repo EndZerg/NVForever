@@ -1730,30 +1730,49 @@ fn right_bracket_replaced(ap:bool,stock_ammo:bool,stock_condition:bool,ammo:bool
     ap && (!stock_ammo || ammo) && (!stock_condition || condition)
 }
 
+/// Release only visibility changes owned by the Unfiltered replacement.
+fn handoff_visibility(current:Visibility,hide:bool,previous:&mut Option<Visibility>)->Visibility {
+    if hide {
+        if current!=Visibility::Hidden {*previous=Some(current);}
+        Visibility::Hidden
+    } else {
+        let saved=previous.take();
+        if current==Visibility::Hidden {saved.unwrap_or(current)} else {current}
+    }
+}
+
 #[allow(clippy::type_complexity)]
 fn hide_replaced_details(
     view: Res<HudView>,
     options: Res<unfiltered_settings::Options>,
     replacement: Res<unfiltered::Replacement>,
     compass: Option<Res<crate::compass::UnfilteredCompassReady>>,
+    mut owned:Local<std::collections::HashMap<Entity,Visibility>>,
     mut details: Query<
-        (&mut Visibility, Option<&StockCornerBracket>, Has<ConditionRow>, Has<AmmoText>),
+        (Entity,&mut Visibility, Option<&StockCornerBracket>, Has<ConditionRow>, Has<AmmoText>),
         Or<(With<StockCornerBracket>, With<ConditionRow>, With<AmmoText>,
             With<CompassWindow>, With<CompassMarks>, With<CompassTicks>)>,
     >,
 ) {
     let compass = options.replace && compass.as_ref().is_some_and(|ready| ready.0);
-    for (mut visibility, bracket, condition, ammo) in &mut details {
+    owned.retain(|entity,_|details.get(*entity).is_ok());
+    for (entity,mut visibility, bracket, condition, ammo) in &mut details {
         let hide = match bracket.map(|corner| corner.0) {
             Some(Bar::Health) => replacement.hp && compass,
             Some(Bar::ActionPoints) => right_bracket_replaced(replacement.ap,view.weapon.ammo.is_some(),
                 view.weapon.condition.is_some(),replacement.ammo,replacement.condition),
             Some(Bar::Enemy) => false,
-            None if condition => replacement.condition || view.weapon.condition.is_none(),
+            None if condition => replacement.condition,
             None if ammo => replacement.ammo,
             None => compass,
         };
-        visibility.set_if_neq(if hide { Visibility::Hidden } else { Visibility::Inherited });
+        let mut previous=owned.remove(&entity);
+        // The native drawer decides condition visibility on every frame.
+        // Never restore a CND row for a weapon without a condition reading.
+        if condition && !hide && view.weapon.condition.is_none(){continue;}
+        let next=handoff_visibility(*visibility,hide,&mut previous);
+        visibility.set_if_neq(next);
+        if let Some(previous)=previous {owned.insert(entity,previous);}
     }
 }
 
@@ -2695,6 +2714,17 @@ mod tests {
 #[cfg(test)]
 mod unfiltered_handoff_tests {
     use super::*;
+    #[test]
+    fn stock_visibility_is_only_restored_if_owned_by_replacement() {
+        let mut previous=None;
+        assert_eq!(handoff_visibility(Visibility::Hidden,false,&mut previous),Visibility::Hidden);
+        assert_eq!(handoff_visibility(Visibility::Visible,true,&mut previous),Visibility::Hidden);
+        assert_eq!(previous,Some(Visibility::Visible));
+        assert_eq!(handoff_visibility(Visibility::Hidden,false,&mut previous),Visibility::Visible);
+        assert_eq!(previous,None);
+        assert_eq!(handoff_visibility(Visibility::Hidden,true,&mut previous),Visibility::Hidden);
+        assert_eq!(handoff_visibility(Visibility::Hidden,false,&mut previous),Visibility::Hidden);
+    }
     #[test]
     fn unarmed_right_bracket_is_removed_without_hiding_unreplaced_weapon_readouts() {
         assert!(right_bracket_replaced(true,false,false,false,false));
