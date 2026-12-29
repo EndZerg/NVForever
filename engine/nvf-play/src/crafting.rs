@@ -526,7 +526,7 @@ pub(crate) fn refresh_open(rt: &mut crate::script::Runtime, sim: &mut SimState, 
         .and_then(|id| v.rows.iter().position(|r| r.recipe == id))
         .unwrap_or_else(|| open.selected.min(v.rows.len().saturating_sub(1)));
     open.first = keep_in_view(open.first, open.selected, v.rows.len(), ROWS);
-    if let Some((amount, _)) = open.quantity {
+    if let Some((amount,previous_max))=open.quantity {
         let now_recipe = v.rows.get(open.selected).map(|r| r.recipe);
         let max_make = now_recipe
             .filter(|&id| keep.is_none() || Some(id) == keep)
@@ -537,9 +537,14 @@ pub(crate) fn refresh_open(rt: &mut crate::script::Runtime, sim: &mut SimState, 
                 else { crate::script::with_world(rt,sim,|rt| max_make(rt,&r,open.modern.snapshot.active)) }
             })
             .unwrap_or(0);
-        if max_make > 1 {
-            let most = max_make.min(i32::MAX as u32) as i32;
-            open.quantity = Some((amount.clamp(1, most), most));
+        let most=max_make.min(i32::MAX as u32) as i32;
+        // A script refresh must not silently reduce the amount displayed
+        // by a modern confirmation (e.g. inventory changed before a click).
+        if open.modern.snapshot.active && !modern_prompt_valid(keep.is_some(),max_make,previous_max,amount){
+            open.quantity=None;
+            open.modern.quantity_recipe=None;
+        }else if max_make>1 || (open.modern.snapshot.active && most==1){
+            open.quantity=Some((amount.clamp(1,most),most));
         } else {
             open.quantity = None;
             open.modern.quantity_recipe=None;
