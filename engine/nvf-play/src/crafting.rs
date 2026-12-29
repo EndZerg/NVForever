@@ -69,6 +69,7 @@ use bevy::prelude::*;
 use crate::ui_pointer::{Button, PointerState};
 
 mod unfiltered_workbench;
+pub mod unfiltered_salvage;
 use fnv_game::crafting::{missing, recipe_count, skill_name, RecipeDef, RECIPE_MENU};
 use fnv_sim::FormId;
 use nvf_assets::GameData;
