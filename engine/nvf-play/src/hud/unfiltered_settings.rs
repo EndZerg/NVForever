@@ -9,6 +9,7 @@ pub(crate) struct Options {
     pub replace: bool,
     pub compass: bool,
     pub weapon: bool,
+    pub weapon_condition: bool,
     pub workbench: bool,
     pub(super) geometry: Geometry,
 }
@@ -20,6 +21,7 @@ impl Default for Options {
             replace: flag("NVF_UNFILTERED_HUD_REPLACE"),
             compass: flag("NVF_UNFILTERED_COMPASS_PREVIEW"),
             weapon: flag("NVF_UNFILTERED_AMMO_PREVIEW"),
+            weapon_condition: flag("NVF_UNFILTERED_HUD_CND"),
             workbench: flag("NVF_UNFILTERED_WORKBENCH_PREVIEW"),
             geometry: Geometry::from_env(),
         }
@@ -49,6 +51,7 @@ pub(super) fn register(app: &mut App) {
     toggle!(replace, "unfiltered-replace-v1", "Replace stock readouts", "Replace ready native HP/AP, compass, ammo and condition on the hand-built HUD.");
     toggle!(compass, "unfiltered-compass-v1", "Compass preview", "Show the curved compass. The original remains available.");
     toggle!(weapon, "unfiltered-weapon-v1", "Weapon preview", "Show the equipped weapon and its ammunition in the mirrored panel.");
+    toggle!(weapon_condition, "unfiltered-weapon-condition-v1", "Optional weapon condition", "Off: approved compact silhouette and ammo layout. On: add CND to the native weapon panel. The stock HUD is retained when replacement cannot render.");
     toggle!(workbench, "unfiltered-workbench-v1", "Modern Workbench", "Use the experimental native recipe layout when XML menus are inactive.");
     macro_rules! slider {
         ($field:ident, $key:literal, $label:literal, $note:literal, $low:expr, $high:expr, $steps:expr) => {
@@ -56,7 +59,7 @@ pub(super) fn register(app: &mut App) {
                 Slider::choice($steps,
                     |w| fraction(w.resource::<Options>().geometry.$field, $low, $high),
                     |w,v| w.resource_mut::<Options>().geometry.$field = amount(v, $low, $high),
-                    |v| format!("{:.1}", amount(v, $low, $high)))));
+                    |v| format!("{:.2}", amount(v, $low, $high)))));
         }
     }
     slider!(depth, "unfiltered-depth-v1", "Perspective depth", "Depth of both corner panels.", 0.0, 0.35, 36);
