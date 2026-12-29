@@ -2,6 +2,7 @@
 //! Uses the stock HUD's actor-value sampling. Stock HUD remains intact until
 //! selective replacement of both hand-built and XML tiles is verified.
 use super::{HudHidden, HudView};
+use super::unfiltered_settings::Options;
 use super::unfiltered_perspective::{self as perspective, Geometry, Silhouette};
 use super::unfiltered_silhouettes;
 use fnv_sim::FormId;
@@ -98,16 +99,12 @@ pub(super) fn sync(
     mut replacement: ResMut<Replacement>,
     tiles: Option<Res<crate::tiles::vanilla::TileMenus>>,
     mut images: Option<ResMut<Assets<Image>>>,
-    mut options: Local<Option<(bool, bool, Geometry)>>,
-    mut cached: Local<Option<VitalsKey>>,
+    options: Res<Options>,
+    mut cached: Local<Option<(VitalsKey, Geometry)>>,
     mut panels: Query<(&mut Visibility, &mut ImageNode, &mut Node), With<Panel>>,
 ) {
     *replacement = Replacement::default();
-    let (enabled, requested, geo) = *options.get_or_insert_with(|| (
-        enabled_flag("NVF_UNFILTERED_HUD_PREVIEW"),
-        enabled_flag("NVF_UNFILTERED_HUD_REPLACE"),
-        Geometry::from_env(),
-    ));
+    let (enabled, requested, geo) = (options.vitals, options.replace, options.geometry);
     let hp = Meter::Hp.reading(&vitals, &hidden);
     let ap = Meter::Ap.reading(&vitals, &hidden);
     let shown = enabled && view.shown && (hp.is_some() || ap.is_some());
@@ -121,7 +118,7 @@ pub(super) fn sync(
                 commands.spawn((Panel, Name::new("Unfiltered projective HP/AP"),
                     panel_node(geo, allowed), ImageNode::new(images.add(texture)),
                     Visibility::Hidden, Pickable::IGNORE));
-                *cached = Some(raster_key(hp, ap));
+                *cached = Some((raster_key(hp, ap), geo));
             }
         }
         // Never hide original widgets before the new panel exists.
@@ -132,7 +129,7 @@ pub(super) fn sync(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        let key = raster_key(hp, ap);
+        let key = (raster_key(hp, ap), geo);
         if cached.as_ref() != Some(&key) || images.get(&image.image).is_none() {
             let Some(texture) = perspective::vitals(hp, ap, geo) else {
                 visibility.set_if_neq(Visibility::Hidden);
@@ -148,7 +145,7 @@ pub(super) fn sync(
         let ready = images.get(&image.image).is_some();
         let replaces = replace_allowed(requested, xml_hud, ready);
         let target = panel_node(geo, replaces);
-        if node.bottom != target.bottom { node.bottom = target.bottom; }
+        if *node != target { *node = target; }
         visibility.set_if_neq(if ready { Visibility::Inherited } else { Visibility::Hidden });
         replacement.hp = replaces && hp.is_some();
         replacement.ap = replaces && ap.is_some();
@@ -207,10 +204,6 @@ pub(super) struct BearingLabel(i32);
 #[derive(Component)]
 pub(super) struct AmmoPanel;
 
-fn enabled_flag(name: &str) -> bool {
-    std::env::var(name).as_deref() == Ok("1")
-}
-
 // A 15-degree grid centered on the current view, not on the player's body.
 fn bearing(heading: f32, index: i32) -> (f32, &'static str) {
     let heading = heading.rem_euclid(360.0);
@@ -261,12 +254,12 @@ pub(super) fn sync_secondary(
     hidden: Res<HudHidden>,
     mut fonts: Option<ResMut<Assets<bevy::text::Font>>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut enabled: Local<Option<bool>>,
+    options: Res<Options>,
     mut compass: Query<&mut Visibility, (With<CompassPanel>, Without<AmmoPanel>)>,
     mut ticks: Query<(&BearingTick, &mut Node), Without<BearingLabel>>,
     mut labels: Query<(&BearingLabel, &mut Node, &mut Text, &mut TextFont), Without<BearingTick>>,
 ) {
-    let compass_on = *enabled.get_or_insert_with(|| enabled_flag("NVF_UNFILTERED_COMPASS_PREVIEW"));
+    let compass_on = options.compass;
     let size = windows.single().map_or(16.0, |w| hud_font_size(w.height()));
     let heading_valid = view.heading.is_finite();
     let compass_shown = compass_on && view.shown && heading_valid && (!hidden.on || !hidden.compass);
@@ -301,7 +294,7 @@ pub(super) fn sync_secondary(
 pub(super) struct WeaponCache {
     loaded: Option<((FormId, u8), bool)>,
     mask: Option<Silhouette>,
-    rendered: Option<((FormId, u8), Option<String>)>,
+    rendered: Option<((FormId, u8), Option<String>, Geometry)>,
 }
 
 fn weapon_node(geo: Geometry) -> Node {
@@ -321,16 +314,14 @@ pub(super) fn sync_weapon(
     play: Option<Res<crate::PlayWorld>>,
     data: Option<Res<GameData>>,
     mut images: Option<ResMut<Assets<Image>>>,
-    mut options: Local<Option<(bool, Geometry)>>,
+    options: Res<Options>,
     mut cache: Local<WeaponCache>,
-    mut panels: Query<(&mut Visibility, &mut ImageNode), With<AmmoPanel>>,
+    mut panels: Query<(&mut Visibility, &mut ImageNode, &mut Node), With<AmmoPanel>>,
 ) {
-    let (enabled, geo) = *options.get_or_insert_with(|| (
-        enabled_flag("NVF_UNFILTERED_AMMO_PREVIEW"), Geometry::from_env(),
-    ));
+    let (enabled, geo) = (options.weapon, options.geometry);
     let identity = vitals.weapon.filter(|_| enabled && view.shown && (!hidden.on || !hidden.ammo));
     let Some(identity) = identity else {
-        for (mut visibility, _) in &mut panels { visibility.set_if_neq(Visibility::Hidden); }
+        for (mut visibility, _, _) in &mut panels { visibility.set_if_neq(Visibility::Hidden); }
         return;
     };
     let Some(images) = images.as_deref_mut() else { return; };
@@ -343,7 +334,7 @@ pub(super) fn sync_weapon(
         cache.loaded = Some(loaded);
         cache.rendered = None;
     }
-    let key = (identity, ammo_string(&view, &vitals));
+    let key = (identity, ammo_string(&view, &vitals), geo);
     if panels.is_empty() {
         if let Some(texture) = perspective::weapon(key.1.as_deref(), cache.mask.as_ref(), geo) {
             commands.spawn((AmmoPanel, Name::new("Unfiltered projective weapon"),
@@ -353,7 +344,9 @@ pub(super) fn sync_weapon(
         }
         return;
     }
-    for (mut visibility, mut image) in &mut panels {
+    for (mut visibility, mut image, mut node) in &mut panels {
+        let target = weapon_node(geo);
+        if *node != target { *node = target; }
         if cache.rendered.as_ref() != Some(&key) || images.get(&image.image).is_none() {
             let Some(texture) = perspective::weapon(key.1.as_deref(), cache.mask.as_ref(), geo) else {
                 visibility.set_if_neq(Visibility::Hidden);
