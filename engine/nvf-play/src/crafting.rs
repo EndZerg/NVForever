@@ -426,9 +426,9 @@ fn listed(rt: &mut crate::script::Runtime, open: &Open) -> Vec<std::borrow::Cow<
     let mut out: Vec<std::borrow::Cow<'static, RecipeDef>> = data.recipes_in_category(open.category);
     // 3.8 B: an actual bench activator using one of the two observed categories.
     // Scripted subcategory menus, companion services and campfires do not expand.
-    if open.modern.snapshot.active && open.station.and_then(|id| rt.game.world.peek(id))
-        .is_some_and(|state| data.sig(state.base) == Some(*b"ACTI"))
-        && let Some(other) = unfiltered_workbench::counterpart_category(&data.recipe_categories,open.category)
+    if let Some(other) = unfiltered_workbench::counterpart_category(&data.recipe_categories,open.category)
+        .filter(|_| open.modern.snapshot.active && open.station.and_then(|id| rt.game.world.peek(id))
+            .is_some_and(|state| data.sig(state.base) == Some(*b"ACTI")))
     {
         let mut seen: std::collections::BTreeSet<_> = out.iter().map(|r| r.form).collect();
         out.extend(data.recipes_in_category(other).into_iter().filter(|r| r.category == Some(other)
