@@ -82,6 +82,14 @@ fn panel_node(geo: Geometry, replace: bool) -> Node {
         width: Val::Vh(25.0 * geo.scale), height: Val::Vh(9.375 * geo.scale), ..default() }
 }
 
+fn refresh_texture(images: &mut Assets<Image>, handle: &mut Handle<Image>, texture: Image) {
+    if let Some(mut current) = images.get_mut(handle.id()) {
+        *current = texture;
+        return;
+    }
+    *handle = images.add(texture);
+}
+
 type RasterReading = (String, u16);
 pub(super) type VitalsKey = (Option<RasterReading>, Option<RasterReading>);
 
@@ -135,11 +143,7 @@ pub(super) fn sync(
                 visibility.set_if_neq(Visibility::Hidden);
                 continue;
             };
-            if let Some(mut old) = images.get_mut(&image.image) {
-                *old = texture;
-            } else {
-                image.image = images.add(texture);
-            }
+            refresh_texture(images, &mut image.image, texture);
             *cached = Some(key);
         }
         let ready = images.get(&image.image).is_some();
@@ -185,6 +189,23 @@ mod tests {
         let b = Reading::new(100.02, 200.0);
         assert_eq!(raster_key(a, None), raster_key(b, None));
         assert_ne!(raster_key(a, None), raster_key(Reading::new(101.0, 200.0), None));
+    }
+    #[test]
+    fn panel_texture_reuses_live_handle_and_restores_missing_asset() {
+        let mut images = Assets::<Image>::default();
+        let mut handle = images.add(Image::default());
+        let original = handle.id();
+
+        let mut updated = Image::default();
+        updated.texture_descriptor.size.width = 2;
+        refresh_texture(&mut images, &mut handle, updated);
+        assert_eq!(handle.id(), original);
+        assert_eq!(images.get(&handle).unwrap().texture_descriptor.size.width, 2);
+
+        assert!(images.remove(original).is_some());
+        refresh_texture(&mut images, &mut handle, Image::default());
+        assert_ne!(handle.id(), original);
+        assert!(images.get(&handle).is_some());
     }
     #[test]
     fn replacement_is_opt_in_and_never_touches_tile_hud() {
@@ -358,11 +379,7 @@ pub(super) fn sync_weapon(
                 visibility.set_if_neq(Visibility::Hidden);
                 continue;
             };
-            if let Some(mut old) = images.get_mut(&image.image) {
-                *old = texture;
-            } else {
-                image.image = images.add(texture);
-            }
+            refresh_texture(images, &mut image.image, texture);
             cache.rendered = Some(key.clone());
         }
         visibility.set_if_neq(Visibility::Inherited);
