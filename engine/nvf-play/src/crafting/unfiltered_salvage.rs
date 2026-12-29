@@ -163,7 +163,7 @@ pub struct Protection {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     MissingProfile, InvalidQuantity, Protected, Confirmation, AmbiguousInstance,
-    LoadedMagazine, InvalidMapping, UnsupportedAttachment, NoYield, Overflow, StaleInventory, MissingInventory, MissingCatalog,
+    InvalidMapping, UnsupportedAttachment, NoYield, Overflow, StaleInventory, MissingInventory, MissingCatalog,
     ScriptedOrOverridden, RecipeCycle,
 }
 
@@ -200,8 +200,7 @@ pub struct Candidate {
 impl Candidate {
     pub fn recovery(&self) -> &Recovery { &self.recovery }
 
-    /// Inventory-level only; do not call against live World until script notifications,
-    /// protected items, dynamic attachment state and magazine accounting are integrated.
+    /// The caller validates World protections before publishing this inventory swap.
     pub fn apply_to(self, inventory: &mut Inventory) -> Result<Recovery,Error> {
         if *inventory != self.before { return Err(Error::StaleInventory); }
         *inventory = self.after;
@@ -218,8 +217,8 @@ pub struct BatchEntry<'a> {
 }
 
 /// Read-only plan for one group. Inputs must be exact current winning records.
-/// Weapon slot mappings must be validated IMOD records by the future World adapter.
-/// Loaded magazines and unrecognized extra data fail closed rather than risk ammo loss.
+/// The World adapter verifies weapon slot mappings against the loaded IMOD records.
+/// Equipped and ambiguous inventory groups fail closed.
 pub fn preview(
     inventory: &Inventory, selection: Selection, profile: &Profile,
     materials: &BTreeMap<Material,FormId>, slots: [Option<FormId>;3],
@@ -267,7 +266,8 @@ fn remove_and_recover(
     if !protection.irreversible_confirmed || (profile.unique && !protection.unique_confirmed) {
         return Err(Error::Confirmation);
     }
-    if e.magazine.is_some_and(|n| n > 0) { return Err(Error::LoadedMagazine); }
+    // Extra::magazine records a load count. Combat restores it from ammo
+    // already carried, so dismantling must never grant a second copy.
     let material_ids: BTreeSet<_> = materials.values().copied().collect();
     if material_ids.len() != materials.len() || material_ids.contains(&FormId(0)) || material_ids.contains(&selection.item) {
         return Err(Error::InvalidMapping);
@@ -475,6 +475,35 @@ mod tests {
         assert_eq!(inv.count(FormId(2)),14);
         assert_eq!(inv.count(FormId(3)),2);
     }
+    #[test]
+    fn stored_magazine_never_grants_a_second_copy_of_carried_ammo() {
+        let (_, selection, profile, materials) = fixture();
+        let selection = Selection {
+            extra: Extra { magazine: Some(5), ..selection.extra },
+            ..selection
+        };
+        let ammo = FormId(4);
+        let mut inventory = Inventory::default();
+        inventory.add_extra(selection.item, 2, selection.extra);
+        inventory.add(ammo, 12);
+        let saved = serde_json::to_string(&inventory).unwrap();
+        let mut inventory: Inventory = serde_json::from_str(&saved).unwrap();
+        let slots = [Some(FormId(3)), None, None];
+
+        let plan = preview(&inventory, selection, &profile, &materials, slots, 100.0, confirm()).unwrap();
+        plan.apply_to(&mut inventory).unwrap();
+        assert_eq!(inventory.count(selection.item), 0);
+        assert_eq!(inventory.count(ammo), 12);
+        assert_eq!(inventory.count(FormId(3)), 2);
+        let saved = serde_json::to_string(&inventory).unwrap();
+        let inventory: Inventory = serde_json::from_str(&saved).unwrap();
+        assert_eq!(inventory.count(ammo), 12);
+        assert!(matches!(
+            preview(&inventory, selection, &profile, &materials, slots, 100.0, confirm()),
+            Err(Error::AmbiguousInstance)
+        ));
+    }
+
     #[test]
     fn refuses_quest_favorite_stale_and_unknown_mods() {
         let (mut inv,s,p,m) = fixture();
