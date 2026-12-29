@@ -1138,11 +1138,11 @@ fn unfiltered_mark_node(offset: f32, mark: Mark, height_bar: bool, rise: i8) -> 
     let x = (offset / COMPASS_VISIBLE).clamp(-1.0, 1.0);
     let actor = matches!(mark, Mark::Actor | Mark::Hostile | Mark::Companion);
     let y = 55.0 + 35.0*x*x + if actor { 0.0 } else { 23.0 };
-    let width = if height_bar { 1.0 } else if actor { 1.1 } else { 3.8 };
+    let width = if height_bar { 0.52 } else if actor { 0.58 } else { 2.0 };
     Node { position_type: PositionType::Absolute,
-        left: Val::Percent(50.0 + 48.0*x - width/2.0),
+        left: Val::Percent(50.0 + 48.0*x), margin: UiRect::left(Val::Vh(-width/2.0)),
         top: Val::Percent(y + if height_bar { if rise > 0 { -9.0 } else { 27.0 } } else { 0.0 }),
-        width: Val::Percent(width),
+        width: Val::Vh(width),
         height: Val::Vh(if height_bar { 0.25 } else if actor { 1.0 } else { 2.2 }),
         ..default() }
 }
@@ -1217,7 +1217,7 @@ fn unfiltered_marks(
             Mark::Player => &art.player,
             Mark::Door => &art.door,
         };
-        ready.0 &= icon.is_some();
+        ready.0 &= icon.as_ref().is_some_and(|handle| images.get(handle).is_some());
         let mut e = commands.entity(entity);
         e.insert(unfiltered_mark_node(offset, mark, false, r));
         if let Some(icon) = icon {
