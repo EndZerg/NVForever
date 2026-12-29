@@ -389,6 +389,32 @@ pub fn preview_player(
     Ok(PlayerPreview { recovery:plan.recovery().clone(),requires_unique_confirmation:unique })
 }
 
+/// The same live safety gate is used by the visible preview and commit.
+/// A rejected recipe cycle or scripted record must not offer a confirm button.
+fn validate_live_plan(game:&fnv_game::Game<'_>,selections:&[Selection],recovery:&Recovery)->Result<(),Error>{
+    let affected=selections.iter().map(|s|s.item)
+        .chain(recovery.materials.keys().copied())
+        .chain(recovery.attachments.keys().copied());
+    for id in affected {
+        if game.data.script_of_base(id).is_some() || game.world.forms.get(id).is_none_or(|b|b.script.is_some())
+            || game.world.item_override(id).is_some() || game.world.equip_lock(FormId::PLAYER_REF,id).is_some() {
+            return Err(Error::ScriptedOrOverridden);
+        }
+    }
+    let sources:BTreeSet<_>=selections.iter().map(|s|s.item).collect();
+    if game.data.recipe_produces_any(&sources)!=Some(false) {return Err(Error::RecipeCycle);}
+    Ok(())
+}
+
+pub(super) fn preview_player_checked(
+    play:&crate::PlayData,game:&fnv_game::Game<'_>,hotkeys:&crate::hotkeys::Hotkeys,
+    catalog:&ResolvedCatalog,selections:&[Selection],repair:f32,
+)->Result<PlayerPreview,Error>{
+    let preview=preview_player(play,&game.world,hotkeys,catalog,selections,repair)?;
+    validate_live_plan(game,selections,&preview.recovery)?;
+    Ok(preview)
+}
+
 fn verify_confirmation(expected:&PlayerPreview,recovery:&Recovery,unique:bool,unique_confirmed:bool)->Result<(),Error> {
     if unique && !unique_confirmed {return Err(Error::Confirmation);}
     if expected.requires_unique_confirmation!=unique || &expected.recovery!=recovery {
@@ -410,17 +436,7 @@ pub(super) fn commit_player(
 )->Result<Recovery,Error> {
     let (plan,unique)=player_candidate(play,&game.world,hotkeys,catalog,selections,repair)?;
     verify_confirmation(expected,plan.recovery(),unique,unique_confirmed)?;
-    let affected=selections.iter().map(|s|s.item)
-        .chain(plan.recovery().materials.keys().copied())
-        .chain(plan.recovery().attachments.keys().copied());
-    for id in affected {
-        if game.data.script_of_base(id).is_some() || game.world.forms.get(id).is_none_or(|b|b.script.is_some())
-            || game.world.item_override(id).is_some() || game.world.equip_lock(FormId::PLAYER_REF,id).is_some() {
-            return Err(Error::ScriptedOrOverridden);
-        }
-    }
-    let sources:BTreeSet<_>=selections.iter().map(|s|s.item).collect();
-    if game.data.recipe_produces_any(&sources)!=Some(false) {return Err(Error::RecipeCycle);}
+    validate_live_plan(game,selections,plan.recovery())?;
     let inventory=game.world.inventory_mut(FormId::PLAYER_REF).map_err(|_|Error::MissingInventory)?;
     let result=plan.apply_to(inventory)?;
     game.world.prune_equip_locks(FormId::PLAYER_REF);
