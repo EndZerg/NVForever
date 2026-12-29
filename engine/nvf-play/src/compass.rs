@@ -1132,12 +1132,17 @@ struct UnfilteredMarks {
     layer: Option<Entity>,
     art: Option<Art>,
     entries: Vec<(Mark, Entity, Entity)>,
+    last:Vec<(f32,Color,i8)>,
 }
+
+/// Shared curve in percent of the compass panel height. Ticks, backing and
+/// world-marker positions use the same normalized horizontal bearing.
+pub(crate) fn unfiltered_arc_y(x:f32)->f32 {20.0+35.0*x*x}
 
 fn unfiltered_mark_node(offset: f32, mark: Mark, height_bar: bool, rise: i8) -> Node {
     let x = (offset / COMPASS_VISIBLE).clamp(-1.0, 1.0);
     let actor = matches!(mark, Mark::Actor | Mark::Hostile | Mark::Companion);
-    let y = 55.0 + 35.0*x*x + if actor { 0.0 } else { 23.0 };
+    let y = unfiltered_arc_y(x) + if actor {35.0}else{58.0};
     let width = if height_bar { 0.52 } else if actor { 0.58 } else { 2.0 };
     Node { position_type: PositionType::Absolute,
         left: Val::Percent(50.0 + 48.0*x), margin: UiRect::left(Val::Vh(-width/2.0)),
@@ -1165,7 +1170,7 @@ fn unfiltered_marks(
 ) {
     ready.0 = false;
     if !options.as_ref().is_some_and(|o| o.compass) { return; }
-    let Ok((layer, parent)) = layer.single() else { cache.layer = None; cache.entries.clear(); return; };
+    let Ok((layer, parent)) = layer.single() else { cache.layer = None; cache.entries.clear(); cache.last.clear(); return; };
     if !visibility.get(parent.parent()).is_ok_and(|value| *value != Visibility::Hidden) { return; }
     if cache.art.is_none() {
         let Some(data) = data.as_deref() else { return; };
@@ -1179,6 +1184,7 @@ fn unfiltered_marks(
     if recreate {
         commands.entity(layer).despawn_related::<Children>();
         cache.entries.clear();
+        cache.last.clear();
         cache.layer = Some(layer);
         for &(mark, _) in &view.0 {
             let icon = match mark {
@@ -1197,6 +1203,7 @@ fn unfiltered_marks(
         }
     }
     ready.0 = true;
+    let mut next=Vec::with_capacity(view.0.len());
     for (i, (&(mark, offset), &(_, entity, bar))) in view.0.iter().zip(&cache.entries).enumerate() {
         let mut colour = match mark {
             Mark::Hostile => crime_colour(),
@@ -1217,7 +1224,10 @@ fn unfiltered_marks(
             Mark::Player => &art.player,
             Mark::Door => &art.door,
         };
-        ready.0 &= icon.as_ref().is_some_and(|handle| images.get(handle).is_some());
+        ready.0 &= offset.is_finite() && icon.as_ref().is_some_and(|handle| images.get(handle).is_some());
+        let key=(offset,colour,r);
+        next.push(key);
+        if !offset.is_finite() || (!recreate && cache.last.get(i)==Some(&key)) {continue;}
         let mut e = commands.entity(entity);
         e.insert(unfiltered_mark_node(offset, mark, false, r));
         if let Some(icon) = icon {
@@ -1228,6 +1238,7 @@ fn unfiltered_marks(
         commands.entity(bar).insert((unfiltered_mark_node(offset, mark, true, r), BackgroundColor(colour),
             if r == 0 { Visibility::Hidden } else { Visibility::Inherited }));
     }
+    cache.last=next;
 }
 
 #[cfg(test)]
@@ -1239,6 +1250,9 @@ mod unfiltered_marker_tests {
         let b = unfiltered_mark_node(50.0, Mark::Quest, false, 0);
         assert_ne!(a.left,b.left);
         assert_eq!(a.top,b.top);
+        assert_eq!(unfiltered_arc_y(0.0),20.0);
+        assert_eq!(unfiltered_arc_y(-1.0),55.0);
+        assert_eq!(unfiltered_arc_y(-0.5),unfiltered_arc_y(0.5));
         assert_ne!(unfiltered_mark_node(0.0, Mark::Quest, true, -1).top,
             unfiltered_mark_node(0.0, Mark::Quest, true, 1).top);
     }
