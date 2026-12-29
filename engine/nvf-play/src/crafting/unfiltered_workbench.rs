@@ -232,7 +232,7 @@ pub(super) fn input(
     if filter.snapshot.active != active {
         *filter = Filter::default();
         filter.snapshot.active = active;
-        if active && let (Some(play),Some(assets),Some(rt))=(play.as_ref(),assets.as_ref(),script.as_ref().and_then(|s|s.rt.as_ref())) {
+        if let (true,Some(play),Some(assets),Some(rt))=(active,play.as_ref(),assets.as_ref(),script.as_ref().and_then(|s|s.rt.as_ref())) {
             filter.load_skill_policy(&play.0,assets,rt.game.data);
         }
         if !active {
