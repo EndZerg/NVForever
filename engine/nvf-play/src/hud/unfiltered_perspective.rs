@@ -221,7 +221,7 @@ fn blend_taps(src:&[u8],indices:[usize;4],weights:[f32;4])->[u8;4] {
 }
 
 /// The compass backing follows the same normalized arc as its ticks.
-pub(super) fn compass_rail() -> Image {
+pub(super) fn compass_rail(ink:[u8;3]) -> Image {
     let mut canvas = Canvas::new();
     for x in 10..502 {
         // The rail image occupies 126% of the parent height and 100% of
@@ -230,8 +230,8 @@ pub(super) fn compass_rail() -> Image {
         let y=((crate::compass::unfiltered_arc_y(outward)-6.0)*H as f32/126.0).round() as i32;
         let fade = (1.0 - outward.abs().powi(12)).clamp(0.0, 1.0);
         canvas.rect(x, y, 1, 84, [9, 8, 6], (190.0 * fade).round() as u8);
-        canvas.rect(x, y, 1, 3, AMBER, (145.0 * fade).round() as u8);
-        canvas.rect(x, y + 81, 1, 3, AMBER, (80.0 * fade).round() as u8);
+        canvas.rect(x, y, 1, 3, ink, (145.0 * fade).round() as u8);
+        canvas.rect(x, y + 81, 1, 3, ink, (80.0 * fade).round() as u8);
     }
     Image::new(Extent3d { width: W as u32, height: H as u32, depth_or_array_layers: 1 },
         TextureDimension::D2, canvas.0, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
