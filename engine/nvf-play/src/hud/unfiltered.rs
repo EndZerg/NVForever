@@ -231,6 +231,8 @@ mod tests {
 #[derive(Component)]
 pub(super) struct CompassPanel;
 #[derive(Component)]
+struct CompassRail;
+#[derive(Component)]
 pub(super) struct BearingTick(i32);
 #[derive(Component)]
 pub(super) struct BearingLabel(i32);
@@ -265,10 +267,11 @@ fn ammo_string(view: &HudView, vitals: &Vitals) -> Option<String> {
 
 fn spawn_compass(commands: &mut Commands, font: Handle<bevy::text::Font>, rail: Handle<Image>) {
     commands.spawn((CompassPanel, Node { position_type: PositionType::Absolute,
-        left: Val::Percent(35.0), width: Val::Percent(30.0), top: Val::Vh(3.0),
+        left: Val::Percent(50.0), margin: UiRect::left(Val::Vh(-38.0)),
+        width: Val::Vh(76.0), top: Val::Vh(1.6),
         height: Val::Vh(5.0), ..default() }, Pickable::IGNORE, Visibility::Hidden))
         .with_children(|panel| {
-            panel.spawn((rect(0.0, 0.0, 100.0, 126.0), ImageNode::new(rail), Pickable::IGNORE));
+            panel.spawn((CompassRail,rect(0.0, 0.0, 100.0, 126.0), ImageNode::new(rail), Pickable::IGNORE));
             for i in -5..=5 {
                 panel.spawn((BearingTick(i), rect(50.0, 20.0, 0.35, 14.0),
                     BackgroundColor(INK), Pickable::IGNORE));
@@ -294,7 +297,8 @@ pub(super) fn sync_secondary(
     windows: Query<&Window, With<PrimaryWindow>>,
     options: Res<Options>,
     tiles: Option<Res<crate::tiles::vanilla::TileMenus>>,
-    mut compass: Query<&mut Visibility, (With<CompassPanel>, Without<AmmoPanel>)>,
+    mut compass: Query<(Entity,&mut Visibility), (With<CompassPanel>, Without<AmmoPanel>)>,
+    rails: Query<&ImageNode, With<CompassRail>>,
     mut ticks: Query<(&BearingTick, &mut Node), Without<BearingLabel>>,
     mut labels: Query<(&BearingLabel, &mut Node, &mut Text, &mut TextFont), Without<BearingTick>>,
     coop:Option<Res<crate::lobby::CoopSwitch>>,
@@ -308,10 +312,16 @@ pub(super) fn sync_secondary(
             spawn_compass(&mut commands, crate::vector_font::ensure_font(fonts), images.add(perspective::compass_rail()));
         }
     }
-    for mut visibility in &mut compass {
-        visibility.set_if_neq(if compass_shown { Visibility::Inherited } else { Visibility::Hidden });
+    let rail_ready=rails.single().is_ok_and(|rail|images.as_ref().is_some_and(|images|images.get(&rail.image).is_some()));
+    for (entity,mut visibility) in &mut compass {
+        if compass_shown && !rail_ready {
+            visibility.set_if_neq(Visibility::Hidden);
+            commands.entity(entity).despawn();
+        } else {
+            visibility.set_if_neq(if compass_shown { Visibility::Inherited } else { Visibility::Hidden });
+        }
     }
-    if compass_shown {
+    if compass_shown && rail_ready {
         for (tick, mut node) in &mut ticks {
             let (offset, _) = bearing(view.heading, tick.0);
             let (x, y) = tick_position(offset);
@@ -330,6 +340,18 @@ pub(super) fn sync_secondary(
         }
     }
 
+}
+
+/// A missing marker asset must not display two compasses. The original
+/// remains visible until the complete native layer can render.
+pub(super) fn finalize_compass(
+    options:Res<Options>,
+    ready:Option<Res<crate::compass::UnfilteredCompassReady>>,
+    mut compass:Query<&mut Visibility,With<CompassPanel>>,
+){
+    if options.replace && !ready.as_ref().is_some_and(|r|r.0){
+        for mut visibility in &mut compass {visibility.set_if_neq(Visibility::Hidden);}
+    }
 }
 
 #[derive(Default)]
