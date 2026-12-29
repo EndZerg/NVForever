@@ -101,6 +101,7 @@ pub(super) struct Snapshot {
     ammo_mode: AmmoMode,
     query: String,
     editing: bool,
+    pub(super) detail_page:usize,
     salvage:SalvageView,
     salvage_allowed:bool,
     repair_allowed:bool,
@@ -310,7 +311,7 @@ fn search_matches(query: &str, values: &[String]) -> bool {
 }
 
 #[derive(Component, Clone, Copy)]
-pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab), AmmoMode(AmmoMode),
+pub(super) enum ModernButton { Search, Clear, Reset, Tab(Tab), AmmoMode(AmmoMode), DetailPage(i32),
     SalvageRow(usize), SalvagePage(i32), SalvageAmount(i32), SalvageMax, SalvageQueue, SalvageRemove, SalvageClear, SalvageArm, SalvageConfirm, SalvageCancel, SalvageReview(i32), SalvageSort, SalvageCategory, RepairTarget(usize), RepairDonor(usize), RepairPage(i32), RepairDonorPage(i32), RepairApply }
 
 const SALVAGE_PAGE:usize=7;
@@ -596,6 +597,10 @@ pub(super) fn input(
     if filter.snapshot.active != active {
         *filter = Filter::default();
         filter.snapshot.active = active;
+        if active {
+            filter.snapshot.tab=Some(if repair_allowed{Tab::Weapons}else{Tab::Ammo});
+            filter.rebuild(sim.forms,script.as_ref().and_then(|s|s.rt.as_ref().map(|rt|rt.game.data)));
+        }
         if let (true,Some(play),Some(assets),Some(rt))=(active,play.as_ref(),assets.as_ref(),script.as_ref().and_then(|s|s.rt.as_ref())) {
             filter.load_skill_policy(&play.0,assets,rt.game.data);
             match salvage::Catalog::load_local(&play.0,assets,sim.forms) {
@@ -648,12 +653,18 @@ pub(super) fn input(
                 open.filter = 0;
             }
             ModernButton::Tab(tab) if tab.enabled() && (tab!=Tab::Salvage || salvage_allowed) && (tab!=Tab::Repair || repair_allowed) => {
-                filter.snapshot.tab = if filter.snapshot.tab == Some(tab) { None } else { Some(tab) };
+                filter.snapshot.tab=Some(tab);
                 filter.snapshot.editing = false;
                 open.filter = 0;
             }
             ModernButton::Tab(_) => {},
-            ModernButton::AmmoMode(mode) => {
+            ModernButton::DetailPage(by) if displayed && !filter.inventory_tab()=>{
+                if let Some(v)=open.drawn.as_ref(){
+                    filter.snapshot.detail_page=filter.snapshot.detail_page.saturating_add_signed(by as isize)
+                        .min(detail_pages(v)-1);
+                }
+            }
+            ModernButton::AmmoMode(mode) if filter.ammo_tab() => {
                 filter.snapshot.ammo_mode = mode;
                 filter.snapshot.editing = false;
                 open.filter = 0;
@@ -685,9 +696,10 @@ pub(super) fn input(
     }
     if before.query != filter.snapshot.query || before.tab != filter.snapshot.tab || before.ammo_mode != filter.snapshot.ammo_mode || before_filter != open.filter {
         filter.rebuild(sim.forms, script.as_ref().and_then(|s| s.rt.as_ref().map(|rt| rt.game.data)));
-        open.selected = 0;
-        open.first = 0;
-        open.pointer_pick = false;
+        open.selected=0;
+        open.first=0;
+        open.pointer_pick=false;
+        filter.snapshot.detail_page=0;
     }
     if before.tab!=filter.snapshot.tab || before.query!=filter.snapshot.query || before.editing!=filter.snapshot.editing {
         // Never apply an index/action from the preceding tab or query to a
@@ -757,13 +769,21 @@ fn tint(have: u32, need: u64) -> Color {
     if u64::from(have) >= need { GOOD } else { BAD }
 }
 
+const MATERIAL_PAGE:usize=7;
+const OUTPUT_PAGE:usize=4;
+fn detail_pages(v:&View)->usize{
+    let ingredients=v.ingredients.len().div_ceil(MATERIAL_PAGE);
+    let outputs=if v.modern.tab==Some(Tab::Ammo){v.modern_outputs.len().div_ceil(OUTPUT_PAGE)}else{0};
+    ingredients.max(outputs).max(1)
+}
+
 /// All row/action IDs refer to the unchanged native View and normal-service guard.
-/// Oversized ingredient lists retain stock UI instead of clipping required data.
+/// Page long lists; retain the stock detail when an individual label cannot fit.
 pub(super) fn supports_layout(v: &View, look: &RecipeLook) -> bool {
     if matches!(v.modern.tab,Some(Tab::Salvage|Tab::Repair)){return true;}
     let amount = v.quantity.map_or(1, |(amount, _)| amount.max(1) as u32);
-    (v.modern.tab != Some(Tab::Ammo) || (v.modern_outputs.len() <= 4 && v.modern_outputs.iter().all(|(id,name,have,made)| look.row.width(name) <= 235.0
-        && look.row.width(&output_line(v,*id,*have,*made,amount))<=235.0))) && v.ingredients.len() <= 7 && v.ingredients.iter().all(|(_, name, have, need)| {
+    (v.modern.tab!=Some(Tab::Ammo) || v.modern_outputs.iter().all(|(id,name,have,made)|look.row.width(name)<=235.0
+        && look.row.width(&output_line(v,*id,*have,*made,amount))<=235.0)) && v.ingredients.iter().all(|(_,name,have,need)|{
         look.row.width(&format!("{name}  {have}/{}", quantity_need(*need, amount))) <= 355.0
     })
 }
@@ -890,7 +910,9 @@ pub(super) fn spawn(
                 text(m, &look.row, "Materials", 508.0, 319.0, INK);
                 text(m, &look.row, "Skill Requirements", 883.0, 319.0, INK);
                 let amount = v.quantity.map_or(1, |(amount, _)| amount.max(1) as u32);
-                for (i, (_, name, have, need)) in v.ingredients.iter().enumerate() {
+                let pages=detail_pages(v);
+                let page=v.modern.detail_page.min(pages-1);
+                for (i,(_,name,have,need)) in v.ingredients.iter().skip(page*MATERIAL_PAGE).take(MATERIAL_PAGE).enumerate(){
                     let total = quantity_need(*need, amount);
                     let value = format!("{name}  {have}/{total}");
                     let top = 357.0 + i as f32 * 40.0;
@@ -903,16 +925,25 @@ pub(super) fn spawn(
                 if v.modern.tab == Some(Tab::Ammo) {
                     let heading = if v.modern.ammo_mode == AmmoMode::Breakdown { "Recovered" } else { "Output" };
                     text(m, &look.row, heading, 883.0, 407.0, INK);
-                    for (i,(id,name,have,made)) in v.modern_outputs.iter().enumerate() {
+                    for (i,(id,name,have,made)) in v.modern_outputs.iter().skip(page*OUTPUT_PAGE).take(OUTPUT_PAGE).enumerate(){
                         let top = 444.0+i as f32*48.0;
                         text(m,&look.row,name,883.0,top,INK);
                         text(m,&look.row,&output_line(v,*id,*have,*made,amount),883.0,top+22.0,GOOD);
                     }
                 }
+                if pages>1{
+                    if page>0{salvage_button(m,look,ModernButton::DetailPage(-1),(508.0,615.0,44.0),"<");}
+                    text(m,&look.row,&format!("Details {}/{}",page+1,pages),565.0,621.0,INK);
+                    if page+1<pages{salvage_button(m,look,ModernButton::DetailPage(1),(800.0,615.0,44.0),">");}
+                }
                 if let Some((amount, most)) = v.quantity {
                     text(m, &look.row, &format!("Quantity {amount}/{most}"), 508.0, 665.0, INK);
                 } else {
                     text(m, &look.row, &format!("Max craft: {}", v.modern_max), 508.0, 665.0, INK);
+                }
+                if !row.ready && v.ingredients.iter().all(|(_,_,have,need)|have>=need)
+                    && v.skill.as_ref().is_none_or(|(_,have,need)|have>=need) {
+                    text(m,&look.row,"Unavailable / protected",883.0,631.0,BAD);
                 }
                 let mut action = m.spawn((panel(910.0, 654.0, 222.0, 55.0), BorderColor::all(if row.ready { INK } else { TRACK }),
                     BackgroundColor(if row.ready { TRACK } else { Color::NONE })));
@@ -933,7 +964,7 @@ pub(super) fn spawn(
         });
         if let Some(quantity) = v.quantity {
             spawn_prompt(root, quantity, words, kit, data, images, bc, glyphs);
-            if v.modern.tab==Some(Tab::Ammo) {
+            if !matches!(v.modern.tab,Some(Tab::Repair|Tab::Salvage)) {
                 let node=Node {position_type:PositionType::Absolute,left:Val::Percent(50.0),
                     margin:UiRect::left(u(-230.0)),top:crate::interface::from_top(690.0,0.5),
                     width:u(460.0),height:u(48.0),..default()};
