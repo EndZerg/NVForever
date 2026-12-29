@@ -1,0 +1,151 @@
+//! Native Unfiltered panel rasterizer. Original layout and clean-room projective mapping.
+//! Reuses the engine's bundled font and existing swash dependency; no game art is shipped.
+use bevy::asset::RenderAssetUsages;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use swash::scale::{Render, ScaleContext, Source};
+use swash::FontRef;
+
+const W: usize = 512;
+const H: usize = 192;
+const MARGIN: f32 = 0.14;
+const AMBER: [u8; 3] = [202, 156, 82];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Geometry {
+    pub depth: f32,
+    pub lift: f32,
+    pub opacity: f32,
+    pub scale: f32,
+    pub inset: f32,
+    pub bottom: f32,
+}
+impl Default for Geometry {
+    fn default() -> Self {
+        Self { depth: 0.18, lift: 0.09, opacity: 0.54, scale: 1.0, inset: 4.5, bottom: 5.0 }
+    }
+}
+fn number(name: &str, fallback: f32, min: f32, max: f32) -> f32 {
+    std::env::var(name).ok().and_then(|v| v.parse::<f32>().ok())
+        .filter(|v| v.is_finite()).map_or(fallback, |v| v.clamp(min, max))
+}
+impl Geometry {
+    pub fn from_env() -> Self {
+        let d = Self::default();
+        Self {
+            depth: number("NVF_UNFILTERED_HUD_DEPTH", d.depth, 0.0, 0.35),
+            lift: number("NVF_UNFILTERED_HUD_LIFT", d.lift, 0.0, 0.12),
+            opacity: number("NVF_UNFILTERED_HUD_OPACITY", d.opacity, 0.0, 1.0),
+            scale: number("NVF_UNFILTERED_HUD_SCALE", d.scale, 0.75, 1.5),
+            inset: number("NVF_UNFILTERED_HUD_INSET", d.inset, 2.0, 10.0),
+            bottom: number("NVF_UNFILTERED_HUD_BOTTOM", d.bottom, 3.0, 20.0),
+        }
+    }
+
+    // Inverse homography in normalized coordinates. The outer edge is near;
+    // the inner edge recedes and rises. Mirror the geometry, not the lettering.
+    fn inverse(self, x: f32, y: f32, right: bool) -> (f32, f32) {
+        let x = if right { 1.0 - x } else { x };
+        let u = x / (1.0 + self.depth - self.depth * x);
+        let v = 0.5 + (y - 0.5 + self.lift * x) * (1.0 + self.depth * u);
+        (if right { 1.0 - u } else { u }, v)
+    }
+}
+
+struct Canvas(Vec<u8>);
+impl Canvas {
+    fn new() -> Self { Self(vec![0; W * H * 4]) }
+    fn pixel(&mut self, x: i32, y: i32, rgb: [u8; 3], alpha: u8) {
+        if x < 0 || y < 0 || x >= W as i32 || y >= H as i32 || alpha == 0 { return; }
+        let i = (y as usize * W + x as usize) * 4;
+        let a = f32::from(alpha) / 255.0;
+        let b = f32::from(self.0[i + 3]) / 255.0 * (1.0 - a);
+        let total = a + b;
+        for (c, value) in rgb.iter().enumerate() {
+            self.0[i+c] = ((f32::from(*value)*a + f32::from(self.0[i+c])*b)/total).round() as u8;
+        }
+        self.0[i+3] = (total * 255.0).round() as u8;
+    }
+    fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: [u8; 3], alpha: u8) {
+        for py in y..y+h { for px in x..x+w { self.pixel(px, py, rgb, alpha); } }
+    }
+    fn text(&mut self, text: &str, x: f32, baseline: i32, size: f32, right: bool) -> Option<()> {
+        let font = FontRef::from_index(crate::vector_font::FONT_BYTES, 0)?;
+        let metrics = font.glyph_metrics(&[]).scale(size);
+        let ids: Vec<_> = text.chars().map(|c| font.charmap().map(c)).collect();
+        if ids.contains(&0) { return None; }
+        let width: f32 = ids.iter().map(|id| metrics.advance_width(*id)).sum();
+        let mut pen = if right { x - width } else { x };
+        let mut ctx = ScaleContext::new();
+        let mut scaler = ctx.builder(font).size(size).build();
+        for id in ids {
+            if let Some(glyph) = Render::new(&[Source::Outline]).render(&mut scaler, id) {
+                let p = glyph.placement;
+                if glyph.data.len() != p.width as usize * p.height as usize { return None; }
+                for gy in 0..p.height as usize {
+                    for gx in 0..p.width as usize {
+                        self.pixel(pen.round() as i32 + p.left + gx as i32,
+                            baseline - p.top + gy as i32, AMBER,
+                            glyph.data[gy * p.width as usize + gx]);
+                    }
+                }
+            }
+            pen += metrics.advance_width(id);
+        }
+        Some(())
+    }
+    fn image(self, geo: Geometry, right: bool) -> Image {
+        let mut warped = vec![0; W * H * 4];
+        for y in 0..H {
+            for x in 0..W {
+                let px = x as f32 / (W-1) as f32;
+                let py = (y as f32 / (H-1) as f32 - MARGIN) / (1.0 - 2.0*MARGIN);
+                let (u,v) = geo.inverse(px, py, right);
+                if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) { continue; }
+                let sx = (u * (W-1) as f32).round() as usize;
+                let sy = (v * (H-1) as f32).round() as usize;
+                let src = (sy * W + sx) * 4;
+                let dst = (y * W + x) * 4;
+                warped[dst..dst+4].copy_from_slice(&self.0[src..src+4]);
+            }
+        }
+        Image::new(Extent3d { width: W as u32, height: H as u32, depth_or_array_layers: 1 },
+            TextureDimension::D2, warped, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+    }
+}
+
+/// All visible elements are rendered into one source texture, then warped together.
+pub(super) fn vitals(hp: Option<super::unfiltered::Reading>, ap: Option<super::unfiltered::Reading>, geo: Geometry) -> Option<Image> {
+    let mut canvas = Canvas::new();
+    canvas.rect(2, 2, 508, 188, [9, 8, 6], (geo.opacity * 255.0).round() as u8);
+    for (name, value, top) in [("HP", hp, 10), ("AP", ap, 104)] {
+        let Some(value) = value else { continue; };
+        canvas.text(name, 22.0, top + 36, 36.0, false)?;
+        canvas.text(&value.label(), 490.0, top + 36, 36.0, true)?;
+        canvas.rect(22, top + 49, 468, 9, AMBER, 48);
+        canvas.rect(22, top + 49, (468.0 * value.share()).round() as i32, 9, AMBER, 255);
+    }
+    Some(canvas.image(geo, false))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn inward_is_projective_and_mirrored_without_reversing_text() {
+        let g = Geometry::default();
+        let (outer_top, outer_bottom) = (g.inverse(0.0, 0.0, false).1, g.inverse(0.0, 1.0, false).1);
+        let (inner_top, inner_bottom) = (g.inverse(1.0, 0.0, false).1, g.inverse(1.0, 1.0, false).1);
+        assert!(inner_bottom - inner_top > outer_bottom - outer_top);
+        let (u,v) = g.inverse(0.3, 0.4, false);
+        let (ru,rv) = g.inverse(0.7, 0.4, true);
+        assert!((u + ru - 1.0).abs() < 1e-5 && (v-rv).abs() < 1e-5);
+    }
+    #[test]
+    fn actual_font_and_bars_produce_visible_texture() {
+        let img = vitals(super::super::unfiltered::Reading::new(55.0,100.0), None, Geometry::default()).unwrap();
+        let rgba = img.data.unwrap();
+        assert_eq!(rgba.len(), W*H*4);
+        assert!(rgba.chunks_exact(4).any(|p| p[0] > 170 && p[3] > 0));
+        assert!(rgba.chunks_exact(4).any(|p| p[3] == 0));
+    }
+}
