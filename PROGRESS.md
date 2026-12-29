@@ -24,3 +24,31 @@ Test the feature build in a separate game home with a disposable singleplayer se
 - `8a9bbc4ca09d7a2fd000204931890031d1833798`: Universal Salvage inventory-only bulk candidate. Stage all removals before any recovery grants, checked cumulative counts, no recovered attachment may feed another selection in the batch; three regression tests cover repeated rows, protected rows, attachment recovery and overflow. No live World adapter, real material mapping or loaded magazine recovery yet.
 - `f765fbb608766efc3460d9480ad6ffa8a671589c`: Modern Workbench only, combine duplicate positive recipe inputs and outputs consistently before listing, quantity calculation and selection; preserve first occurrence order, reject overflow and missing positive outputs. Two regression tests. This is not a full atomic World crafting transaction. Stock menu path remains unchanged when Modern is disabled.
 - Both new source commits require CI verification; local Rust/game execution unavailable in this session. No merge, no changes to the user's local install, no game assets committed. Next: verify focused CI, safe live inventory adapter and actual profiles; verify recipe conditions and output capacities at execution, then approved Ammo station/skill policy using actual data. Gunsmith remains paused.
+
+## Native crafting continuation — 2026-12-29
+
+- [CI 52487523615](https://github.com/EndZerg/NVForever/actions/runs/52487523615), head `d0627b5ecc1747c9eb9c5587ee824f6ac9720a90`: Linux release cargo check passed; focused tests **28 passed, 0 failed**; strict Clippy failed on 9 distinct diagnostics (8 source files; repeated lib/test diagnostic excluded). No Windows or game validation.
+- Clippy corrections `5a4f025` through `a501200`: use as_chunks in silhouette/perspective, contains in compass test, append in console, then_some in vector HUD/Pip-Boy. No lint suppression. Intermediate queued runs were superseded; final verification pending.
+- Universal Salvage `d48363a`, `8fe1cfe`, `f4bbd7a`: read-only player preview adapter uses World::inspect_inventory, live quest/nonplayable checks, actual Hotkeys resource, real weapon slots and loaded actor record. Dynamic addons, ambiguous extras and loaded magazines remain refused. Coverage report for all 25 material keys. Bounded VFS catalog loading from `unfiltered/salvage-catalog.json`. This API is not yet attached to the Salvage tab or live destruction. No invented FormIDs/content or new game asset files.
+- Ammunition/Workbench `a9eed59`, `aeaa752`, `784775d`: 3.8 B cross-station listing for actual ACTI benches with uniquely identified Workbench/Reloading Bench RCCT categories; counterpart only concrete supported ammo recipes, no general recipe unlocking. Recipe eligibility and the current station are revalidated on commit; plain AMMO/MISC inventory changes staged atomically on a clone and published once; all existing crafting completion hooks retained. Rejects dynamic/unknown/quest/nonplayable forms, nonplain input groups, overflows and stale recipe. Safe batch MAX includes output capacity; stock path unchanged when Modern is disabled. Other modern crafting types still use the original non-atomic path.
+- `2b1b273`, `af9c3bb`, `a3ab363`, `dc768b3`, `b4edb2f`: explicit local 3.7 C basic-ammo skill policy, normalized recipe equality and preserved CTDA/quest/perk conditions, quick amount buttons 1/10/25/50/MAX, owned count preview after crafting, Rust 2021 syntax. Missing/invalid policy keeps original requirements. No actual basic/advanced classification is asserted. Five additional focused tests authored in this continuation (not executed yet).
+
+### Local content contract (not bundled game data)
+
+Both files are UTF-8 JSON in the active MO2/VFS data tree, in a separate Unfiltered content mod. Exact stable identity is origin plugin filename plus its low 24-bit **numeric** local object ID, verified against the loaded winner. Do not copy game-derived dumps or assets to GitHub. Empty skeletons below have no effect and are not the finished catalogs:
+
+```json
+{"materials":{},"profiles":[]}
+```
+
+`unfiltered/salvage-catalog.json`: each of the 25 material keys maps to a StableRecord object (plugin, local). Each profile has item (StableRecord), yields (material-key -> positive integer), condition_scaled (bool), unique (bool). Only explicit winning WEAP/ARMO/MISC/IMOD item profiles and distinct MISC materials resolve; no recursive dismantling. Missing material keys reported; no default fabricated identities or yields. Actual mappings, missing material plugin, profile authoring and economy validation require locally loaded records. Catalog can be loaded by code but Salvage UI and actual commit are still blocked until the adapter and protected-record/attachment/ammo accounting are validated.
+
+```json
+{"basic_recipes":[]}
+```
+
+`unfiltered/ammo-skill-policy.json`: entries are StableRecord references to winning RCPE manufacture recipes classified by the content author as basic. Exact current recipe is captured when the menu activates; changed recipes do not receive the exemption. No perk or other condition removed. Do not guess standard/advanced based on names or assign unapproved thresholds. Test with actual PCR English + DLC and supported mod load order.
+
+### Remaining gates
+
+Latest source not yet compiled/tested in CI. Verify actual Windows build, bench activator recognition, UI/quick button layout, skill policy, output preview, all original crafting events, save/load, spent-case and multi-recipe/vendor cycle audit. Finish exact material mappings from local records, catalog UI, safe native Salvage commit and loaded-magazine recovery, then caliber/variant family grouping and compatibility. No main merge, no Gunsmith, no TTW or changes to local installation from this session.
