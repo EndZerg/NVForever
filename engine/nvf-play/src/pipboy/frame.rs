@@ -600,7 +600,15 @@ pub fn hover_boxes(mut pip: ResMut<PipBoy>, mut boxes: Query<(&TabHoverBox, &mut
     }
 }
 
-type ShownFrame = (Page, usize, Frame, bool, bool, u32);
+type ShownFrame = (Page, usize, Frame, bool, bool, u32, bool);
+type UnfilteredContext<'w> = (
+    Option<Res<'w,super::unfiltered::Options>>,
+    Option<Res<'w,super::repair::PipRepair>>,
+    Option<Res<'w,super::item_mod::PipItemMod>>,
+    Option<Res<'w,super::data::DataState>>,
+    Option<Res<'w,crate::lobby::CoopSwitch>>,
+    Option<Res<'w,crate::menu::ActiveMenu>>,
+);
 
 /// Rebuild the frame (and with it every page's body) when the Pip-Boy's page or tab
 /// changed, or it came up, or a page went over to its tiles or back, or the screen
@@ -626,6 +634,7 @@ pub fn draw(
     map_tiles: Option<Res<crate::tiles::map_menu::MapTiles>>,
     item_mod_tiles: Option<Res<crate::tiles::item_mod_menu::ItemModTiles>>,
     mut shown: Local<Option<ShownFrame>>,
+    (options,repair,mods,map,coop,active): UnfilteredContext,
 ) {
     // Laid out in the Pip-Boy's screen texture, at its size whatever the UI scale (#1631).
     let _canvas = crate::interface::original_units();
@@ -644,6 +653,11 @@ pub fn draw(
         None
     };
     let tiled = active_pieces.is_some();
+    let modal=repair.is_some_and(|r|r.is_open()) || mods.is_some_and(|m|m.is_open())
+        || map.is_some_and(|m|m.has_popup())
+        || active.is_some_and(|a|a.0.as_ref().is_some_and(|m|m.quantity.is_some()));
+    let modern=super::unfiltered::available(options.is_some_and(|o|o.enabled),
+        tiled,coop.is_some_and(|c|c.on),pip.live,modal);
     let lifted = if pip.shown() && pip.frame != Frame::Device {
         active_pieces.filter(|pieces| !pieces.is_empty()).is_some_and(|pieces| {
             let bc = crate::interface::bc_supported(formats.as_deref());
@@ -655,7 +669,7 @@ pub fn draw(
     } else {
         false
     };
-    let want = pip.shown().then(|| (pip.page, pip.tab(), pip.frame, tiled, lifted, crate::cjk_font::revision()));
+    let want = pip.shown().then(|| (pip.page, pip.tab(), pip.frame, tiled, lifted, crate::cjk_font::revision(),modern));
     if want == *shown && (want.is_none() || !roots.is_empty()) {
         return;
     }
@@ -663,7 +677,7 @@ pub fn draw(
     for e in &roots {
         commands.entity(e).despawn();
     }
-    let Some((page, tab, frame, tiled, lifted, _)) = want else { return };
+    let Some((page, tab, frame, tiled, lifted, _,modern)) = want else { return };
     // The screen menu is plain, as the barter menu is: the device's own screen around the
     // pages is `device_screen.rs`'s, on the device only (docs/design/screen-menu.md §2).
     let device = frame == Frame::Device;
@@ -672,7 +686,9 @@ pub fn draw(
     let root = Node { overflow: Overflow::clip(), ..at(0.0, 0.0, CANVAS.x, CANVAS.y) };
     commands.spawn((PipBoyRoot, root, UiTargetCamera(screen.camera), Name::new("Pip-Boy menus"))).with_children(|r| {
         // The shell every view of a page keeps: the screen menu's header.
-        if !device {
+        if modern {
+            super::unfiltered::draw(r,&mut c,page,tab);
+        }else if !device {
             header(r, &mut c, page, lifted);
         }
         if !tiled {
