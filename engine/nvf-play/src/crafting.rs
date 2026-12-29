@@ -364,6 +364,7 @@ pub(crate) struct View {
     title: String,
     modern: unfiltered_workbench::Snapshot,
     modern_max: u32,
+    modern_reason: Option<&'static str>,
     modern_outputs: Vec<(FormId, String, u32, u32)>,
     pub(crate) rows: Vec<RowView>,
     /// The subcategories the arrows go through, by name.
@@ -400,7 +401,7 @@ pub(crate) struct View {
 impl View {
     pub(crate) fn normal_quantity(&self)->Option<(i32,i32)> {self.quantity}
     pub(crate) fn normal_matches(&self,other:&Self)->bool {
-        self.modern==other.modern && self.modern_max==other.modern_max && self.modern_outputs==other.modern_outputs && self.rows==other.rows && self.filters==other.filters
+        self.modern==other.modern && self.modern_max==other.modern_max && self.modern_reason==other.modern_reason && self.modern_outputs==other.modern_outputs && self.rows==other.rows && self.filters==other.filters
             && self.subcategory==other.subcategory && self.filtered==other.filtered && self.selected==other.selected
             && self.skill.as_ref().map(|(_,have,need)|(*have,*need))==other.skill.as_ref().map(|(_,have,need)|(*have,*need))
             && self.ingredients==other.ingredients && self.quantity==other.quantity
@@ -486,22 +487,28 @@ fn lacks(rt: &mut crate::script::Runtime, r: &RecipeDef) -> Vec<fnv_game::crafti
     missing(r, 1, |_| skill, |i| counts.iter().find(|c| c.0 == i).map_or(0, |c| c.1))
 }
 
-/// Live quantity limit for concrete modern recipes; stock retains its own rules.
-fn max_make(rt: &mut crate::script::Runtime, recipe:&RecipeDef, modern:bool) -> u32 {
-    if !lacks(rt,recipe).is_empty() { return 0; }
-    if modern {
-        let world=&rt.game.world;
-        if !concrete_records_valid(world,recipe){return 0;}
-        let free=free_crafting(rt);
-        let ammo=unfiltered_workbench::ammo_mode(recipe,|id|rt.game.data.sig(id)).is_some();
-        return world.inspect_inventory(FormId::PLAYER_REF).ok().map_or(0,|inv|{
-            let limit=concrete_limit(inv,recipe,free);
-            // Keep the existing non-ammo free-crafting convenience: at least
-            // one batch if safe, otherwise the available ingredient-based amount.
-            if free && !ammo {limit.min(times_possible(recipe,|id|i64::from(inv.count(id))).max(1))}
-            else{limit}
-        });
+/// Explain a blocked concrete recipe using the same gate as the transaction.
+fn modern_availability(rt:&mut crate::script::Runtime,recipe:&RecipeDef)->Result<u32,&'static str>{
+    if !lacks(rt,recipe).is_empty(){return Err("Missing skill or materials");}
+    let world=&rt.game.world;
+    if let Some(reason)=concrete_record_block(world,recipe){return Err(reason);}
+    if recipe.ingredients.iter().chain(&recipe.outputs).any(|&(id,_)|rt.game.data.script_of_base(id).is_some()){
+        return Err("Scripted item");
     }
+    let inv=world.inspect_inventory(FormId::PLAYER_REF).map_err(|_|"Inventory unavailable")?;
+    if !concrete_inputs_plain(inv,recipe){return Err("Protected item instance");}
+    let free=free_crafting(rt);
+    let ammo=unfiltered_workbench::ammo_mode(recipe,|id|rt.game.data.sig(id)).is_some();
+    let limit=concrete_limit(inv,recipe,free);
+    let limit=if free && !ammo {limit.min(times_possible(recipe,|id|i64::from(inv.count(id))).max(1))}
+        else{limit};
+    if limit==0 {Err("Quantity or capacity limit")}else{Ok(limit)}
+}
+
+/// Live quantity limit for concrete modern recipes; stock retains its own rules.
+fn max_make(rt:&mut crate::script::Runtime,recipe:&RecipeDef,modern:bool)->u32{
+    if modern {return modern_availability(rt,recipe).unwrap_or(0);}
+    if !lacks(rt,recipe).is_empty(){return 0;}
     let counts: Vec<(FormId,i64)> = recipe.ingredients.iter().map(|&(i,_)|
         (i,rt.game.world.item_count(FormId::PLAYER_REF,i).unwrap_or(0) as i64)).collect();
     times_possible(recipe,|i| counts.iter().find(|c| c.0==i).map_or(0,|c|c.1))
@@ -655,12 +662,14 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
             chosen.map(|r| r.outputs.iter().filter(|(_,n)| *n > 0)
                 .map(|&(i,n)| (i,name(rt,i),have(rt,i).max(0) as u32,recipe_count(n))).collect()).unwrap_or_default()
         } else { Vec::new() };
-        let modern_max = if open.modern.snapshot.active && rows.get(selected).is_some_and(|r| r.ready) {
-            chosen.map_or(0, |recipe| {
-                max_make(rt,recipe,true)
-            })
-        } else { 0 };
-        View { title, modern: open.modern.snapshot.clone(), modern_max, modern_outputs, rows, filters: subs.len(), subcategory, filtered, selected, first, made_at, skill, skill_record, ingredients, ingredient_ysi, weight, value, icon, effects: None, quantity: open.quantity, labels: crate::pad::labels(), wasd: rt.game.tweaks.wasd_as_arrow_keys }
+        let (modern_max,modern_reason)=if open.modern.snapshot.active{
+            match chosen.map(|r|modern_availability(rt,r)){
+                Some(Ok(max))=>(max,None),
+                Some(Err(reason))=>(0,Some(reason)),
+                None=>(0,None),
+            }
+        }else{(0,None)};
+        View { title, modern: open.modern.snapshot.clone(), modern_max, modern_reason, modern_outputs, rows, filters: subs.len(), subcategory, filtered, selected, first, made_at, skill, skill_record, ingredients, ingredient_ysi, weight, value, icon, effects: None, quantity: open.quantity, labels: crate::pad::labels(), wasd: rt.game.tweaks.wasd_as_arrow_keys }
     })
 }
 
@@ -1099,11 +1108,15 @@ type CraftCandidate = (fnv_sim::Inventory,Vec<(FormId,u32)>);
 
 /// The highest safe number of batches (not the number of produced units).
 /// Checked final counts also handle recipes consuming and returning one form.
+fn concrete_inputs_plain(inventory:&fnv_sim::Inventory,recipe:&RecipeDef)->bool{
+    !inventory.groups().any(|(id,extra,_)|!extra.is_plain() && recipe.ingredients.iter().any(|(input,_)|*input==id))
+}
+
 fn concrete_limit(inventory:&fnv_sim::Inventory,recipe:&RecipeDef,free:bool)->u32 {
-    if recipe.outputs.is_empty(){return 0;}
+    if recipe.outputs.is_empty() || !concrete_inputs_plain(inventory,recipe){return 0;}
     let mut upper=if recipe.ingredients.is_empty(){1}else{i32::MAX as u32};
     for &(id,n) in &recipe.ingredients {
-        if n <= 0 || inventory.groups().any(|(form,extra,_)| form==id && !extra.is_plain()) { return 0; }
+        if n<=0{return 0;}
         upper = upper.min(i32::MAX as u32 / n as u32);
         if !free { upper=upper.min(inventory.count(id).max(0) as u32 / n as u32); }
     }
@@ -1157,22 +1170,27 @@ fn concrete_candidate(
     Ok((after,added))
 }
 
-fn concrete_records_valid(world:&fnv_sim::World<'_>,recipe:&RecipeDef)->bool {
+fn concrete_record_block(world:&fnv_sim::World<'_>,recipe:&RecipeDef)->Option<&'static str>{
     let sig=|id|world.forms.sig(id);
     if unfiltered_workbench::ammo_mode(recipe,sig).is_some()
-        && !unfiltered_workbench::supported_ammo(recipe,sig){return false;}
-    recipe.ingredients.iter().chain(&recipe.outputs).all(|&(id,_)|
-        matches!(sig(id).as_ref(),Some(b"AMMO"|b"MISC"|b"WEAP"|b"ARMO"|b"IMOD"|b"ALCH"|b"BOOK"))
-        && !id.is_dynamic() && world.resolve_item(id).is_some() && !world.is_quest_item(id)
-        && !world.effective_non_playable(id) && world.item_override(id).is_none()
-        && world.forms.get(id).is_some_and(|b|b.script.is_none())
-        && world.forms.leveled(id).is_none())
-        && recipe.ingredients.iter().all(|&(id,_)|world.equip_lock(FormId::PLAYER_REF,id).is_none())
+        && !unfiltered_workbench::supported_ammo(recipe,sig){return Some("Unsupported ammo recipe");}
+    for &(id,_) in recipe.ingredients.iter().chain(&recipe.outputs){
+        if id.is_dynamic() || !matches!(sig(id).as_ref(),Some(b"AMMO"|b"MISC"|b"WEAP"|b"ARMO"|b"IMOD"|b"ALCH"|b"BOOK"))
+            || world.forms.leveled(id).is_some(){return Some("Unsupported record type");}
+        let Some(item)=world.resolve_item(id) else{return Some("Missing item record");};
+        if item.cant_drop || world.is_quest_item(id) || world.effective_non_playable(id){return Some("Protected item");}
+        if world.item_override(id).is_some(){return Some("Runtime item override");}
+        if world.forms.get(id).is_none_or(|b|b.script.is_some()){return Some("Scripted item");}
+    }
+    if recipe.ingredients.iter().any(|&(id,_)|world.equip_lock(FormId::PLAYER_REF,id).is_some()){
+        return Some("Locked equipment");
+    }
+    None
 }
 
 fn make_modern_concrete(world:&mut fnv_sim::World<'_>,recipe:&RecipeDef,times:u32,free:bool,
     condition:Option<f32>)->Result<Vec<(FormId,u32)>,String>{
-    if !concrete_records_valid(world,recipe){return Err("Protected, unresolved or unsupported concrete recipe; use stock crafting".into());}
+    if let Some(reason)=concrete_record_block(world,recipe){return Err(reason.into());}
     let inventory=world.inspect_inventory(FormId::PLAYER_REF).map_err(|e|format!("{e:?}"))?;
     let (after,added)=concrete_candidate(inventory,recipe,times,free,|id|
         condition.filter(|_|matches!(world.forms.sig(id).as_ref(),Some(b"WEAP"|b"ARMO"))))?;
@@ -1970,6 +1988,7 @@ pub fn report_progress_fixture(step: usize) -> RecipeMenu {
         title: String::new(),
         modern: unfiltered_workbench::Snapshot::default(),
         modern_max: 0,
+        modern_reason: None,
         modern_outputs: Vec::new(),
         rows: (0..20).map(|i| RowView { recipe: FormId(100 + i), label: format!("Synthetic recipe {i}"), ready: true, ysi: None }).collect(),
         filters: 1,
@@ -2057,6 +2076,18 @@ mod tests {
         inventory.add(gear,i32::MAX);
         assert!(concrete_candidate(&inventory,&recipe,1,false,|_|None).is_err());
         assert_eq!(inventory.count(part),4);
+    }
+    #[test]
+    fn unfiltered_recipe_protection_ignores_unrelated_inventory_groups(){
+        let mut inv=fnv_sim::Inventory::default();
+        let recipe=RecipeDef{ingredients:vec![(FormId(1),2)],outputs:vec![(FormId(2),1)],..Default::default()};
+        inv.add(FormId(1),4);
+        inv.add_extra(FormId(3),1,fnv_sim::inventory::Extra{owner:Some(FormId(9)),..Default::default()});
+        assert!(concrete_inputs_plain(&inv,&recipe));
+        assert_eq!(concrete_limit(&inv,&recipe,false),2);
+        inv.add_extra(FormId(1),1,fnv_sim::inventory::Extra{condition:Some(0.5),..Default::default()});
+        assert!(!concrete_inputs_plain(&inv,&recipe));
+        assert_eq!(concrete_limit(&inv,&recipe,false),0);
     }
     #[test]
     fn unfiltered_ingredientless_recipe_is_limited_to_one_safe_batch() {
