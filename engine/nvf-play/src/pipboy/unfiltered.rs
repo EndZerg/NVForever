@@ -63,6 +63,7 @@ pub(super) fn available(enabled:bool,tiled:bool,coop:bool,live:bool,modal:bool)-
     enabled && !tiled && !coop && !live && !modal
 }
 
+#[allow(clippy::too_many_arguments)]
 fn click(
     event:On<PointerClick>,buttons:Query<&SectionButton>,pip:Res<PipBoy>,
     options:Option<Res<Options>>,active:Res<crate::menu::ActiveMenu>,
