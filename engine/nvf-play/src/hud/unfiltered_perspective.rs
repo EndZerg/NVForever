@@ -11,6 +11,13 @@ const H: usize = 192;
 const MARGIN: f32 = 0.14;
 const AMBER: [u8; 3] = [202, 156, 82];
 
+#[derive(Clone, Debug)]
+pub(super) struct Silhouette {
+    pub width: usize,
+    pub height: usize,
+    pub alpha: Vec<u8>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Geometry {
     pub depth: f32,
@@ -19,16 +26,23 @@ pub(super) struct Geometry {
     pub scale: f32,
     pub inset: f32,
     pub bottom: f32,
+    pub ink: [u8; 3],
 }
 impl Default for Geometry {
     fn default() -> Self {
-        Self { depth: 0.18, lift: 0.09, opacity: 0.54, scale: 1.0, inset: 4.5, bottom: 5.0 }
+        Self { depth: 0.18, lift: 0.09, opacity: 0.54, scale: 1.0, inset: 4.5, bottom: 5.0, ink: AMBER }
     }
 }
 fn number(name: &str, fallback: f32, min: f32, max: f32) -> f32 {
     std::env::var(name).ok().and_then(|v| v.parse::<f32>().ok())
         .filter(|v| v.is_finite()).map_or(fallback, |v| v.clamp(min, max))
 }
+fn parse_color(value: &str) -> Option<[u8; 3]> {
+    let value = value.strip_prefix('#').unwrap_or(value);
+    if value.len() != 6 || !value.is_ascii() { return None; }
+    Some([u8::from_str_radix(&value[0..2], 16).ok()?, u8::from_str_radix(&value[2..4], 16).ok()?, u8::from_str_radix(&value[4..6], 16).ok()?])
+}
+
 impl Geometry {
     pub fn from_env() -> Self {
         let d = Self::default();
@@ -39,6 +53,7 @@ impl Geometry {
             scale: number("NVF_UNFILTERED_HUD_SCALE", d.scale, 0.75, 1.5),
             inset: number("NVF_UNFILTERED_HUD_INSET", d.inset, 2.0, 10.0),
             bottom: number("NVF_UNFILTERED_HUD_BOTTOM", d.bottom, 3.0, 20.0),
+            ink: std::env::var("NVF_UNFILTERED_HUD_COLOR").ok().and_then(|v| parse_color(&v)).unwrap_or(d.ink),
         }
     }
 
@@ -69,7 +84,7 @@ impl Canvas {
     fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: [u8; 3], alpha: u8) {
         for py in y..y+h { for px in x..x+w { self.pixel(px, py, rgb, alpha); } }
     }
-    fn text(&mut self, text: &str, x: f32, baseline: i32, size: f32, right: bool) -> Option<()> {
+    fn text(&mut self, text: &str, x: f32, baseline: i32, size: f32, right: bool, ink: [u8; 3]) -> Option<()> {
         let font = FontRef::from_index(crate::vector_font::FONT_BYTES, 0)?;
         let metrics = font.glyph_metrics(&[]).scale(size);
         let ids: Vec<_> = text.chars().map(|c| font.charmap().map(c)).collect();
@@ -78,18 +93,18 @@ impl Canvas {
         let mut pen = if right { x - width } else { x };
         let mut ctx = ScaleContext::new();
         let mut scaler = ctx.builder(font).size(size).build();
-        for id in ids {
+        for (ch, id) in text.chars().zip(ids) {
             if let Some(glyph) = Render::new(&[Source::Outline]).render(&mut scaler, id) {
                 let p = glyph.placement;
                 if glyph.data.len() != p.width as usize * p.height as usize { return None; }
                 for gy in 0..p.height as usize {
                     for gx in 0..p.width as usize {
                         self.pixel(pen.round() as i32 + p.left + gx as i32,
-                            baseline - p.top + gy as i32, AMBER,
+                            baseline - p.top + gy as i32, ink,
                             glyph.data[gy * p.width as usize + gx]);
                     }
                 }
-            }
+            } else if !ch.is_whitespace() { return None; }
             pen += metrics.advance_width(id);
         }
         Some(())
@@ -120,13 +135,49 @@ pub(super) fn vitals(hp: Option<super::unfiltered::Reading>, ap: Option<super::u
     canvas.rect(2, 2, 508, 188, [9, 8, 6], (geo.opacity * 255.0).round() as u8);
     for (name, value, top) in [("HP", hp, 10), ("AP", ap, 104)] {
         let Some(value) = value else { continue; };
-        canvas.text(name, 22.0, top + 36, 36.0, false)?;
-        canvas.text(&value.label(), 490.0, top + 36, 36.0, true)?;
-        canvas.rect(22, top + 49, 468, 9, AMBER, 48);
-        canvas.rect(22, top + 49, (468.0 * value.share()).round() as i32, 9, AMBER, 255);
+        canvas.text(name, 22.0, top + 36, 36.0, false, geo.ink)?;
+        canvas.text(&value.label(), 490.0, top + 36, 36.0, true, geo.ink)?;
+        canvas.rect(22, top + 49, 468, 9, geo.ink, 48);
+        canvas.rect(22, top + 49, (468.0 * value.share()).round() as i32, 9, geo.ink, 255);
     }
     Some(canvas.image(geo, false))
 }
+/// Draw an actual weapon-specific alpha mask when supplied, never reverse the
+/// weapon image or glyphs. Missing art uses an explicitly generic equipment symbol.
+pub(super) fn weapon(ammo: Option<&str>, mask: Option<&Silhouette>, geo: Geometry) -> Option<Image> {
+    let mut canvas = Canvas::new();
+    canvas.rect(2, 2, 508, 188, [9, 8, 6], (geo.opacity * 255.0).round() as u8);
+    let room_h = if ammo.is_some() { 104.0 } else { 142.0 };
+    if let Some(mask) = mask.filter(|m| m.width > 0 && m.height > 0 && m.width.checked_mul(m.height) == Some(m.alpha.len())) {
+        let scale = (430.0 / mask.width as f32).min(room_h / mask.height as f32);
+        let width = ((mask.width as f32 * scale).round() as usize).clamp(1, 430);
+        let height = ((mask.height as f32 * scale).round() as usize).clamp(1, room_h as usize);
+        let x = (W - width) / 2;
+        let y = 8 + (room_h as usize - height) / 2;
+        for dy in 0..height {
+            for dx in 0..width {
+                let alpha = mask.alpha[(dy * mask.height / height) * mask.width + dx * mask.width / width];
+                canvas.pixel((x + dx) as i32, (y + dy) as i32, geo.ink, alpha);
+            }
+        }
+    } else {
+        // Original abstract equipment pictogram, not a purported model-specific silhouette.
+        canvas.rect(214, 27, 84, 5, geo.ink, 180);
+        canvas.rect(214, 88, 84, 5, geo.ink, 180);
+        canvas.rect(214, 27, 5, 66, geo.ink, 180);
+        canvas.rect(293, 27, 5, 66, geo.ink, 180);
+        canvas.rect(239, 52, 34, 16, geo.ink, 230);
+    }
+    if let Some(ammo) = ammo {
+        let font = FontRef::from_index(crate::vector_font::FONT_BYTES, 0)?;
+        let size = 43.0;
+        let metrics = font.glyph_metrics(&[]).scale(size);
+        let width: f32 = ammo.chars().map(|c| metrics.advance_width(font.charmap().map(c))).sum();
+        canvas.text(ammo, (W as f32 - width)/2.0, 158, size, false, geo.ink)?;
+    }
+    Some(canvas.image(geo, true))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +190,14 @@ mod tests {
         let (u,v) = g.inverse(0.3, 0.4, false);
         let (ru,rv) = g.inverse(0.7, 0.4, true);
         assert!((u + ru - 1.0).abs() < 1e-5 && (v-rv).abs() < 1e-5);
+    }
+    #[test]
+    fn color_validation_and_weapon_mask() {
+        assert_eq!(parse_color("#ca9c52"), Some(AMBER));
+        assert!(parse_color("invalid").is_none());
+        let mask = Silhouette { width: 2, height: 1, alpha: vec![255, 0] };
+        let image = weapon(Some("15/15 | 90"), Some(&mask), Geometry::default()).unwrap();
+        assert_eq!(image.data.unwrap().len(), W * H * 4);
     }
     #[test]
     fn actual_font_and_bars_produce_visible_texture() {
