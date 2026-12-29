@@ -237,7 +237,7 @@ mod tests {
 #[derive(Component)]
 pub(super) struct CompassPanel;
 #[derive(Component)]
-struct CompassRail;
+pub(super) struct CompassRail;
 #[derive(Component)]
 pub(super) struct BearingTick(i32);
 #[derive(Component)]
