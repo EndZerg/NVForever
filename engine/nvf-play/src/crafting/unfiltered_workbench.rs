@@ -133,6 +133,8 @@ impl SkillPolicy {
 pub(super) struct Filter {
     pub(super) snapshot: Snapshot,
     pub(super) consumed: bool,
+    // Pin the exact normalized definition while the quantity prompt is open.
+    pub(super) quantity_recipe: Option<RecipeDef>,
     aliases: BTreeMap<FormId, Vec<String>>,
     basic_recipes: BTreeMap<FormId,RecipeDef>,
     families:BTreeMap<FormId,FormId>,
@@ -232,7 +234,8 @@ impl Filter {
         if let Some(tab) = self.snapshot.tab {
             if tab == Tab::Ammo {
                 if ammo_mode(recipe, |id| forms.sig(id)) != Some(self.snapshot.ammo_mode) { return false; }
-            } else if !recipe.outputs.iter().any(|(id, n)| *n > 0 && output_tab(forms.sig(*id)) == Some(tab)) { return false; }
+            } else if ammo_mode(recipe,|id|forms.sig(id)).is_some()
+                || !recipe.outputs.iter().any(|(id,n)|*n>0 && output_tab(forms.sig(*id))==Some(tab)) {return false;}
         }
         let query = self.snapshot.query.trim();
         if query.is_empty() { return true; }
@@ -294,6 +297,11 @@ fn output_tab(sig: Option<[u8; 4]>) -> Option<Tab> {
 
 fn normalize(value: &str) -> String {
     value.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+fn inventory_search(query:&str,name:&str,forms:&FormStore,id:FormId)->bool {
+    let mut names=vec![name.to_owned()];
+    if let Some(form)=forms.get(id){names.extend(form.name.iter().chain(form.edid.iter()).cloned());}
+    search_matches(query,&names)
 }
 fn search_matches(query: &str, values: &[String]) -> bool {
     let hay: Vec<_> = values.iter().map(|s| normalize(s)).collect();
@@ -371,7 +379,7 @@ fn repair_view(previous:&RepairView,query:&str,game:&mut fnv_game::Game<'_>,hotk
         let Some(item)=game.world.resolve_item(id) else {continue;};
         if !matches!(item.kind,fnv_sim::forms::ItemKind::Weapon|fnv_sim::forms::ItemKind::Armor) || item.health.is_none_or(|h|h<=0){continue;}
         let name=crate::menu::model::display_name(&game.world,id);
-        if search_matches(query,std::slice::from_ref(&name)){
+        if inventory_search(query,&name,game.world.forms,id){
             view.rows.push(SalvageRow {selection:salvage::Selection {item:id,extra,quantity:1},owned:count as u32,name,icon:item.icon.clone(),value:item.value});
         }
     }
@@ -484,7 +492,7 @@ fn salvage_view(filter:&mut Filter,play:&crate::PlayData,rt:&mut crate::script::
         for (id,extra,count) in inv.groups() {
             if count<=0 || !catalog.profiles.contains_key(&id) || !category.accepts(world.forms.sig(id)) {continue;}
             let name=crate::menu::model::display_name(world,id);
-            if !search_matches(&query,std::slice::from_ref(&name)){continue;}
+            if !inventory_search(&query,&name,world.forms,id){continue;}
             view.rows.push(SalvageRow {selection:salvage::Selection {item:id,extra,quantity:1},owned:count as u32,name,
                 icon:world.resolve_item(id).and_then(|item|item.icon.clone()),
                 value:world.resolve_item(id).and_then(|item|item.value)});
@@ -571,12 +579,15 @@ pub(super) fn input(
         None => Vec::new(),
     };
     let Some(open) = menu.0.as_mut() else { return; };
+    let physical_bench=script.as_ref().and_then(|s|s.rt.as_ref()).is_some_and(|rt|
+        counterpart_category(&rt.game.data.recipe_categories,open.category).is_some()
+        && open.station.and_then(|id|sim.world.peek(id)).is_some_and(|state|!state.deleted() && rt.game.data.sig(state.base)==Some(*b"ACTI")));
+    // Campfires and scripted/companion recipe services retain the stock UI.
     let active = options.as_ref().is_some_and(|o| o.workbench)
         && coop.as_ref().is_none_or(|c|!c.on)
-        && tiles.as_ref().is_some_and(|t| !t.recipe) && tiled.as_ref().is_none_or(|t| t.menu.is_none());
-    let salvage_allowed=active && script.as_ref().and_then(|s|s.rt.as_ref()).is_some_and(|rt|
-        counterpart_category(&rt.game.data.recipe_categories,open.category).is_some()
-        && open.station.and_then(|id|sim.world.peek(id)).is_some_and(|state|rt.game.data.sig(state.base)==Some(*b"ACTI")));
+        && tiles.as_ref().is_some_and(|t| !t.recipe) && tiled.as_ref().is_none_or(|t| t.menu.is_none())
+        && physical_bench;
+    let salvage_allowed=active;
     let repair_allowed=salvage_allowed && script.as_ref().and_then(|s|s.rt.as_ref())
         .and_then(|rt|rt.game.data.recipe_categories.get(&open.category))
         .is_some_and(|c|c.name.eq_ignore_ascii_case("Workbench"));
@@ -592,16 +603,21 @@ pub(super) fn input(
                 Err(error)=>filter.catalog_error=Some(error),
             }
         }
-        if !active {
-            open.selected = 0;
-            open.first = 0;
-            open.quantity = None;
-        }
-        open.drawn = None;
+        // A stock prompt must never become an unpinned modern transaction,
+        // nor a modern prompt silently become a stock transaction.
+        open.selected=0;
+        open.first=0;
+        open.filter=0;
+        open.quantity=None;
+        open.pointer_pick=false;
+        filter.consumed=true;
+        open.drawn=None;
     }
-    if !active || open.quantity.is_some() || !crate::console::no_console(console) {
+    let console_clear=crate::console::no_console(console);
+    if !active || open.quantity.is_some() || !console_clear {
         filter.armed=None;
         filter.snapshot.salvage.armed=false;
+        if active && !console_clear {filter.consumed=true;}
         return;
     }
     let before = filter.snapshot.clone();
@@ -673,6 +689,11 @@ pub(super) fn input(
         open.first = 0;
         open.pointer_pick = false;
     }
+    if before.tab!=filter.snapshot.tab || before.query!=filter.snapshot.query || before.editing!=filter.snapshot.editing {
+        // Never apply an index/action from the preceding tab or query to a
+        // new inventory view, even if both buttons were pressed in one frame.
+        salvage_action=None;
+    }
     if before.tab!=filter.snapshot.tab || before.query!=filter.snapshot.query {
         filter.armed=None;
         filter.salvage_notice.clear();
@@ -680,10 +701,19 @@ pub(super) fn input(
         filter.snapshot.salvage=SalvageView {batch,..Default::default()};
         filter.snapshot.repair=RepairView::default();
     }
-    if displayed && salvage_action_count==0 && filter.salvage_tab() && !filter.snapshot.editing {
+    if displayed && before.tab==filter.snapshot.tab && before.query==filter.snapshot.query
+        && salvage_action_count==0 && filter.salvage_tab() && !filter.snapshot.editing {
         if let Some(by)=scroll.as_ref().map(|s|s.delta.y).filter(|y|y.is_finite() && *y!=0.0) {
             let step=if by>0.0 {-1}else{1};
             salvage_action=Some(if filter.snapshot.salvage.armed {ModernButton::SalvageReview(step)}else{ModernButton::SalvagePage(step)});
+            filter.consumed=true;
+        }
+    }
+    if displayed && before.tab==filter.snapshot.tab && before.query==filter.snapshot.query
+        && !filter.snapshot.editing && salvage_action_count==0 && filter.repair_tab() {
+        if let Some(by)=scroll.as_ref().map(|s|s.delta.y).filter(|y|y.is_finite() && *y!=0.0){
+            salvage_action=Some(ModernButton::RepairPage(if by>0.0{-1}else{1}));
+            filter.consumed=true;
         }
     }
     if salvage_action_count>1 {
