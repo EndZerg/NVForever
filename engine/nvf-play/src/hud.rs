@@ -770,7 +770,7 @@ impl Plugin for HudPlugin {
             .add_systems(PostUpdate, (crate::vector_hud::follow_decor, crate::vector_hud::follow_sharp_fills).before(bevy::ui::UiSystems::Layout))
             .add_systems(PostUpdate, crate::vector_hud::follow_sharp_parts.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
             .add_systems(PostUpdate, suppress_stock_vitals.after(crate::vector_hud::follow_sharp_parts).before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
-            .add_systems(PostUpdate, hide_replaced_details.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+            .add_systems(PostUpdate, hide_replaced_details.after(crate::vector_hud::follow_sharp_parts).before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
             .add_systems(PostUpdate, hide_parts.before(crate::tiles::vanilla::hide_hand_built).before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
     }
 }
@@ -1689,8 +1689,7 @@ fn draw(
     }
 }
 
-/// Hide only the HP/AP label and fill rows of the hand-built HUD. The stock
-/// brackets, compass (including all markers), ammo, CND and enemy HUD stay live.
+/// Selectively hide HP/AP only after the replacement texture exists.
 /// Sharp mode moves ticks into a separate sibling holder, so hide that too.
 #[allow(clippy::type_complexity)]
 fn suppress_stock_vitals(
@@ -1726,6 +1725,10 @@ fn suppress_stock_vitals(
     }
 }
 
+fn right_bracket_replaced(ap:bool,stock_ammo:bool,stock_condition:bool,ammo:bool,condition:bool)->bool {
+    ap && (!stock_ammo || ammo) && (!stock_condition || condition)
+}
+
 #[allow(clippy::type_complexity)]
 fn hide_replaced_details(
     view: Res<HudView>,
@@ -1742,10 +1745,8 @@ fn hide_replaced_details(
     for (mut visibility, bracket, condition, ammo) in &mut details {
         let hide = match bracket.map(|corner| corner.0) {
             Some(Bar::Health) => replacement.hp && compass,
-            Some(Bar::ActionPoints) => replacement.ap
-                && (replacement.ammo || replacement.condition)
-                && (view.weapon.ammo.is_none() || replacement.ammo)
-                && (view.weapon.condition.is_none() || replacement.condition),
+            Some(Bar::ActionPoints) => right_bracket_replaced(replacement.ap,view.weapon.ammo.is_some(),
+                view.weapon.condition.is_some(),replacement.ammo,replacement.condition),
             Some(Bar::Enemy) => false,
             None if condition => replacement.condition || view.weapon.condition.is_none(),
             None if ammo => replacement.ammo,
@@ -2687,5 +2688,18 @@ mod tests {
     /// A bar's row node, as `spawn_row` sets it.
     fn at_node(x: f32, y: f32) -> Node {
         at(x, y, METER_WIDTH, TICK.y)
+    }
+}
+
+#[cfg(test)]
+mod unfiltered_handoff_tests {
+    use super::*;
+    #[test]
+    fn unarmed_right_bracket_is_removed_without_hiding_unreplaced_weapon_readouts() {
+        assert!(right_bracket_replaced(true,false,false,false,false));
+        assert!(!right_bracket_replaced(true,true,false,false,false));
+        assert!(!right_bracket_replaced(true,false,true,false,false));
+        assert!(right_bracket_replaced(true,true,true,true,true));
+        assert!(!right_bracket_replaced(false,true,true,true,true));
     }
 }
