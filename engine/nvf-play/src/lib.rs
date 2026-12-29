@@ -266,6 +266,7 @@ pub mod sneak_gauges;
 pub mod sound_cover;
 pub mod sound_grid;
 pub mod ui_colour;
+mod unfiltered_ui;
 pub mod language;
 pub mod ui_sounds;
 pub mod stress;
