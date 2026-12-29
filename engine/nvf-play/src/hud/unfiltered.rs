@@ -329,8 +329,9 @@ pub(super) fn sync_weapon(
     let loaded = (identity, data.is_some() && play.is_some());
     if cache.loaded != Some(loaded) {
         cache.mask = play.as_ref().zip(data.as_ref()).and_then(|(play, data)| {
-            let path = unfiltered_silhouettes::path(play.lo, identity.0, identity.1)?;
-            unfiltered_silhouettes::load(data, &path)
+            unfiltered_silhouettes::path(play.lo, identity.0, identity.1)
+                .and_then(|path| unfiltered_silhouettes::load(data, &path))
+                .or_else(|| unfiltered_silhouettes::model_mask(&play.0, data, identity.0, identity.1))
         });
         cache.loaded = Some(loaded);
         cache.rendered = None;
