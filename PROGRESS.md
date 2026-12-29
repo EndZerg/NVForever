@@ -17,3 +17,10 @@ The portable Default profile was reorganized with 22 native separators, 52 enabl
 ## Acceptance gates
 
 Test the feature build in a separate game home with a disposable singleplayer session. The source branch stays separate from `main` and the experimental UIO branch. The stable MO2 load and source edits do not establish native build or gameplay acceptance. Real screenshots stay local under this repository's game-content policy. No native HUD or Workbench gameplay captures have been obtained for this checkpoint.
+
+## ChatGPT continuation after Codex usage limit — 2026-12-29
+
+- Codex checkpoint `cee28a572e72a3a95fa4e2e092e8ea397077d0b6`: [CI 52486369353](https://github.com/EndZerg/NVForever/actions/runs/52486369353) passed its Linux compile check; focused tests were running and lint pending when observed. No Windows/game validation established.
+- `8a9bbc4ca09d7a2fd000204931890031d1833798`: Universal Salvage inventory-only bulk candidate. Stage all removals before any recovery grants, checked cumulative counts, no recovered attachment may feed another selection in the batch; three regression tests cover repeated rows, protected rows, attachment recovery and overflow. No live World adapter, real material mapping or loaded magazine recovery yet.
+- `f765fbb608766efc3460d9480ad6ffa8a671589c`: Modern Workbench only, combine duplicate positive recipe inputs and outputs consistently before listing, quantity calculation and selection; preserve first occurrence order, reject overflow and missing positive outputs. Two regression tests. This is not a full atomic World crafting transaction. Stock menu path remains unchanged when Modern is disabled.
+- Both new source commits require CI verification; local Rust/game execution unavailable in this session. No merge, no changes to the user's local install, no game assets committed. Next: verify focused CI, safe live inventory adapter and actual profiles; verify recipe conditions and output capacities at execution, then approved Ammo station/skill policy using actual data. Gunsmith remains paused.
