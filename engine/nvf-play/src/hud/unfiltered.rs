@@ -132,7 +132,7 @@ pub(super) fn sync(
                 visibility.set_if_neq(Visibility::Hidden);
                 continue;
             };
-            if let Some(old) = images.get_mut(&image.image) {
+            if let Some(mut old) = images.get_mut(&image.image) {
                 *old = texture;
             } else {
                 image.image = images.add(texture);
@@ -142,7 +142,7 @@ pub(super) fn sync(
         let ready = images.get(&image.image).is_some();
         let replaces = replace_allowed(requested, xml_hud, ready);
         let target = panel_node(geo, replaces);
-        node.bottom = target.bottom;
+        if node.bottom != target.bottom { node.bottom = target.bottom; }
         visibility.set_if_neq(if ready { Visibility::Inherited } else { Visibility::Hidden });
         replacement.hp = replaces && hp.is_some();
         replacement.ap = replaces && ap.is_some();
@@ -346,7 +346,7 @@ pub(super) fn sync_weapon(
                 visibility.set_if_neq(Visibility::Hidden);
                 continue;
             };
-            if let Some(old) = images.get_mut(&image.image) {
+            if let Some(mut old) = images.get_mut(&image.image) {
                 *old = texture;
             } else {
                 image.image = images.add(texture);
