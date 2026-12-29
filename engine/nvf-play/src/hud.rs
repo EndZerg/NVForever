@@ -644,6 +644,9 @@ fn gather(
     now.armor = combat.as_ref().filter(|_| tweaks.as_ref().is_some_and(|t| t.game.armor_condition)).and_then(|c| c.hud_armor(&mut sim));
     if let Some(c) = &combat {
         now.weapon = c.hud_weapon(&sim);
+        if let Some(v) = vitals.as_deref_mut() {
+            v.magazine_capacity = c.unfiltered_magazine_capacity();
+        }
         if let Some(v) = &vats {
             now.weapon.ammo = v.displayed_ammo(now.weapon.ammo);
         }
