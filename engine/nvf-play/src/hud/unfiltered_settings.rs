@@ -56,13 +56,15 @@ pub(super) fn register(app: &mut App) {
                 Slider::choice($steps,
                     |w| fraction(w.resource::<Options>().geometry.$field, $low, $high),
                     |w,v| w.resource_mut::<Options>().geometry.$field = amount(v, $low, $high),
-                    |v| format!("{:.0}%", amount(v, $low, $high)*100.0))));
+                    |v| format!("{:.1}", amount(v, $low, $high)))));
         }
     }
     slider!(depth, "unfiltered-depth-v1", "Perspective depth", "Depth of both corner panels.", 0.0, 0.35, 36);
     slider!(lift, "unfiltered-lift-v1", "Perspective lift", "Inward rise of both corner panels.", 0.0, 0.12, 13);
     slider!(opacity, "unfiltered-opacity-v1", "Panel opacity", "Opacity of the dark background.", 0.0, 1.0, 101);
     slider!(scale, "unfiltered-scale-v1", "Panel size", "Size of both perspective panels.", 0.75, 1.5, 76);
+    slider!(inset, "unfiltered-inset-v1", "Horizontal inset", "Distance from the outside screen edge, in viewport-height units.", 2.0, 10.0, 17);
+    slider!(bottom, "unfiltered-bottom-v1", "Vertical offset", "Distance from the bottom. Preview mode keeps the stock corner clear.", 3.0, 20.0, 35);
 }
 
 #[cfg(test)]
