@@ -242,7 +242,7 @@ fn tint(have: u32, need: u64) -> Color {
 /// Oversized ingredient lists retain stock UI instead of clipping required data.
 pub(super) fn supports_layout(v: &View, look: &RecipeLook) -> bool {
     let amount = v.quantity.map_or(1, |(amount, _)| amount.max(1) as u32);
-    v.ingredients.len() <= 7 && v.ingredients.iter().all(|(_, name, have, need)| {
+    (v.modern.tab != Some(Tab::Ammo) || (v.modern_outputs.len() <= 4 && v.modern_outputs.iter().all(|(_,name,_,_)| look.row.width(name) <= 235.0))) && v.ingredients.len() <= 7 && v.ingredients.iter().all(|(_, name, have, need)| {
         look.row.width(&format!("{name}  {have}/{}", quantity_need(*need, amount))) <= 355.0
     })
 }
@@ -327,6 +327,15 @@ pub(super) fn spawn(
                 if let Some((name, have, need)) = &v.skill {
                     wrapped(m, &look.row, &format!("{name} {have}/{need}"), 883.0, 357.0, 253.0, tint(*have, u64::from(*need)));
                 } else { text(m, &look.row, "None", 883.0, 357.0, MUTED); }
+                if v.modern.tab == Some(Tab::Ammo) {
+                    let heading = if v.modern.ammo_mode == AmmoMode::Breakdown { "Recovered" } else { "Output" };
+                    text(m, &look.row, heading, 883.0, 407.0, INK);
+                    for (i,(_,name,have,made)) in v.modern_outputs.iter().enumerate() {
+                        let top = 444.0+i as f32*48.0;
+                        text(m,&look.row,name,883.0,top,INK);
+                        text(m,&look.row,&format!("+{} | owned {have}",quantity_need(*made,amount)),883.0,top+22.0,GOOD);
+                    }
+                }
                 if let Some((amount, most)) = v.quantity {
                     text(m, &look.row, &format!("Quantity {amount}/{most}"), 508.0, 665.0, INK);
                 } else {
