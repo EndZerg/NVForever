@@ -1,0 +1,37 @@
+name: Unfiltered native HUD checks
+on:
+  push:
+    branches: [feature/unfiltered-native-hud-ui]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: unfiltered-native-hud-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-hud:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Linux system libraries for Bevy
+        run: bash .github/scripts/linux-libs.sh
+      - name: Record revision
+        run: |
+          git rev-parse HEAD
+          rustc --version
+      - name: Native play compile check
+        working-directory: engine
+        run: cargo check --release --locked -p nvf-play
+      - name: Focused native HUD and UI tests
+        working-directory: engine
+        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support -- unfiltered
+      - name: Native play lint
+        working-directory: engine
+        run: cargo clippy --release --locked -p nvf-play --all-targets -- -D warnings
