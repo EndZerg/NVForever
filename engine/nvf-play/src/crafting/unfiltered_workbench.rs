@@ -308,6 +308,12 @@ fn panel(x: f32, y: f32, w: f32, h: f32) -> Node {
     Node { border: UiRect::all(crate::interface::u(1.0)), ..at(x, y, w, h) }
 }
 fn quantity_need(need: u32, amount: u32) -> u64 { u64::from(need) * u64::from(amount) }
+fn output_line(v:&View,id:FormId,have:u32,made:u32,amount:u32)->String {
+    let used=v.ingredients.iter().find(|r|r.0==id).map_or(0,|r|quantity_need(r.3,amount));
+    let produced=quantity_need(made,amount);
+    let after=u64::from(have).saturating_sub(used).saturating_add(produced);
+    format!("{have} +{produced} -> {after}")
+}
 fn tint(have: u32, need: u64) -> Color {
     if u64::from(have) >= need { GOOD } else { BAD }
 }
@@ -316,7 +322,8 @@ fn tint(have: u32, need: u64) -> Color {
 /// Oversized ingredient lists retain stock UI instead of clipping required data.
 pub(super) fn supports_layout(v: &View, look: &RecipeLook) -> bool {
     let amount = v.quantity.map_or(1, |(amount, _)| amount.max(1) as u32);
-    (v.modern.tab != Some(Tab::Ammo) || (v.modern_outputs.len() <= 4 && v.modern_outputs.iter().all(|(_,name,_,_)| look.row.width(name) <= 235.0))) && v.ingredients.len() <= 7 && v.ingredients.iter().all(|(_, name, have, need)| {
+    (v.modern.tab != Some(Tab::Ammo) || (v.modern_outputs.len() <= 4 && v.modern_outputs.iter().all(|(id,name,have,made)| look.row.width(name) <= 235.0
+        && look.row.width(&output_line(v,*id,*have,*made,amount))<=235.0))) && v.ingredients.len() <= 7 && v.ingredients.iter().all(|(_, name, have, need)| {
         look.row.width(&format!("{name}  {have}/{}", quantity_need(*need, amount))) <= 355.0
     })
 }
@@ -404,10 +411,10 @@ pub(super) fn spawn(
                 if v.modern.tab == Some(Tab::Ammo) {
                     let heading = if v.modern.ammo_mode == AmmoMode::Breakdown { "Recovered" } else { "Output" };
                     text(m, &look.row, heading, 883.0, 407.0, INK);
-                    for (i,(_,name,have,made)) in v.modern_outputs.iter().enumerate() {
+                    for (i,(id,name,have,made)) in v.modern_outputs.iter().enumerate() {
                         let top = 444.0+i as f32*48.0;
                         text(m,&look.row,name,883.0,top,INK);
-                        text(m,&look.row,&format!("+{} | owned {have}",quantity_need(*made,amount)),883.0,top+22.0,GOOD);
+                        text(m,&look.row,&output_line(v,*id,*have,*made,amount),883.0,top+22.0,GOOD);
                     }
                 }
                 if let Some((amount, most)) = v.quantity {
