@@ -217,8 +217,10 @@ fn bearing(heading: f32, index: i32) -> (f32, &'static str) {
     (offset, name)
 }
 
+fn compass_degrees() -> f32 { crate::compass::COMPASS_VISIBLE * 360.0 / super::STRIP.x }
+
 fn tick_position(offset: f32) -> (f32, f32) {
-    let x = offset / 90.0;
+    let x = offset / compass_degrees();
     (50.0 + 48.0 * x, 20.0 + 35.0 * x * x)
 }
 
@@ -276,12 +278,14 @@ pub(super) fn sync_secondary(
         for (tick, mut node) in &mut ticks {
             let (offset, _) = bearing(view.heading, tick.0);
             let (x, y) = tick_position(offset);
+            node.display = if offset.abs() <= compass_degrees() { Display::Flex } else { Display::None };
             node.left = Val::Percent(x);
             node.top = Val::Percent(y);
         }
         for (label, mut node, mut text, mut font) in &mut labels {
             let (offset, name) = bearing(view.heading, label.0);
             let (x, y) = tick_position(offset);
+            node.display = if offset.abs() <= compass_degrees() { Display::Flex } else { Display::None };
             node.left = Val::Percent(x - 4.0);
             node.top = Val::Percent(y + 17.0);
             if **text != name { **text = name.to_owned(); }
