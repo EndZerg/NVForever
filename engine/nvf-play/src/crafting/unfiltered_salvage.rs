@@ -28,7 +28,7 @@ impl Material {
 #[serde(deny_unknown_fields)]
 pub struct StableRecord { pub plugin: String, pub local: u32 }
 impl StableRecord {
-    fn resolve(&self, lo: &fnv_esm::LoadOrder<'_>) -> Option<(FormId,[u8;4])> {
+    pub(super) fn resolve(&self, lo: &fnv_esm::LoadOrder<'_>) -> Option<(FormId,[u8;4])> {
         if self.local == 0 || self.local > 0x00ff_ffff { return None; }
         let mut matches = lo.plugins.iter().enumerate().filter(|(_,p)| p.name.eq_ignore_ascii_case(&self.plugin));
         let (index,_) = matches.next()?;
