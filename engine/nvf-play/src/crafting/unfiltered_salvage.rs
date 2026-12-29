@@ -1,6 +1,5 @@
-//! Universal Salvage: inventory-only transactional candidate. No World mutation.
-//! A caller must supply verified winning-record mappings and fresh quest/hotkey
-//! protection checks; until a World transaction adapter exists this is not live crafting.
+//! Universal Salvage: exact inventory candidates and restricted native commit.
+//! Unsupported record/instance state fails closed; no fabricated content mappings.
 use fnv_sim::{FormId, inventory::{Extra, Inventory, Pick}};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -109,7 +108,7 @@ pub struct Profile {
     pub unique: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Selection {
     pub item: FormId,
     pub extra: Extra,
@@ -129,6 +128,7 @@ pub struct Protection {
 pub enum Error {
     MissingProfile, InvalidQuantity, Protected, Confirmation, AmbiguousInstance,
     LoadedMagazine, InvalidMapping, UnsupportedAttachment, NoYield, Overflow, StaleInventory, MissingInventory, MissingCatalog,
+    ScriptedOrOverridden, RecipeCycle,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -268,7 +268,7 @@ fn remove_and_recover(
 /// resolved against this PlayData's current load order. No direct mutation,
 /// no caller-supplied quest or favorite flags, and no fabricated durability.
 /// All hotkeyed copies of a form are protected conservatively.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayerPreview {
     pub recovery: Recovery,
     pub requires_unique_confirmation: bool,
@@ -297,10 +297,10 @@ fn eligible_source(world: &fnv_sim::World<'_>, id: FormId) -> bool {
         && matches!(item.kind,ItemKind::Weapon|ItemKind::Armor|ItemKind::Misc|ItemKind::ItemMod)
 }
 
-pub fn preview_player(
+fn player_candidate(
     play: &crate::PlayData, world: &fnv_sim::World<'_>, hotkeys: &crate::hotkeys::Hotkeys,
     catalog: &ResolvedCatalog, selections: &[Selection], repair: f32,
-) -> Result<PlayerPreview,Error> {
+) -> Result<(Candidate,bool),Error> {
     let inv = world.inspect_inventory(FormId::PLAYER_REF).map_err(|_| Error::MissingInventory)?;
     let mut entries = Vec::new();
     let mut unique = false;
@@ -342,7 +342,53 @@ pub fn preview_player(
             return Err(Error::InvalidMapping);
         }
     }
+    Ok((plan,unique))
+}
+
+pub fn preview_player(
+    play: &crate::PlayData, world: &fnv_sim::World<'_>, hotkeys: &crate::hotkeys::Hotkeys,
+    catalog: &ResolvedCatalog, selections: &[Selection], repair: f32,
+) -> Result<PlayerPreview,Error> {
+    let (plan,unique)=player_candidate(play,world,hotkeys,catalog,selections,repair)?;
     Ok(PlayerPreview { recovery:plan.recovery().clone(),requires_unique_confirmation:unique })
+}
+
+/// Rebuild and compare the complete recovery against the displayed preview.
+/// Restrict the first live slice to unambiguously supported, unscripted
+/// records; reject anything produced by a recipe until the whole cycle
+/// (including multi-output recipes) has been audited. Existing engine inventory
+/// observer sees OnAdd; no artificial drop or equipment event is generated.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn commit_player(
+    play:&crate::PlayData, game:&mut fnv_game::Game<'_>,
+    hotkeys:&crate::hotkeys::Hotkeys,catalog:&ResolvedCatalog,selections:&[Selection],
+    repair:f32,expected:&PlayerPreview,unique_confirmed:bool,
+)->Result<Recovery,Error> {
+    let (plan,unique)=player_candidate(play,&game.world,hotkeys,catalog,selections,repair)?;
+    if unique && !unique_confirmed {return Err(Error::Confirmation);}
+    if expected.requires_unique_confirmation!=unique || &expected.recovery!=plan.recovery() {
+        return Err(Error::StaleInventory);
+    }
+    let affected=selections.iter().map(|s|s.item)
+        .chain(plan.recovery().materials.keys().copied())
+        .chain(plan.recovery().attachments.keys().copied());
+    for id in affected {
+        if game.data.script_of_base(id).is_some() || game.world.forms.get(id).is_none_or(|b|b.script.is_some())
+            || game.world.item_override(id).is_some() || game.world.equip_lock(FormId::PLAYER_REF,id).is_some() {
+            return Err(Error::ScriptedOrOverridden);
+        }
+    }
+    // Static and overlay recipes from every known category; an uncategorized
+    // runtime recipe is still a remaining economy audit gate.
+    if game.data.recipes.values().any(|r| r.outputs.iter().any(|(id,n)|*n>0 && selections.iter().any(|s|s.item==*id)))
+        || game.data.recipe_categories.keys().any(|&category| game.data.recipes_in_category(category).iter()
+            .any(|r|r.outputs.iter().any(|(id,n)|*n>0 && selections.iter().any(|s|s.item==*id)))) {
+        return Err(Error::RecipeCycle);
+    }
+    let inventory=game.world.inventory_mut(FormId::PLAYER_REF).map_err(|_|Error::MissingInventory)?;
+    let result=plan.apply_to(inventory)?;
+    game.world.prune_equip_locks(FormId::PLAYER_REF);
+    Ok(result)
 }
 
 /// Reject a direct craft -> dismantle loop unless recovery is a strict subset
