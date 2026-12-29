@@ -32,6 +32,7 @@ impl Reading {
 pub(super) struct Vitals {
     pub(super) hp: Option<Reading>,
     pub(super) ap: Option<Reading>,
+    pub(super) magazine_capacity: Option<u32>,
 }
 
 #[derive(Component)]
@@ -176,7 +177,7 @@ mod tests {
     }
     #[test]
     fn stock_hide_groups_apply_to_individual_rows() {
-        let vitals = Vitals { hp: Reading::new(50.0, 100.0), ap: Reading::new(20.0, 50.0) };
+        let vitals = Vitals { hp: Reading::new(50.0, 100.0), ap: Reading::new(20.0, 50.0), ..default() };
         let hidden = HudHidden { on: true, compass: true, ..default() };
         assert!(Meter::Hp.reading(&vitals, &hidden).is_none());
         assert!(Meter::Ap.reading(&vitals, &hidden).is_some());
@@ -185,5 +186,161 @@ mod tests {
     #[test]
     fn the_panel_has_a_non_identity_transform() {
         assert_ne!(inward(), UiTransform::IDENTITY);
+    }
+}
+
+#[derive(Component)]
+struct CompassPanel;
+#[derive(Component)]
+struct BearingTick(i32);
+#[derive(Component)]
+struct BearingLabel(i32);
+#[derive(Component)]
+struct AmmoPanel;
+#[derive(Component)]
+struct AmmoReadout;
+
+fn enabled_flag(name: &str) -> bool {
+    std::env::var(name).as_deref() == Ok("1")
+}
+
+// A 15-degree grid centered on the current view, not on the player's body.
+fn bearing(heading: f32, index: i32) -> (f32, &'static str) {
+    let heading = heading.rem_euclid(360.0);
+    let center = (heading / 15.0).round() as i32;
+    let absolute = (center + index) * 15;
+    let offset = absolute as f32 - heading;
+    let name = match absolute.rem_euclid(360) {
+        0 => "N", 45 => "NE", 90 => "E", 135 => "SE",
+        180 => "S", 225 => "SW", 270 => "W", 315 => "NW", _ => "",
+    };
+    (offset, name)
+}
+
+fn tick_position(offset: f32) -> (f32, f32) {
+    let x = offset / 90.0;
+    (50.0 + 48.0 * x, 20.0 + 35.0 * x * x)
+}
+
+fn ammo_string(view: &HudView, vitals: &Vitals) -> Option<String> {
+    let (loaded, reserve) = view.weapon.ammo?;
+    let capacity = vitals.magazine_capacity?;
+    Some(format!("{loaded}/{capacity} | {reserve}"))
+}
+
+fn spawn_compass(commands: &mut Commands, font: Handle<bevy::text::Font>) {
+    commands.spawn((CompassPanel, Node { position_type: PositionType::Absolute,
+        left: Val::Percent(35.0), width: Val::Percent(30.0), top: Val::Vh(3.0),
+        height: Val::Vh(5.0), ..default() }, Pickable::IGNORE, Visibility::Hidden))
+        .with_children(|panel| {
+            for i in -5..=5 {
+                panel.spawn((BearingTick(i), rect(50.0, 20.0, 0.35, 14.0),
+                    BackgroundColor(INK), Pickable::IGNORE));
+                panel.spawn((BearingLabel(i), Text::new(""), TextFont { font: font.clone(),
+                    font_size: 14.0, ..default() }, TextColor(INK),
+                    TextLayout::new(Justify::Center, LineBreak::NoWrap),
+                    rect(46.0, 40.0, 8.0, 50.0), Pickable::IGNORE));
+            }
+            panel.spawn((rect(49.8, 0.0, 0.4, 17.0), BackgroundColor(INK), Pickable::IGNORE));
+        });
+}
+
+fn spawn_ammo(commands: &mut Commands, font: Handle<bevy::text::Font>) {
+    commands.spawn((AmmoPanel, Node { position_type: PositionType::Absolute,
+        right: Val::Vh(4.5), bottom: Val::Vh(16.0), width: Val::Vh(23.0),
+        height: Val::Vh(5.0), ..default() },
+        UiTransform { rotation: Rot2::radians(8.0_f32.to_radians()), ..default() },
+        BackgroundColor(PANEL), Visibility::Hidden, Pickable::IGNORE))
+        .with_children(|panel| {
+            panel.spawn((AmmoReadout, Text::new(""), TextFont { font, font_size: 18.0, ..default() },
+                TextColor(INK), TextLayout::new(Justify::Center, LineBreak::NoWrap),
+                rect(4.0, 20.0, 92.0, 60.0), Pickable::IGNORE));
+        });
+}
+
+// Each additional stage has a separate, default-off preview switch. Keep all original
+// compass markers and ammo widgets until their selective replacement is tested.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn sync_secondary(
+    mut commands: Commands,
+    view: Res<HudView>,
+    hidden: Res<HudHidden>,
+    vitals: Res<Vitals>,
+    mut fonts: Option<ResMut<Assets<bevy::text::Font>>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut flags: Local<Option<(bool, bool)>>,
+    mut compass: Query<&mut Visibility, (With<CompassPanel>, Without<AmmoPanel>)>,
+    mut ammo: Query<&mut Visibility, (With<AmmoPanel>, Without<CompassPanel>)>,
+    mut ticks: Query<(&BearingTick, &mut Node), Without<BearingLabel>>,
+    mut labels: Query<(&BearingLabel, &mut Node, &mut Text, &mut TextFont), (Without<BearingTick>, Without<AmmoReadout>)>,
+    mut rounds: Query<(&mut Text, &mut TextFont), (With<AmmoReadout>, Without<BearingLabel>)>,
+) {
+    let (compass_on, ammo_on) = *flags.get_or_insert_with(|| (
+        enabled_flag("NVF_UNFILTERED_COMPASS_PREVIEW"),
+        enabled_flag("NVF_UNFILTERED_AMMO_PREVIEW"),
+    ));
+    let size = windows.single().map_or(16.0, |w| hud_font_size(w.height()));
+    let heading_valid = view.heading.is_finite();
+    let compass_shown = compass_on && view.shown && heading_valid && (!hidden.on || !hidden.compass);
+    if compass_shown && compass.is_empty() {
+        if let Some(fonts) = fonts.as_deref_mut() {
+            spawn_compass(&mut commands, crate::vector_font::ensure_font(fonts));
+        }
+    }
+    for mut visibility in &mut compass {
+        visibility.set_if_neq(if compass_shown { Visibility::Inherited } else { Visibility::Hidden });
+    }
+    if compass_shown {
+        for (tick, mut node) in &mut ticks {
+            let (offset, _) = bearing(view.heading, tick.0);
+            let (x, y) = tick_position(offset);
+            node.left = Val::Percent(x);
+            node.top = Val::Percent(y);
+        }
+        for (label, mut node, mut text, mut font) in &mut labels {
+            let (offset, name) = bearing(view.heading, label.0);
+            let (x, y) = tick_position(offset);
+            node.left = Val::Percent(x - 4.0);
+            node.top = Val::Percent(y + 17.0);
+            if **text != name { **text = name.to_owned(); }
+            font.font_size = size * 0.875;
+        }
+    }
+
+    let reading = ammo_string(&view, &vitals);
+    let ammo_shown = ammo_on && view.shown && reading.is_some() && (!hidden.on || !hidden.ammo);
+    if ammo_shown && ammo.is_empty() {
+        if let Some(fonts) = fonts.as_deref_mut() {
+            spawn_ammo(&mut commands, crate::vector_font::ensure_font(fonts));
+        }
+    }
+    for mut visibility in &mut ammo {
+        visibility.set_if_neq(if ammo_shown { Visibility::Inherited } else { Visibility::Hidden });
+    }
+    for (mut text, mut font) in &mut rounds {
+        let value = reading.as_deref().unwrap_or("");
+        if **text != value { **text = value.to_owned(); }
+        font.font_size = size * 1.125;
+    }
+}
+
+#[cfg(test)]
+mod secondary_tests {
+    use super::*;
+    #[test]
+    fn compass_wraps_north_and_uses_a_symmetric_arc() {
+        assert_eq!(bearing(359.0, 0), (1.0, "N"));
+        assert_eq!(bearing(1.0, 0), (-1.0, "N"));
+        assert_eq!(bearing(90.0, 0), (0.0, "E"));
+        assert_eq!(tick_position(-60.0).1, tick_position(60.0).1);
+    }
+    #[test]
+    fn ammo_uses_existing_reserve_and_actual_capacity() {
+        let mut view = HudView::default();
+        view.weapon.ammo = Some((15, 90));
+        let mut vitals = Vitals { magazine_capacity: Some(15), ..default() };
+        assert_eq!(ammo_string(&view, &vitals).as_deref(), Some("15/15 | 90"));
+        vitals.magazine_capacity = None;
+        assert!(ammo_string(&view, &vitals).is_none());
     }
 }
