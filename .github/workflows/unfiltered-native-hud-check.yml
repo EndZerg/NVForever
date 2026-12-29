@@ -7,7 +7,8 @@ permissions:
   contents: read
 concurrency:
   group: unfiltered-native-hud-${{ github.ref }}
-  cancel-in-progress: true
+  # Let a running compile finish; intermediate queued commits may be superseded.
+  cancel-in-progress: false
 jobs:
   native-hud:
     runs-on: ubuntu-latest
