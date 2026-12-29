@@ -67,6 +67,19 @@ pub(super) fn model_mask(play: &crate::PlayData, data: &GameData, id: FormId, mo
     })).ok().flatten()
 }
 
+/// Shared unwarped picture for the crafting UI, from the exact same local
+/// weapon assets as the HUD. White alpha is tinted by the caller's UI.
+pub(crate) fn workbench_picture(play:&crate::PlayData,data:&GameData,id:FormId,mods:u8)->Option<bevy::prelude::Image> {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d,TextureDimension,TextureFormat};
+    let mask=path(play.lo,id,mods).and_then(|p|load(data,&p))
+        .or_else(||model_mask(play,data,id,mods))?;
+    if mask.width==0 || mask.height==0 || mask.width.checked_mul(mask.height)!=Some(mask.alpha.len()){return None;}
+    let rgba:Vec<u8>=mask.alpha.into_iter().flat_map(|a|[255,255,255,a]).collect();
+    Some(bevy::prelude::Image::new(Extent3d{width:mask.width as u32,height:mask.height as u32,depth_or_array_layers:1},
+        TextureDimension::D2,rgba,TextureFormat::Rgba8UnormSrgb,RenderAssetUsages::default()))
+}
+
 fn transform_point(t: fnv_nif::scene::Transform, p: [f32;3]) -> [f32;3] {
     std::array::from_fn(|i| t.translation[i] + t.scale*(0..3).map(|j| t.rotation[i*3+j]*p[j]).sum::<f32>())
 }
