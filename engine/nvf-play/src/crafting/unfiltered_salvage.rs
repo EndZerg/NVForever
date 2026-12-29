@@ -66,6 +66,15 @@ impl ResolvedCatalog {
 impl Catalog {
     pub fn from_json(text: &str) -> Result<Self,serde_json::Error> { serde_json::from_str(text) }
 
+    /// The local/MO2 VFS supplies the authored catalog. Keep game-derived
+    /// IDs and assets in the user's installation, not the source repository.
+    pub fn load_local(play:&crate::PlayData,assets:&nvf_assets::GameData)->Result<ResolvedCatalog,Error> {
+        let bytes=assets.read_at_most("unfiltered\\salvage-catalog.json",4*1024*1024,4*1024*1024)
+            .ok_or(Error::MissingCatalog)?.map_err(|_|Error::InvalidMapping)?;
+        let catalog:Self=serde_json::from_slice(&bytes).map_err(|_|Error::InvalidMapping)?;
+        catalog.resolve(play.lo)
+    }
+
     /// Resolve only explicit authored profiles against actual winning loaded records.
     /// No default yields or invented plugin IDs. Currency/extras/quest/hotkey policy
     /// is still checked by the future live adapter, not inferred from record type.
@@ -119,7 +128,7 @@ pub struct Protection {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     MissingProfile, InvalidQuantity, Protected, Confirmation, AmbiguousInstance,
-    LoadedMagazine, InvalidMapping, UnsupportedAttachment, NoYield, Overflow, StaleInventory, MissingInventory,
+    LoadedMagazine, InvalidMapping, UnsupportedAttachment, NoYield, Overflow, StaleInventory, MissingInventory, MissingCatalog,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
