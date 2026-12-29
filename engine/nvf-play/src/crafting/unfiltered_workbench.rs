@@ -343,6 +343,7 @@ fn repair_view(previous:&RepairView,query:&str,game:&mut fnv_game::Game<'_>,hotk
     }
     let skill=fnv_game::functions::actor_value_capped(game,FormId::PLAYER_REF,fnv_game::actor_values::REPAIR) as f32;
     let mut view=RepairView {skill,..Default::default()};
+    if game.tweaks.repair_at_workbench && !game.at_workbench(){view.message="Workbench requirement not met".into();return view;}
     let Ok(inv)=game.world.inspect_inventory(FormId::PLAYER_REF) else {view.message="Inventory unavailable".into();return view;};
     let groups:Vec<_>=inv.groups().collect();
     for &(id,extra,count) in &groups {
@@ -398,6 +399,7 @@ fn repair_view(previous:&RepairView,query:&str,game:&mut fnv_game::Game<'_>,hotk
                 game.count_stat(fnv_game::misc_stats::ITEMS_REPAIRED,1.0);
                 let xp=game.tweaks.repair_xp;
                 if xp>0.0 {fnv_game::experience::award(game,fnv_game::experience::Source::Repair,xp);}
+                if let Some(part)=view.donor.as_ref(){native::dispatch_repair_commit_click(game,target.item,part.item);}
                 view.message="Repaired; select updated item".into();
                 view.target=None;view.offer=None;view.donor=None;view.result=None;
                 view.rows.clear();
