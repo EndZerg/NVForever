@@ -816,7 +816,7 @@ pub(super) fn spawn(
             m.spawn((Button, ModernButton::Clear, panel(427.0, 124.0, 44.0, 43.0), BorderColor::all(TRACK)))
                 .with_children(|b| text(b, &look.row, "X", 12.0, 4.0, INK));
             if v.modern.tab==Some(Tab::Repair) {
-                spawn_repair(m,look,&v.modern.repair,picture);
+                spawn_repair(m,look,&v.modern.repair,picture,data,images,bc);
                 m.spawn((Button,RecipeButton::Exit,panel(24.0,665.0,150.0,44.0),BorderColor::all(TRACK)))
                     .with_children(|b|text(b,&look.row,"Exit",32.0,5.0,INK));
                 return;
@@ -925,7 +925,7 @@ fn salvage_button(root:&mut ChildSpawnerCommands,look:&RecipeLook,action:ModernB
         .with_children(|p|text(p,&look.row,label,7.0,4.0,INK));
 }
 
-fn spawn_repair(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&RepairView,picture:Option<&(Handle<Image>,f32)>) {
+fn spawn_repair(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&RepairView,picture:Option<&(Handle<Image>,f32)>,data:Option<&GameData>,images:&mut Assets<Image>,bc:bool) {
     salvage_button(root,look,ModernButton::RepairPage(-1),(24.0,177.0,44.0),"<");
     salvage_button(root,look,ModernButton::RepairPage(1),(427.0,177.0,44.0),">");
     text(root,&look.row,&format!("Repair items {}/{}",v.page+1,v.rows.len().div_ceil(SALVAGE_PAGE).max(1)),80.0,182.0,INK);
@@ -939,7 +939,14 @@ fn spawn_repair(root:&mut ChildSpawnerCommands,look:&RecipeLook,v:&RepairView,pi
     }
     if let Some(offer)=v.offer.as_ref(){
         wrapped(root,&look.title,&offer.name,508.0,126.0,620.0,INK);
-        draw_picture(root,picture,(780.0,170.0,340.0,110.0));
+        if !draw_picture(root,picture,(780.0,170.0,340.0,110.0)) {
+            if let Some(icon)=offer.icon.as_deref() {
+                let path=format!("textures\\{}",icon.trim_start_matches("textures\\").trim_start_matches("Textures\\"));
+                if let Some((img,_))=data.and_then(|d|crate::interface::texture(&path,d,images,bc)){
+                    root.spawn((at(935.0,170.0,110.0,110.0),ImageNode {color:INK,..ImageNode::new(img)}));
+                }
+            }
+        }
         text(root,&look.row,&format!("Repair {:.0}/{}",v.skill,v.need),508.0,180.0,if v.skill>=v.need as f32{GOOD}else{BAD});
         let condition=v.result.map_or_else(||format!("CND {:.0}%",offer.condition*100.0),
             |to|format!("CND {:.0}% -> {:.0}%",offer.condition*100.0,to*100.0));
