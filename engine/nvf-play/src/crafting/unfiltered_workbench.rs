@@ -114,11 +114,15 @@ pub(super) fn input(
     tiles: Option<Res<crate::tiles::vanilla::TileMenus>>,
     tiled: Option<Res<crate::tiles::recipe_menu::RecipeTiles>>,
     console: Option<Res<crate::console::Console>>,
-    mut events: MessageReader<KeyboardInput>,
+    keyboard: Option<Res<Messages<KeyboardInput>>>,
+    mut cursor: Local<bevy::ecs::message::MessageCursor<KeyboardInput>>,
     buttons: Query<(&PointerState, &ModernButton), Changed<PointerState>>,
     mut enabled: Local<Option<bool>>,
 ) {
-    let events: Vec<_> = events.read().collect();
+    let events: Vec<_> = match keyboard.as_deref() {
+        Some(messages) => cursor.read(messages).collect(),
+        None => Vec::new(),
+    };
     let Some(open) = menu.0.as_mut() else { return; };
     let active = *enabled.get_or_insert_with(|| std::env::var("NVF_UNFILTERED_WORKBENCH_PREVIEW").as_deref() == Ok("1"))
         && tiles.as_ref().is_some_and(|t| !t.recipe) && tiled.as_ref().is_none_or(|t| t.menu.is_none());
@@ -136,6 +140,7 @@ pub(super) fn input(
     }
     if !active || open.quantity.is_some() || !crate::console::no_console(console) { return; }
     let before = filter.snapshot.clone();
+    let before_filter = open.filter;
     for (state, button) in &buttons {
         if *state != PointerState::Pressed { continue; }
         filter.consumed = true;
@@ -176,13 +181,13 @@ pub(super) fn input(
             }
         }
     }
-    if before.query != filter.snapshot.query || before.tab != filter.snapshot.tab {
+    if before.query != filter.snapshot.query || before.tab != filter.snapshot.tab || before_filter != open.filter {
         filter.rebuild(sim.forms);
         open.selected = 0;
         open.first = 0;
         open.pointer_pick = false;
     }
-    if before != filter.snapshot { open.drawn = None; }
+    if before != filter.snapshot || before_filter != open.filter { open.drawn = None; }
 }
 
 const GOOD: Color = Color::srgb(0.47, 0.72, 0.45);
@@ -290,7 +295,7 @@ pub(super) fn spawn(
                 if let Some((amount, most)) = v.quantity {
                     text(m, &look.row, &format!("Quantity {amount}/{most}"), 508.0, 665.0, INK);
                 } else {
-                    text(m, &look.row, "Quantity: select Craft", 508.0, 665.0, INK);
+                    text(m, &look.row, &format!("Max craft: {}", v.modern_max), 508.0, 665.0, INK);
                 }
                 let mut action = m.spawn((panel(910.0, 654.0, 222.0, 55.0), BorderColor::all(if row.ready { INK } else { TRACK }),
                     BackgroundColor(if row.ready { TRACK } else { Color::NONE })));
