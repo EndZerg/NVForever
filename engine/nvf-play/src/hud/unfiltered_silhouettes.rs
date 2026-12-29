@@ -27,7 +27,7 @@ fn asset_path(origin: &str, local: u32, winner: &str, mods: u8) -> String {
 pub(super) fn path(lo: &fnv_esm::LoadOrder<'_>, id: FormId, mods: u8) -> Option<String> {
     let origin = lo.plugins.get((id.0 >> 24) as usize)?;
     let (winner, record) = lo.winner(id.0)?;
-    if &record.header.sig != b"WEAP" { return None; }
+    if &record.header.sig != b"WEAP" || record.header.flags & fnv_esm::raw::record_flags::DELETED != 0 { return None; }
     Some(asset_path(&origin.name, id.0, &winner.name, mods))
 }
 
@@ -48,7 +48,8 @@ fn decode(bytes: &[u8]) -> Option<Silhouette> {
 }
 
 pub(super) fn load(data: &GameData, path: &str) -> Option<Silhouette> {
-    decode(&data.read(path)?)
+    let bytes=data.read_at_most(path,5*1024*1024,5*1024*1024)?.ok()?;
+    decode(&bytes)
 }
 
 // Generate a static side projection from local game geometry when a curated
@@ -114,12 +115,14 @@ fn project_nif(bytes: &[u8], schema: &fnv_nif::Schema, weapon: bool) -> Option<S
     let objects = scene_objects(&file,&decoded);
     let by_block: std::collections::BTreeMap<_,_> = objects.iter().map(|o| (o.block,o)).collect();
     let mut triangles = Vec::new();
+    let mut position_budget=400_000usize;
     for shape in objects.iter().filter(|o| !o.is_node) {
         let mut chain = Vec::new();
+        let mut visited=std::collections::BTreeSet::new();
         let mut node = Some(shape.block);
         let mut hidden = false;
         while let Some(block) = node {
-            if chain.len() > 64 { return None; }
+            if chain.len() >= 64 || !visited.insert(block) { return None; }
             let o = by_block.get(&block)?;
             let raw = decoded.blocks.get(block)?.as_ref().ok()?;
             let beam = weapon && o.name.as_deref().is_some_and(|name| name.eq_ignore_ascii_case("##LaserSightBeam"));
@@ -134,6 +137,7 @@ fn project_nif(bytes: &[u8], schema: &fnv_nif::Schema, weapon: bool) -> Option<S
         if raw.block_ref("skin_instance").is_some_and(|r| r >= 0) { return None; }
         let mesh = mesh_data(decoded.get(raw.block_ref("data")?)?);
         if mesh.positions.len() > 200_000 || triangles.len().checked_add(mesh.triangles.len())? > 60_000 { return None; }
+        position_budget=position_budget.checked_sub(mesh.positions.len())?;
         let positions: Vec<_> = mesh.positions.into_iter().map(|p| chain.iter().fold(p, |p,&t| transform_point(t,p))).collect();
         for [a,b,c] in mesh.triangles {
             let t = [*positions.get(a as usize)?,*positions.get(b as usize)?,*positions.get(c as usize)?];
@@ -147,6 +151,7 @@ fn project_nif(bytes: &[u8], schema: &fnv_nif::Schema, weapon: bool) -> Option<S
 fn rasterize(triangles: &[[[f32;3];3]], weapon: bool) -> Option<Silhouette> {
     const W: usize = 320;
     const H: usize = 128;
+    if triangles.is_empty() || triangles.iter().flatten().flatten().any(|v|!v.is_finite() || v.abs()>1e6){return None;}
     let mut min = [f32::INFINITY;3];
     let mut max = [f32::NEG_INFINITY;3];
     for p in triangles.iter().flatten() {
@@ -176,7 +181,8 @@ fn rasterize(triangles: &[[[f32;3];3]], weapon: bool) -> Option<Silhouette> {
     for &tri in triangles {
         let [a,b,c] = tri.map(project);
         let area = edge(a,b,c);
-        if area.abs() < 1e-5 { continue; }
+        if !area.is_finite() || area.abs() < 1e-5 { continue; }
+        let sign=area.signum();
         let x0 = a[0].min(b[0]).min(c[0]).floor().max(0.0) as usize;
         let x1 = a[0].max(b[0]).max(c[0]).ceil().min((W-1) as f32) as usize;
         let y0 = a[1].min(b[1]).min(c[1]).floor().max(0.0) as usize;
@@ -186,7 +192,6 @@ fn rasterize(triangles: &[[[f32;3];3]], weapon: bool) -> Option<Silhouette> {
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let p = [x as f32+0.5,y as f32+0.5];
-                let sign = area.signum();
                 if edge(a,b,p)*sign >= 0.0 && edge(b,c,p)*sign >= 0.0 && edge(c,a,p)*sign >= 0.0 {
                     alpha[y*W+x] = 255;
                 }
@@ -218,6 +223,14 @@ mod tests {
         assert!(occupied_rows(side) > occupied_rows(top));
     }
 
+    #[test]
+    fn invalid_and_degenerate_geometry_is_not_reported_as_exact_art() {
+        let triangle=[[[0.0,0.0,0.0],[1.0,0.0,0.0],[0.0,0.0,1.0]]];
+        assert!(rasterize(&triangle,true).is_some());
+        assert!(rasterize(&[[[f32::NAN,0.0,0.0],triangle[0][1],triangle[0][2]]],true).is_none());
+        assert!(rasterize(&[[[0.0;3];3]],true).is_none());
+        assert!(rasterize(&[[[1e9,0.0,0.0],triangle[0][1],triangle[0][2]]],true).is_none());
+    }
     #[test]
     fn stable_paths_include_plugin_and_mod_identity() {
         assert_eq!(asset_path("FalloutNV.esm", 0x01001234, "Patch.esp", 3),
