@@ -242,6 +242,7 @@ fn spawn_compass(commands: &mut Commands, font: Handle<bevy::text::Font>) {
                     rect(46.0, 40.0, 8.0, 50.0), Pickable::IGNORE));
             }
             panel.spawn((rect(49.8, 0.0, 0.4, 17.0), BackgroundColor(INK), Pickable::IGNORE));
+            panel.spawn((crate::compass::UnfilteredMarkerLayer, rect(0.0, 0.0, 100.0, 100.0), Pickable::IGNORE));
         });
 }
 
