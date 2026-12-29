@@ -61,6 +61,7 @@ pub(super) struct Snapshot {
     query: String,
     editing: bool,
     salvage:SalvageView,
+    salvage_allowed:bool,
 }
 
 /// Explicit, locally authored list of standard-ammo recipes. No keyword/name
@@ -342,7 +343,7 @@ pub(super) fn input(
     mut cursor: Local<bevy::ecs::message::MessageCursor<KeyboardInput>>,
     buttons: Query<(&PointerState, &ModernButton), Changed<PointerState>>,
     options: Option<Res<crate::hud::unfiltered_settings::Options>>,
-    (play,assets,hotkeys):(Option<Res<crate::PlayWorld>>,Option<Res<GameData>>,Option<Res<crate::hotkeys::Hotkeys>>),
+    (play,assets,hotkeys,coop):(Option<Res<crate::PlayWorld>>,Option<Res<GameData>>,Option<Res<crate::hotkeys::Hotkeys>>,Option<Res<crate::lobby::CoopSwitch>>),
 ) {
     let events: Vec<_> = match keyboard.as_deref() {
         Some(messages) => cursor.read(messages).collect(),
@@ -350,7 +351,11 @@ pub(super) fn input(
     };
     let Some(open) = menu.0.as_mut() else { return; };
     let active = options.as_ref().is_some_and(|o| o.workbench)
+        && coop.as_ref().is_none_or(|c|!c.on)
         && tiles.as_ref().is_some_and(|t| !t.recipe) && tiled.as_ref().is_none_or(|t| t.menu.is_none());
+    let salvage_allowed=active && script.as_ref().and_then(|s|s.rt.as_ref()).is_some_and(|rt|
+        counterpart_category(&rt.game.data.recipe_categories,open.category).is_some()
+        && open.station.and_then(|id|sim.world.peek(id)).is_some_and(|state|rt.game.data.sig(state.base)==Some(*b"ACTI")));
     let filter = &mut open.modern;
     filter.consumed = false;
     if filter.snapshot.active != active {
@@ -358,7 +363,7 @@ pub(super) fn input(
         filter.snapshot.active = active;
         if let (true,Some(play),Some(assets),Some(rt))=(active,play.as_ref(),assets.as_ref(),script.as_ref().and_then(|s|s.rt.as_ref())) {
             filter.load_skill_policy(&play.0,assets,rt.game.data);
-            match salvage::Catalog::load_local(&play.0,assets) {
+            match salvage::Catalog::load_local(&play.0,assets,sim.forms) {
                 Ok(catalog)=>filter.catalog=Some(catalog),
                 Err(error)=>filter.catalog_error=Some(error),
             }
@@ -370,10 +375,21 @@ pub(super) fn input(
         }
         open.drawn = None;
     }
-    if !active || open.quantity.is_some() || !crate::console::no_console(console) { return; }
+    if !active || open.quantity.is_some() || !crate::console::no_console(console) {
+        filter.armed=None;
+        filter.snapshot.salvage.armed=false;
+        return;
+    }
     let before = filter.snapshot.clone();
+    filter.snapshot.salvage_allowed=salvage_allowed;
+    if !salvage_allowed && filter.salvage_tab(){
+        filter.snapshot.tab=None;
+        filter.armed=None;
+    }
     let before_filter = open.filter;
     let mut salvage_action=None;
+    let mut salvage_action_count=0;
+    let displayed=open.drawn.as_ref().is_some_and(|v|v.modern==before);
     for (state, button) in &buttons {
         if *state != PointerState::Pressed { continue; }
         filter.consumed = true;
@@ -389,7 +405,7 @@ pub(super) fn input(
                 filter.snapshot.editing = false;
                 open.filter = 0;
             }
-            ModernButton::Tab(tab) if tab.enabled() => {
+            ModernButton::Tab(tab) if tab.enabled() && (tab!=Tab::Salvage || salvage_allowed) => {
                 filter.snapshot.tab = if filter.snapshot.tab == Some(tab) { None } else { Some(tab) };
                 filter.snapshot.editing = false;
                 open.filter = 0;
@@ -400,7 +416,11 @@ pub(super) fn input(
                 filter.snapshot.editing = false;
                 open.filter = 0;
             }
-            action if filter.salvage_tab()=>{salvage_action=Some(action);filter.salvage_notice.clear();}
+            action if filter.salvage_tab() && displayed=>{
+                salvage_action_count+=1;
+                salvage_action=Some(action);
+                filter.salvage_notice.clear();
+            }
             _=>{}
         }
     }
@@ -431,6 +451,10 @@ pub(super) fn input(
         filter.armed=None;
         filter.salvage_notice.clear();
         filter.snapshot.salvage=SalvageView::default();
+    }
+    if salvage_action_count>1 {
+        salvage_action=None;
+        filter.armed=None;
     }
     if filter.salvage_tab() {
         if let (Some(play),Some(hotkeys),Some(rt))=(play.as_ref(),hotkeys.as_ref(),script.as_mut().and_then(|s|s.rt.as_mut())) {
@@ -499,10 +523,11 @@ pub(super) fn spawn(
             for (i, tab) in Tab::ALL.into_iter().enumerate() {
                 let active = v.modern.tab == Some(tab);
                 let node = panel(24.0 + i as f32 * 222.0, 65.0, 216.0, 42.0);
-                let color = if tab.enabled() { INK } else { MUTED };
+                let enabled=tab.enabled() && (tab!=Tab::Salvage || v.modern.salvage_allowed);
+                let color = if enabled { INK } else { MUTED };
                 let mut entity = m.spawn((node, BorderColor::all(if active { INK } else { TRACK }),
                     BackgroundColor(if active { TRACK } else { Color::NONE })));
-                if tab.enabled() { entity.insert((Button, ModernButton::Tab(tab))); }
+                if enabled { entity.insert((Button, ModernButton::Tab(tab))); }
                 entity.with_children(|b| text(b, &look.row, tab.name(), 14.0, 5.0, color));
             }
             let query = if v.modern.query.is_empty() {
