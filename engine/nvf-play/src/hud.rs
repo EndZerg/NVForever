@@ -41,6 +41,7 @@ use fnv_game::detection::SneakState;
 use nvf_assets::GameData;
 
 mod unfiltered;
+mod unfiltered_perspective;
 
 // ---- the interface files' numbers [documented: hud.md §2, §3] -------------------------
 
@@ -754,11 +755,12 @@ impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HudView>()
             .init_resource::<unfiltered::Vitals>()
+            .init_resource::<unfiltered::Replacement>()
             .init_resource::<crate::interface::HudBuild>()
             .add_plugins((crate::hud_target::HudTargetPlugin, crate::hud_limbs::HudLimbsPlugin, crate::hud_needs::HudNeedsPlugin, crate::hud_breath::HudBreathPlugin, crate::grenade_indicator::GrenadeIndicatorPlugin, crate::heartbeat::HeartbeatPlugin, crate::marker_added::MarkerAddedPlugin))
             .init_resource::<HudHidden>()
             .init_resource::<crate::vector_hud::VectorPictures>()
-            .add_systems(Update, (gather, draw, sharp_strip, relabel, pips, texts, enemy_colours, place_name, armor_row, unfiltered::sync, unfiltered::sync_secondary).chain().in_set(HudSet).in_set(PlaySet::Ui))
+            .add_systems(Update, (gather, draw, sharp_strip, relabel, pips, texts, enemy_colours, place_name, armor_row, unfiltered::sync, suppress_stock_vitals, unfiltered::sync_secondary).chain().in_set(HudSet).in_set(PlaySet::Ui))
             // The decorations in vector while Sharp (`crate::vector_hud`): the HUD's, the
             // compass's, the experience and radiation meters'.
             .add_systems(PostUpdate, (crate::vector_hud::follow_decor, crate::vector_hud::follow_sharp_fills).before(bevy::ui::UiSystems::Layout))
@@ -1673,6 +1675,43 @@ fn draw(
     }
     for (mut strip, node) in &mut strip {
         strip.0.follow(view.heading, node, &mut images);
+    }
+}
+
+/// Hide only the HP/AP label and fill rows of the hand-built HUD. The stock
+/// brackets, compass (including all markers), ammo, CND and enemy HUD stay live.
+/// Sharp mode moves ticks into a separate sibling holder, so hide that too.
+#[allow(clippy::type_complexity)]
+fn suppress_stock_vitals(
+    replacement: Res<unfiltered::Replacement>,
+    mut was_active: Local<bool>,
+    mut labels: Query<(&HudLabel, &mut Visibility), Without<PipRow>>,
+    mut rows: Query<(&PipRow, Option<&SharpPips>, &mut Visibility), Without<HudLabel>>,
+    mut holders: Query<&mut Visibility, (Without<PipRow>, Without<HudLabel>)>,
+) {
+    let active = replacement.hp || replacement.ap;
+    if !active && !*was_active { return; }
+    *was_active = active;
+    let visible = |hide| if hide { Visibility::Hidden } else { Visibility::Inherited };
+    for (label, mut visibility) in &mut labels {
+        if label.text == hp() {
+            visibility.set_if_neq(visible(replacement.hp));
+        } else if label.text == ap() {
+            visibility.set_if_neq(visible(replacement.ap));
+        }
+    }
+    for (row, holder, mut visibility) in &mut rows {
+        let hide = match row.bar {
+            Bar::Health => replacement.hp,
+            Bar::ActionPoints => replacement.ap,
+            Bar::Enemy => continue,
+        };
+        visibility.set_if_neq(visible(hide));
+        if let Some(holder) = holder {
+            if let Ok(mut visibility) = holders.get_mut(holder.0) {
+                visibility.set_if_neq(visible(hide));
+            }
+        }
     }
 }
 
