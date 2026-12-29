@@ -262,7 +262,7 @@ fn compass_degrees() -> f32 { crate::compass::COMPASS_VISIBLE * 360.0 / super::S
 
 fn tick_position(offset: f32) -> (f32, f32) {
     let x = offset / compass_degrees();
-    (50.0 + 48.0 * x, 20.0 + 35.0 * x * x)
+    (50.0 + 48.0 * x, crate::compass::unfiltered_arc_y(x))
 }
 
 fn ammo_string(view: &HudView, vitals: &Vitals) -> Option<String> {
@@ -319,15 +319,18 @@ pub(super) fn sync_secondary(
         }
     }
     let rail_ready=rails.single().is_ok_and(|rail|images.as_ref().is_some_and(|images|images.get(&rail.image).is_some()));
+    let labels_ready=fonts.as_ref().is_some_and(|fonts|labels.iter().all(|(_,_,_,font)|
+        matches!(&font.font,FontSource::Handle(handle) if fonts.get(handle).is_some())));
+    let ready=rail_ready && labels_ready;
     for (entity,mut visibility) in &mut compass {
-        if compass_shown && !rail_ready {
+        if compass_shown && !ready {
             visibility.set_if_neq(Visibility::Hidden);
             commands.entity(entity).despawn();
         } else {
             visibility.set_if_neq(if compass_shown { Visibility::Inherited } else { Visibility::Hidden });
         }
     }
-    if compass_shown && rail_ready {
+    if compass_shown && ready {
         for (tick, mut node) in &mut ticks {
             let (offset, _) = bearing(view.heading, tick.0);
             let (x, y) = tick_position(offset);
@@ -420,7 +423,10 @@ pub(super) fn sync_weapon(
 ) {
     let cache=&mut *cache;
     // Do not retain local masks across a replaced or unloaded game data set.
-    if play.as_ref().is_none_or(|p|p.is_added()) || data.as_ref().is_none_or(|d|d.is_added()) {
+    let available=play.is_some() && data.is_some();
+    let was_available=cache.loaded.is_some_and(|(_,available)|available);
+    if (!available && was_available) || play.as_ref().is_some_and(|p|p.is_added())
+        || data.as_ref().is_some_and(|d|d.is_added()) {
         cache.recent.clear();
         cache.loaded=None;
         cache.rendered=None;
@@ -437,7 +443,7 @@ pub(super) fn sync_weapon(
         for (mut visibility,_,_) in &mut panels {visibility.set_if_neq(Visibility::Hidden);}
         return;
     };
-    let loaded = (identity, data.is_some() && play.is_some());
+    let loaded = (identity, available);
     if cache.loaded != Some(loaded) {
         cache.mask = play.as_ref().zip(data.as_ref()).and_then(|(play,data)|
             cache.recent.get_or_load(identity,||
