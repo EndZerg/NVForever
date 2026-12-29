@@ -116,6 +116,7 @@ pub(super) fn sync(
     mut images: Option<ResMut<Assets<Image>>>,
     options: Res<Options>,
     mut cached: Local<Option<(VitalsKey, Geometry)>>,
+    mut warp:Local<perspective::WarpCache>,
     mut panels: Query<(&mut Visibility, &mut ImageNode, &mut Node), With<Panel>>,
     coop:Option<Res<crate::lobby::CoopSwitch>>,
 ) {
@@ -134,7 +135,7 @@ pub(super) fn sync(
     if panels.is_empty() {
         *cached = None;
         if shown {
-            if let Some(texture) = perspective::vitals(hp, ap, geo) {
+            if let Some(texture) = perspective::vitals(hp, ap, geo,&mut warp) {
                 commands.spawn((Panel, Name::new("Unfiltered projective HP/AP"),
                     panel_node(geo, allowed), ImageNode::new(images.add(texture)),
                     Visibility::Hidden, Pickable::IGNORE));
@@ -151,7 +152,7 @@ pub(super) fn sync(
         }
         let key = (raster_key(hp, ap), geo);
         if cached.as_ref() != Some(&key) || images.get(&image.image).is_none() {
-            let Some(texture) = perspective::vitals(hp, ap, geo) else {
+            let Some(texture) = perspective::vitals(hp, ap, geo,&mut warp) else {
                 visibility.set_if_neq(Visibility::Hidden);
                 continue;
             };
@@ -359,6 +360,7 @@ pub(super) struct WeaponCache {
     loaded: Option<((FormId, u8), bool)>,
     mask: Option<Silhouette>,
     rendered: Option<WeaponRasterKey>,
+    warp:perspective::WarpCache,
 }
 
 #[derive(Clone, PartialEq)]
@@ -393,6 +395,7 @@ pub(super) fn sync_weapon(
     mut panels: Query<(&mut Visibility, &mut ImageNode, &mut Node), With<AmmoPanel>>,
     coop:Option<Res<crate::lobby::CoopSwitch>>,
 ) {
+    let cache=&mut *cache;
     let (enabled, geo) = (options.weapon, options.geometry);
     let xml_hud=tiles.as_ref().is_none_or(|t|t.hud);
     let allowed=native_allowed(enabled,options.replace,xml_hud,coop.as_ref().is_some_and(|c|c.on));
@@ -422,7 +425,7 @@ pub(super) fn sync_weapon(
     let key = WeaponRasterKey { identity, ammo, condition, geo };
     let replaces = replace_allowed(options.replace, xml_hud, true);
     if panels.is_empty() {
-        if let Some(texture) = perspective::weapon(key.ammo.as_deref(), key.condition, cache.mask.as_ref(), geo) {
+        if let Some(texture) = perspective::weapon(key.ammo.as_deref(), key.condition, cache.mask.as_ref(), geo,&mut cache.warp) {
             commands.spawn((AmmoPanel, Name::new("Unfiltered projective weapon"),
                 weapon_node(geo, replaces), ImageNode::new(images.add(texture)),
                 Visibility::Hidden, Pickable::IGNORE));
@@ -434,7 +437,7 @@ pub(super) fn sync_weapon(
         let target = weapon_node(geo, replaces);
         if *node != target { *node = target; }
         if cache.rendered.as_ref() != Some(&key) || images.get(&image.image).is_none() {
-            let Some(texture) = perspective::weapon(key.ammo.as_deref(), key.condition, cache.mask.as_ref(), geo) else {
+            let Some(texture) = perspective::weapon(key.ammo.as_deref(), key.condition, cache.mask.as_ref(), geo,&mut cache.warp) else {
                 visibility.set_if_neq(Visibility::Hidden);
                 continue;
             };
