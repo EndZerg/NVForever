@@ -42,14 +42,55 @@ pub(super) struct Snapshot {
     editing: bool,
 }
 
+/// Explicit, locally authored list of standard-ammo recipes. No keyword/name
+/// classification: the exact winning recipe must remain unchanged after loading.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillPolicy {
+    basic_recipes: Vec<super::unfiltered_salvage::StableRecord>,
+}
+impl SkillPolicy {
+    fn resolve(self,lo:&fnv_esm::LoadOrder<'_>,data:&fnv_game::data::GameData)->Option<BTreeMap<FormId,RecipeDef>> {
+        let mut basic=BTreeMap::new();
+        for record in self.basic_recipes {
+            let (id,sig)=record.resolve(lo)?;
+            if sig != *b"RCPE" { return None; }
+            let recipe=super::normalize_modern_recipe(data.recipe(id)?)?;
+            if ammo_mode(&recipe,|id|data.sig(id))!=Some(AmmoMode::Manufacture)
+                || !supported_ammo(&recipe,|id|data.sig(id)) { return None; }
+            if basic.insert(id,recipe).is_some() {return None;}
+        }
+        Some(basic)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Filter {
     pub(super) snapshot: Snapshot,
     pub(super) consumed: bool,
     aliases: BTreeMap<FormId, Vec<String>>,
+    basic_recipes: BTreeMap<FormId,RecipeDef>,
 }
 impl Filter {
     pub(super) fn editing(&self) -> bool { self.snapshot.editing }
+
+    fn load_skill_policy(&mut self,play:&crate::PlayData,assets:&GameData,data:&fnv_game::data::GameData) {
+        self.basic_recipes.clear();
+        let Some(bytes)=assets.read_at_most("unfiltered\\ammo-skill-policy.json",1024*1024,1024*1024) else {return;};
+        let rules=bytes.ok().and_then(|b|serde_json::from_slice::<SkillPolicy>(&b).ok())
+            .and_then(|policy|policy.resolve(play.lo,data));
+        if let Some(rules)=rules { self.basic_recipes=rules; }
+        else {warn!("Unfiltered: invalid ammo skill policy, preserving all authored skill requirements");}
+    }
+
+    /// Chapter 3.7 C. Only explicit basic manufacture entries get the skill
+    /// override; CTDA/perk/quest conditions and all quantities remain untouched.
+    pub(super) fn apply_skill(&self,mut recipe:RecipeDef)->RecipeDef {
+        if self.snapshot.active && self.basic_recipes.get(&recipe.form)==Some(&recipe) {
+            recipe.skill=None;
+        }
+        recipe
+    }
 
     /// The winning WMI1–3 records explicitly link these mods and weapons.
     /// No caliber/name-only inference is accepted as compatibility.
@@ -177,6 +218,7 @@ pub(super) fn input(
     mut cursor: Local<bevy::ecs::message::MessageCursor<KeyboardInput>>,
     buttons: Query<(&PointerState, &ModernButton), Changed<PointerState>>,
     options: Option<Res<crate::hud::unfiltered_settings::Options>>,
+    (play,assets):(Option<Res<crate::PlayWorld>>,Option<Res<GameData>>),
 ) {
     let events: Vec<_> = match keyboard.as_deref() {
         Some(messages) => cursor.read(messages).collect(),
@@ -190,6 +232,9 @@ pub(super) fn input(
     if filter.snapshot.active != active {
         *filter = Filter::default();
         filter.snapshot.active = active;
+        if active && let (Some(play),Some(assets),Some(rt))=(play.as_ref(),assets.as_ref(),script.as_ref().and_then(|s|s.rt.as_ref())) {
+            filter.load_skill_policy(&play.0,assets,rt.game.data);
+        }
         if !active {
             open.selected = 0;
             open.first = 0;
@@ -387,7 +432,21 @@ pub(super) fn spawn(
             m.spawn((Button, RecipeButton::Exit, panel(24.0, 665.0, 150.0, 44.0), BorderColor::all(TRACK)))
                 .with_children(|b| text(b, &look.row, "Exit", 32.0, 5.0, INK));
         });
-        if let Some(quantity) = v.quantity { spawn_prompt(root, quantity, words, kit, data, images, bc, glyphs); }
+        if let Some(quantity) = v.quantity {
+            spawn_prompt(root, quantity, words, kit, data, images, bc, glyphs);
+            if v.modern.tab==Some(Tab::Ammo) {
+                let node=Node {position_type:PositionType::Absolute,left:Val::Percent(50.0),
+                    margin:UiRect::left(u(-230.0)),top:crate::interface::from_top(690.0,0.5),
+                    width:u(460.0),height:u(48.0),..default()};
+                root.spawn(node).with_children(|row|{
+                    for (i,(label,amount)) in [("1",1),("10",10),("25",25),("50",50),("MAX",quantity.1)].into_iter().enumerate() {
+                        row.spawn((Button,crate::menu::CmdButton(crate::menu::model::Command::Amount(amount.min(quantity.1))),
+                            panel(i as f32*92.0,0.0,88.0,44.0),BackgroundColor(PANEL),BorderColor::all(INK)))
+                            .with_children(|b|text(b,&look.row,label,10.0,5.0,INK));
+                    }
+                });
+            }
+        }
     });
 }
 
@@ -414,6 +473,21 @@ mod tests {
         assert_eq!(ammo_mode(&recipe,sig),Some(AmmoMode::Breakdown));
         recipe.ingredients.push((part,1));
         assert_eq!(ammo_mode(&recipe,sig),None);
+    }
+    #[test]
+    fn basic_skill_override_is_explicit_and_does_not_apply_to_changed_recipe() {
+        let mut filter=Filter::default();
+        filter.snapshot.active=true;
+        let recipe=RecipeDef {form:FormId(12),skill:Some((41,30)),ingredients:vec![(FormId(2),1)],
+            outputs:vec![(FormId(3),2)],..Default::default()};
+        assert_eq!(filter.apply_skill(recipe.clone()).skill,recipe.skill);
+        filter.basic_recipes.insert(recipe.form,recipe.clone());
+        assert_eq!(filter.apply_skill(recipe.clone()).skill,None);
+        let mut changed=recipe.clone();
+        changed.outputs[0].1=3;
+        assert_eq!(filter.apply_skill(changed).skill,recipe.skill);
+        filter.snapshot.active=false;
+        assert_eq!(filter.apply_skill(recipe.clone()).skill,recipe.skill);
     }
     #[test]
     fn stations_expand_only_between_unique_top_level_categories() {
