@@ -730,7 +730,7 @@ pub struct DrawnState {
 
 /// Fill the ITEMS page's body when it is new or the inventory changed.
 #[allow(clippy::too_many_arguments)]
-pub fn draw(
+pub(crate) fn draw(
     mut commands: Commands,
     bodies: Query<(Entity, &PageBody, Option<&super::unfiltered::InventoryOverview>)>,
     added: Query<(), Added<PageBody>>,

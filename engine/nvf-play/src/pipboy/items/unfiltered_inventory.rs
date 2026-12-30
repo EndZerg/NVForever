@@ -248,5 +248,5 @@ fn unfiltered_inventory_panels_and_rows_fit() {
     assert!(panels.windows(2).all(|p| p[0].max.x<p[1].min.x));
     assert!(TOP+LIST.height()<=TABLE.max.y);
     assert_eq!((LIST.height()/ROW_H).floor() as usize,9);
-    assert!(DETAIL.max.x<=super::super::frame::MAIN.max.x);
+    const { assert!(DETAIL.max.x<=super::super::frame::MAIN.max.x); }
 }
