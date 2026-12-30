@@ -90,6 +90,7 @@ impl Section{
         match self{
             Self::Status=>(Page::Stats,if pip.tabs[Page::Stats.index()]==4 {0} else {pip.tabs[Page::Stats.index()].min(4)}),
             Self::Inventory=>(Page::Items,pip.tabs[Page::Items.index()].min(4)),
+            Self::Data if pip.page==Page::Stats && pip.tab()==4=>(Page::Stats,4),
             Self::Data=>(Page::Data,if pip.tabs[Page::Data.index()]==3{3}else{2}),
             Self::Map=>(Page::Data,if pip.tabs[Page::Data.index()]==0{0}else{1}),
             Self::Radio=>(Page::Data,4),
@@ -183,6 +184,7 @@ mod tests{
                 pip.tabs[page.index()]=tab;
                 if page==Page::Stats && tab==4 {
                     assert!(matches!(section,Section::Data));
+                    assert_eq!(section.inputs(&pip),[None,None]);
                     assert_eq!(Section::Status.route(&pip),(Page::Stats,0));
                 } else {
                     assert_eq!(section.route(&pip),(page,tab));

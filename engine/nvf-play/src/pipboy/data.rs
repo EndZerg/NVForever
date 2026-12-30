@@ -406,6 +406,7 @@ pub struct DataState {
     // Presentation metadata keyed by the same records as the native list.
     native_rows: Vec<(u32, &'static str)>,
     native_drawn: Vec<(u32, &'static str)>,
+    native_detail: bool,
     /// Each tab's selected row and first row shown, and how many rows fit when last drawn.
     sel: [usize; 5],
     first: [usize; 5],
@@ -1022,7 +1023,7 @@ pub fn draw(
     };
     let Some((body, _, modern)) = body else { return };
     let modern = modern.is_some() && matches!(view.tab, QUESTS | NOTES) && view.popup.is_none();
-    let metadata_changed = modern && st.native_drawn != st.native_rows;
+    let metadata_changed = st.native_detail != modern || (modern && st.native_drawn != st.native_rows);
     // The hand-built body is drawn: its map window is the file's numbers again.
     st.map_window = None;
     if added.get(body).is_err() && !metadata_changed && st.shown.as_ref() == Some(&view) {
@@ -1050,6 +1051,7 @@ pub fn draw(
         else { show(p, &mut c, st, &view); }
     });
     if modern { st.native_drawn.clone_from(&st.native_rows); } else { st.native_drawn.clear(); }
+    st.native_detail = modern;
     st.shown = Some(view);
 }
 
@@ -2091,7 +2093,7 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
                     st.drag -= (p - MAP_MID) * (st.magnify[tab] / before - 1.0);
                 }
             }
-            NOTES | QUESTS if wheel_on_pane(tab, pointer, st.pane_rect) => pane.notches += notches,
+            NOTES | QUESTS if native_or_stock_pane(st.native_detail,tab,pointer,st.pane_rect) => pane.notches += notches,
             // The tile page's list scrolls itself (`crate::tiles::map_menu`).
             _ if tiles_list => st.list_notches += notches,
             _ => {
@@ -2299,11 +2301,15 @@ fn objectives_rect(data: Vec2) -> Rect {
 /// The wheel scrolls the right pane when the pointer is over it: on Quests the
 /// objectives' window as last drawn (`pane`), on Misc anywhere right of the note text's
 /// left edge (as before the objectives scrolled); elsewhere it scrolls the list.
+fn native_or_stock_pane(native: bool, tab: usize, pointer: Option<Vec2>, pane: Option<Rect>) -> bool {
+    if native { pointer.zip(pane).is_some_and(|(p,r)|r.contains(p)) } else { wheel_on_pane(tab,pointer,pane) }
+}
+
 fn wheel_on_pane(tab: usize, pointer: Option<Vec2>, pane: Option<Rect>) -> bool {
     let Some(p) = pointer else { return false };
     match tab {
         QUESTS => pane.is_some_and(|r| r.contains(p)),
-        NOTES => pane.map_or(p.x >= MAIN.min.x + DATA_X + TEXT_AT.x, |r| r.contains(p)),
+        NOTES => p.x >= MAIN.min.x + DATA_X + TEXT_AT.x,
         _ => false,
     }
 }

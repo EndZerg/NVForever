@@ -158,7 +158,7 @@ fn objective_lines(c:&Ctx,rows:&[Row],width:f32)->Vec<DetailLine> {
     let mut out=Vec::new();
     for row in rows {
         for (i,line) in c.lines(1,&row.text,Some(width)).into_iter().enumerate() {
-            out.push(DetailLine{line:Some(line),mark:if i==0 {row.mark.clone()} else {Mark::None},done:row.done});
+            out.push(DetailLine{line:Some(line),mark:if i==0 {row.mark} else {Mark::None},done:row.done});
         }
         out.push(DetailLine{line:None,mark:Mark::None,done:false});
     }
