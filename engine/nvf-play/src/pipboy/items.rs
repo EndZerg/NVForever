@@ -80,6 +80,8 @@ use bevy::prelude::*;
 use fnv_sim::FormId;
 use nvf_assets::GameData;
 
+mod unfiltered_inventory;
+
 /// The heading's cards: x and width inside the menus' rectangle.
 const WG: (f32, f32) = (215.0, 155.0);
 const HP: (f32, f32) = (380.0, 155.0);
@@ -717,7 +719,7 @@ pub struct DrawnState {
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands,
-    bodies: Query<(Entity, &PageBody)>,
+    bodies: Query<(Entity, &PageBody, Option<&super::unfiltered::InventoryOverview>)>,
     added: Query<(), Added<PageBody>>,
     mut active: ResMut<ActiveMenu>,
     mut sim: ResMut<SimState>,
@@ -735,7 +737,7 @@ pub fn draw(
 ) {
     // Laid out in the Pip-Boy's screen texture, at its size whatever the UI scale (#1631).
     let _canvas = crate::interface::original_units();
-    let Some((body, _)) = bodies.iter().find(|(_, b)| b.page == Page::Items) else { return };
+    let Some((body, _, modern)) = bodies.iter().find(|(_, b, _)| b.page == Page::Items) else { return };
     // The hints' set and keys follow the input device: a change of labels draws again.
     let labels = crate::pad::labels();
     let relabelled = drawn_with.replace(labels) != Some(labels);
@@ -786,7 +788,14 @@ pub fn draw(
     let caps = sim.world.item_count(FormId::PLAYER_REF, model::CAPS).unwrap_or(0);
     let selected = m.list(Side::Player).rows.get(m.selected[Side::Player as usize]);
     // No DPS on this page: the skill badge stands over DAM (`item_info`).
-    let info = selected.map(|r| (r.icon.clone(), Info { dps: None, ..info_of(r, combat.as_deref(), sim, forms.as_mut(), script.as_deref_mut()) }));
+    let info = selected.map(|r| {
+        let mut i = info_of(r, combat.as_deref(), sim, forms.as_mut(), script.as_deref_mut());
+        if modern.is_none() { i.dps = None; }
+        (r.icon.clone(), i)
+    });
+    let description = if modern.is_some() {
+        selected.filter(|r| r.folder.is_none()).zip(forms.as_mut()).map(|(r, f)| f.text(r.item.0).description.clone()).unwrap_or_default()
+    } else { String::new() };
     if let (Some(r), Some((_, i))) = (selected, &info) {
         info!("pipboy items: {} selected: {:?}", r.name, i);
     }
@@ -810,7 +819,8 @@ pub fn draw(
     let mut c = Ctx::new(&mut kit, data.as_deref(), &mut images, formats.as_deref(), &glyphs);
     // The rows' heights and the first row drawn: the selection is always drawn, rows of
     // two lines taking more room (owner's playtest list 7 item 15).
-    let heights = row_heights(&mut c, m);
+    let compact = modern.is_some() && !panel;
+    let heights = if compact { vec![ROW_H; m.list(Side::Player).rows.len()] } else { row_heights(&mut c, m) };
     let first = scroll.as_mut().map(|s| s.bypass_change_detection().resolve(m, &heights, LIST.height())).unwrap_or_else(|| {
         if m.pointer_pick { m.scroll[Side::Player as usize].min(heights.len()) } else { first_shown(&heights, m.scroll[Side::Player as usize], m.selected[Side::Player as usize], LIST.height()) }
     });
@@ -818,6 +828,10 @@ pub fn draw(
         info!("pipboy items: heading HP {hp}, DT {dt}; rows {first}.. of {} drawn", heights.len());
     }
     commands.entity(body).despawn_children().with_children(|p| {
+        if compact {
+            unfiltered_inventory::draw(p, &mut c, m, first, pip.tab(), selected, info.as_ref().map(|(_, i)| i), &description, caps, &hints);
+            return;
+        }
         let cards = [
             Card::new(WG.0, WG.1, built_in_label("sInventoryWeight"), wg_text(m)),
             Card::new(HP.0, HP.1, built_in_label("sHitPointsShort"), hp),

@@ -145,7 +145,7 @@ fn condition(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &StatsView, s: &Snaps
         for (i, name) in ["Water", "Food", "Sleep"].into_iter().enumerate() {
             let y = 438.0 + i as f32 * 36.0;
             let value = s.overview.need_known[i].then_some((s.needs[i], super::RAD_MAX));
-            let text = value.map_or("--".into(), |(v, _)| super::model::whole(v));
+            let text = super::figures(value);
             row(p, c, Rect::new(LEFT.min.x, y, LEFT.max.x, y + 25.0), name, &text);
             segments(p, c, Rect::new(LEFT.min.x + 8.0, y + 25.0, LEFT.max.x - 6.0, y + 32.0), fraction(value), 12);
         }
@@ -181,12 +181,16 @@ fn reputation(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &
         row(p, c, Rect::new(REP.min.x, y, REP.max.x, y + 18.0), &st.name, &st.title);
         if let Some((_, [fame, infamy])) = s.overview.rep_levels.iter().find(|(form, _)| *form == st.form) {
             let x = REP.min.x + 8.0;
+            // Small separate tracks remain truthful even for mixed reputations.
             segments(p, c, Rect::new(x, y + 19.0, x + 48.0, y + 22.0), *fame as f32 / 3.0, 3);
             segments(p, c, Rect::new(x + 55.0, y + 19.0, x + 103.0, y + 22.0), *infamy as f32 / 3.0, 3);
         }
     }
     if list.is_empty() {
         c.compact_text(p, FONT, "No reputation data", Rect::new(REP.min.x + 8.0, REP.min.y + 60.0, REP.max.x - 8.0, REP.min.y + 88.0), Align::Centre, amber(LINE));
+    }
+    if !list.is_empty() && list.len() <= REP_ROWS {
+        c.compact_text(p, FONT, "Fame / Infamy (left / right)", Rect::new(REP.min.x + 8.0, REP_FOOT + 4.0, REP.max.x - 8.0, 550.0), Align::Left, c.bright());
     }
     if list.len() > REP_ROWS {
         for (label, by, x) in [("Prev", -1, REP.min.x + 6.0), ("Next", 1, REP.max.x - 76.0)] {

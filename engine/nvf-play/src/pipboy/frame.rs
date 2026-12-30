@@ -739,6 +739,8 @@ fn hand_built_page(r: &mut ChildSpawnerCommands, c: &mut Ctx, page: Page, tab: u
     let mut body = r.spawn((at(0.0, 0.0, CANVAS.x, CANVAS.y), PageBody { page, tab }, Pickable::IGNORE));
     if modern && page == Page::Stats && tab == 0 {
         body.insert(super::unfiltered::StatusOverview);
+    } else if modern && page == Page::Items {
+        body.insert(super::unfiltered::InventoryOverview);
     }
 }
 
