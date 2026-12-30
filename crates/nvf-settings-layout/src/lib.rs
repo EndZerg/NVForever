@@ -259,7 +259,7 @@ pub const SECTIONS: &[Section] = &[
             "fps-counter-low",
         ],
     ),
-    section("Audio", Some("Volume"), &["volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio"]),
+    section("Audio", Some("Volume"), &["volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio", "volume-pipboy-radio", "pipboy-radio-muted"]),
     section("Audio", Some("Sound"), &["music", "voice", "reverb", "voice-reverb", "sound-occlusion"]),
     // Hold time, Double-tap window and Combo window: the controller's binding kinds
     // (controller.md §2a).

@@ -480,3 +480,43 @@ fn unfiltered_inventory_filter_and_search_restore_without_using_items() {
     assert_eq!(names(reopened.list(Side::Player)), [("Aid", 2)]);
     assert_eq!(w.snapshot(), before);
 }
+
+#[test]
+fn unfiltered_inventory_stock_fallback_suspends_without_erasing_preferences() {
+    let f=fixture();
+    let mut w=World::new(&f.forms,&f.refs,SimConfig::default());
+    let mut m=MenuModel::open_inventory(&mut w).unwrap();
+    let before=w.snapshot();
+    m.restore_native_preferences(&mut w,"").unwrap();
+    m.apply(&mut w,Command::SetCategory(Side::Player,Category::Aid));
+    let stock=names(m.list(Side::Player));
+    assert!(!stock.is_empty());
+    assert!(m.set_native_filter(&mut w,NativeFilter::Food).unwrap());
+    m.set_native_order(NativeColumn::Value);
+    assert!(m.list(Side::Player).rows.is_empty());
+    let prefs=m.native_preferences();
+    assert!(m.set_native_suspended(&mut w,true).unwrap());
+    assert_eq!(names(m.list(Side::Player)),stock);
+    assert_eq!(m.native_order(),None);
+    assert_eq!(m.native_filter(),NativeFilter::All);
+    assert_eq!(m.native_preferences(),prefs);
+    assert!(m.set_native_suspended(&mut w,false).unwrap());
+    assert!(m.list(Side::Player).rows.is_empty());
+    assert_eq!(m.native_filter(),NativeFilter::Food);
+    assert_eq!(m.native_order(),Some((NativeColumn::Value,true)));
+    assert_eq!(m.native_preferences(),prefs);
+    assert_eq!(w.snapshot(),before);
+}
+
+#[test]
+fn unfiltered_inventory_restore_clears_previous_preferences() {
+    let f=fixture();
+    let mut w=World::new(&f.forms,&f.refs,SimConfig::default());
+    let mut m=MenuModel::open_inventory(&mut w).unwrap();
+    m.apply(&mut w,Command::SetCategory(Side::Player,Category::Aid));
+    m.set_native_filter(&mut w,NativeFilter::Food).unwrap();
+    m.set_native_order(NativeColumn::Weight);
+    m.restore_native_preferences(&mut w,&"0 0\n".repeat(6)).unwrap();
+    assert_eq!(m.native_order(),None);
+    assert_eq!(m.native_filter(),NativeFilter::All);
+}

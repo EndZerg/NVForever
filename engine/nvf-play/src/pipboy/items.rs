@@ -750,7 +750,27 @@ pub(crate) fn draw(
 ) {
     // Laid out in the Pip-Boy's screen texture, at its size whatever the UI scale (#1631).
     let _canvas = crate::interface::original_units();
-    let Some((body, _, modern)) = bodies.iter().find(|(_, b, _)| b.page == Page::Items) else { return };
+    let body=bodies.iter().find(|(_,b,_)|b.page==Page::Items);
+    // XML may own the page without a PageBody. Restore stock rows before returning.
+    // Do not change the underlying selection during repair/mod/quantity/hotkey capture.
+    if pip.open() && pip.page==Page::Items && repair.0.is_none() && modding.0.is_none() && hold.slot.is_none() {
+        let suspended=body.is_none_or(|(_,_,modern)|modern.is_none());
+        let change=active.0.as_ref().is_some_and(|m|m.mode==Mode::Inventory && m.quantity.is_none() && m.native_loaded() && m.native_suspended()!=suspended);
+        if change {
+            if let Some(m)=active.0.as_mut() {
+                match m.set_native_suspended(&mut sim.bypass_change_detection().world,suspended) {
+                    Ok(true)=>{
+                        if let Some(rt)=script.as_mut().and_then(|s|s.bypass_change_detection().rt.as_mut()) {
+                            crate::menu::sync_ysi_model(m,&mut rt.game);
+                        }
+                    }
+                    Ok(false)=>(),
+                    Err(e)=>warn!("unfiltered inventory layout transition: {e}"),
+                }
+            }
+        }
+    }
+    let Some((body, _, modern))=body else {return;};
     // The hints' set and keys follow the input device: a change of labels draws again.
     let labels = crate::pad::labels();
     let relabelled = drawn_with.replace(labels) != Some(labels);

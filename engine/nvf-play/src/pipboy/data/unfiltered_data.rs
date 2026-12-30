@@ -8,6 +8,7 @@ pub(in crate::pipboy) const DETAIL: Rect = Rect { min: Vec2::new(473.0,50.0), ma
 const LIST_TOP: f32 = 91.0;
 const LIST_HEIGHT: f32 = 490.0;
 const PITCH: f32 = 49.0;
+const ROW_CAPACITY:usize=(LIST_HEIGHT/PITCH) as usize;
 const FONT: usize = 3;
 
 pub(super) fn metadata(tab: usize, lists: &Lists, game: &Game) -> Vec<(u32, &'static str)> {
@@ -102,10 +103,12 @@ pub(super) fn record_hit(p:&mut ChildSpawnerCommands,rect:Rect,tab:usize,id:u32)
     p.spawn((at(rect.min.x,rect.min.y,rect.width(),rect.height()),RecordHit(tab,id),Pickable::default())).observe(record_over).observe(record_out).observe(record_click);
 }
 
+fn visible_rows(len:usize,first:usize)->usize {len.saturating_sub(first).min(ROW_CAPACITY)}
+
 fn records(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View,rows:&[Row],first:usize) {
     panel(p,c,RECORDS,if v.tab==QUESTS {"QUEST LOG"} else if st.challenges {"CHALLENGES"} else {"NOTES"});
-    let fit=rows.len().saturating_sub(first).min((LIST_HEIGHT/PITCH) as usize);
-    st.fit[v.tab]=fit.max(1);
+    let fit=visible_rows(rows.len(),first);
+    st.fit[v.tab]=ROW_CAPACITY;
     let bright=c.bright();
     for (i,r) in rows.iter().enumerate().skip(first).take(fit) {
         let y=LIST_TOP+(i-first) as f32*PITCH;
@@ -265,6 +268,13 @@ mod tests {
     fn unfiltered_data_detail_scroll_extent() {
         assert_eq!(scroll_extent(900.0,370.0),530.0);
         assert_eq!(scroll_extent(100.0,370.0),0.0);
+    }
+    #[test]
+    fn unfiltered_data_last_page_keeps_full_scroll_capacity() {
+        assert_eq!(ROW_CAPACITY,10);
+        assert_eq!(visible_rows(13,11),2);
+        assert_eq!(visible_rows(13,3),ROW_CAPACITY);
+        assert_eq!(visible_rows(0,0),0);
     }
     #[test]
     fn unfiltered_data_panels_fit() {

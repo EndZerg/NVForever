@@ -411,6 +411,7 @@ pub struct DataState {
     native_rows: Vec<(u32, &'static str)>,
     native_drawn: Vec<(u32, &'static str)>,
     native_detail: bool,
+    native_drawn_selection: Option<(usize,usize)>,
     native_map: bool,
     native_map_quest: String,
     native_map_drawn: String,
@@ -1051,7 +1052,8 @@ pub fn draw(
     if native_radio {
         st.radio_snapshot.volume=tools.volumes.as_ref().filter(|_|tools.settings.as_ref().is_some_and(|s|s.index("volume-pipboy-radio").is_some() && s.index("pipboy-radio-muted").is_some())).map(|v|((v.pipboy_radio_volume()*100.0).round() as u8,v.pipboy_radio_muted()));
     }
-    let metadata_changed = st.native_detail != modern || (modern && st.native_drawn != st.native_rows) || (native_map && st.native_map_drawn != st.native_map_quest) || (native_radio && st.radio_snapshot!=st.radio_drawn);
+    let selection=(modern||native_radio).then_some((view.tab,st.sel[view.tab]));
+    let metadata_changed = st.native_drawn_selection!=selection || st.native_detail != modern || (modern && st.native_drawn != st.native_rows) || (native_map && st.native_map_drawn != st.native_map_quest) || (native_radio && st.radio_snapshot!=st.radio_drawn);
     // The hand-built body is drawn: its map window is the file's numbers again.
     st.map_window = None;
     if added.get(body).is_err() && !metadata_changed && st.shown.as_ref() == Some(&view) {
@@ -1085,6 +1087,7 @@ pub fn draw(
     else { st.native_map_drawn.clear(); }
     if native_radio { st.radio_drawn.clone_from(&st.radio_snapshot); }
     st.native_detail = modern;
+    st.native_drawn_selection=selection;
     st.shown = Some(view);
 }
 
@@ -1145,7 +1148,7 @@ fn step(st: &mut DataState, open: Option<usize>, screen: Option<&PipBoyScreen>, 
     if let (LOCAL, Some(loc)) = (tab, game.location.as_deref()) {
         st.follow_local_space(loc);
     }
-    let lists = lists(st, game);
+    let mut lists = lists(st, game);
     // The custom marker is the game's (scripts set it too, and the save keeps it); the
     // page keeps its own only while no game runs.
     if let Some(rt) = game.script.as_ref().and_then(|s| s.rt.as_ref()) {
@@ -1165,6 +1168,8 @@ fn step(st: &mut DataState, open: Option<usize>, screen: Option<&PipBoyScreen>, 
     } else {
         take_input(st, tab, &lists, game, input, pointer, e.tiles_list);
     }
+    // A tune or power-off can change the receiver this frame; don't redraw stale tuning.
+    if tab==RADIO {lists.playing=radio_playing(game);}
     if tab == NOTES && lists.challenges.is_none() {
         mark_read(st, &lists, game);
     } else {
@@ -1985,18 +1990,18 @@ fn lists(st: &mut DataState, game: &Game) -> Lists {
                 out.stations.push((id, cm.name.clone()));
             }
         }
-        let p = &g.radio.pipboy;
-        out.playing = radio
-            .tuned_codemod_station
-            .and_then(|h| radio.codemod_station_id(h))
-            .or_else(|| {
-                p.station
-                    .filter(|_| p.on)
-                    .and_then(|s| places.sites.get(&s.0))
-                    .map(|s| s.base)
-            });
+        out.playing=radio_playing(game);
     }
     out
+}
+
+/// Read current tuning after input as well as when constructing the initial list.
+fn radio_playing(game:&Game)->Option<u32> {
+    let radio=game.radio.as_deref()?;
+    let places=game.places.as_deref()?;
+    let p=&game.script.as_ref()?.rt.as_ref()?.game.radio.pipboy;
+    radio.tuned_codemod_station.and_then(|h|radio.codemod_station_id(h)).or_else(||
+        p.station.filter(|_|p.on).and_then(|s|places.sites.get(&s.0)).map(|s|s.base))
 }
 
 /// The note whose page is shown is read, once each time it comes up (GetNoteRead,

@@ -2336,6 +2336,25 @@ mod tests {
     }
 
     #[test]
+    fn unfiltered_radio_registered_settings_keep_mute_and_volume_independent() {
+        let mut app=App::new();
+        let volumes=SoundVolumes::default();
+        app.insert_resource(volumes.clone());
+        register_settings(&mut app);
+        let settings=app.world().resource::<crate::settings::Settings>();
+        let level=settings.index("volume-pipboy-radio").unwrap();
+        let mute=settings.index("pipboy-radio-muted").unwrap();
+        let world=app.world_mut();
+        assert!((crate::settings::set_slider(world,level,0.35).unwrap()-0.35).abs()<1e-5);
+        assert_eq!(crate::settings::flip(world,mute),Some(true));
+        assert_eq!(volumes.pipboy_radio_gain(),0.0);
+        assert!((volumes.pipboy_radio_volume()-0.35).abs()<1e-5);
+        assert_eq!(volumes.get(SoundCategory::Radio),0.5);
+        assert_eq!(crate::settings::flip(world,mute),Some(false));
+        assert!((volumes.pipboy_radio_gain()-0.35).abs()<1e-5);
+    }
+
+    #[test]
     fn a_category_turned_down_is_heard_but_not_audible() {
         let volumes = SoundVolumes::default();
         volumes.set(SoundCategory::Radio, 0.0);

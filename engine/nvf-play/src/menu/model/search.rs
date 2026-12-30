@@ -18,6 +18,7 @@ pub(super) struct Search {
     native_aid: BTreeMap<FormId, NativeFilter>,
     native_weapon: BTreeMap<super::Units, (f32,f32)>,
     native_loaded: bool,
+    native_suspended: bool,
 }
 
 /// Explicit, unit-record columns; absent/invalid values always sort last.
@@ -138,7 +139,7 @@ impl Search {
                 self.hidden[side as usize] = before - rows.len();
             }
         }
-        if let Some(category)=category {
+        if let Some(category)=category.filter(|_|!self.native_suspended) {
             let filter=self.native_filters[category_index(category)];
             if filter!=NativeFilter::All { lists[Side::Player as usize].rows.retain(|r| filter.matches(r,&self.native_aid)); }
         }
@@ -168,6 +169,22 @@ impl Selection {
 
 impl MenuModel {
     pub(crate) fn native_loaded(&self) -> bool { self.search.native_loaded }
+    pub(crate) fn native_suspended(&self) -> bool { self.search.native_suspended }
+    /// The stock/XML inventory must not inherit hidden modern-only filtering or sorting.
+    /// Keep the user's preferences in memory and on disk for re-entry into the preview.
+    pub(crate) fn set_native_suspended(&mut self, world:&mut World<'_>, suspended:bool)->Result<bool,SimError> {
+        if self.search.native_suspended==suspended || self.mode!=Mode::Inventory || self.quantity.is_some() {
+            return Ok(false);
+        }
+        let old=self.search.native_suspended;
+        self.search.native_suspended=suspended;
+        self.search.changed=true;
+        if let Err(e)=self.refresh(world) {
+            self.search.native_suspended=old;
+            return Err(e);
+        }
+        Ok(true)
+    }
     pub(crate) fn native_preferences(&self) -> String {
         self.search.native_orders.iter().zip(self.search.native_filters).map(|(order,filter)| {
             let code=order.and_then(|(c,d)| COLUMNS.iter().position(|v| *v==c).map(|i| 1+i*2+usize::from(d))).unwrap_or(0);
@@ -177,6 +194,8 @@ impl MenuModel {
     }
     pub(crate) fn restore_native_preferences(&mut self, world: &mut World<'_>, text: &str) -> Result<(), SimError> {
         self.search.native_loaded=true;
+        self.search.native_orders=[None;6];
+        self.search.native_filters=[NativeFilter::All;6];
         for (i,line) in text.lines().take(6).enumerate() {
             let mut fields=line.split_whitespace();
             let (Some(order),Some(filter))=(fields.next().and_then(|v|v.parse::<usize>().ok()),fields.next().and_then(|v|v.parse::<usize>().ok())) else { continue; };
@@ -209,9 +228,11 @@ impl MenuModel {
         self.search.native_weapon.get(&row.units()).copied()
     }
     pub(crate) fn native_order(&self) -> Option<(NativeColumn,bool)> {
+        if self.search.native_suspended {return None;}
         self.search.native_orders[category_index(self.category[Side::Player as usize])]
     }
     pub(crate) fn native_filter(&self) -> NativeFilter {
+        if self.search.native_suspended {return NativeFilter::All;}
         self.search.native_filters[category_index(self.category[Side::Player as usize])]
     }
     pub(crate) fn set_native_order(&mut self, column: NativeColumn) {
