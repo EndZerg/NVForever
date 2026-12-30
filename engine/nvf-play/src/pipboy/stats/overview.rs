@@ -1,5 +1,5 @@
 //! Native STATUS visual milestone: live-data panels and a stock paperdoll fallback.
-//! No gameplay rules are implemented here. Final Ranger art and screenshot parity are separate.
+//! The character illustration is static. Condition and other readouts use live game data.
 use super::{Align, Ctx, Snapshot, Spot, StatsView, BOY_FACE, FACE, HEAD, LIMB_PIECES, LINE, TORSO};
 use crate::interface::{at, pipboy_amber as amber};
 use super::super::unfiltered::{glyph, Glyph};
@@ -17,6 +17,8 @@ pub(super) const REP_SCROLL_STEP: f32 = REP_PITCH;
 const REP_FIRST: f32 = 340.0;
 const REP_FOOT: f32 = 521.0;
 const FONT: usize = 3;
+const RANGER_FRAME: Rect = Rect { min: Vec2::new(117.0, 94.0), max: Vec2::new(253.0, 432.0) };
+const RANGER_PNG: &[u8] = include_bytes!("../../../assets/pipboy-ranger-condition.png");
 const RANGER_TEXTURE: &str = "Interface\\Unfiltered\\RangerCondition.dds";
 
 fn fraction(value: Option<(f64, f64)>) -> f32 {
@@ -31,11 +33,11 @@ fn panel(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, title: &str) {
         c.line(p, r.min.x + 2.0, r.min.y + 2.0, r.width() - 4.0, 27.0, amber(55.0).with_alpha(0.32));
         let icon = match title {
             "CONDITION" => Glyph::Status, "S.P.E.C.I.A.L." => Glyph::Bars,
-            "DERIVED STATS" => Glyph::Gear, "CORE STATS" => Glyph::Heart,
+            "DERIVED STATS" => Glyph::Gear, "CORE STATS" => Glyph::Status,
             _ => Glyph::Faction,
         };
         glyph(p, c, icon, Vec2::new(r.min.x + 7.0, r.min.y + 6.0), 18.0, c.bright());
-        c.compact_text(p, FONT, title, Rect::new(r.min.x + 32.0, r.min.y + 2.0, r.max.x - 6.0, r.min.y + 28.0), Align::Left, c.bright());
+        c.compact_text(p, super::super::unfiltered::TITLE_FONT, title, Rect::new(r.min.x + 32.0, r.min.y + 2.0, r.max.x - 6.0, r.min.y + 28.0), Align::Left, c.bright());
         c.line(p, r.min.x + 2.0, r.min.y + 29.0, r.width() - 4.0, 1.0, line);
     }
 }
@@ -80,15 +82,47 @@ fn text_button(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, label: &str) 
     c.compact_text(p, FONT, label, Rect::new(r.min.x + 4.0, r.min.y + 2.0, r.max.x - 4.0, r.max.y - 2.0), Align::Centre, c.bright());
 }
 
-fn paperdoll(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) -> bool {
-    // Optional independent alpha-mask DDS in the player's data/mod directory.
-    // No bundled game textures, no fake live equipment preview.
-    if let Some(size)=c.picture_size(RANGER_TEXTURE).filter(|s|s.x>0.0 && s.y>0.0) {
-        let factor=(110.0/size.x).min(280.0/size.y);
-        let fit=size*factor;
-        if c.image(p,RANGER_TEXTURE,at(185.0-fit.x/2.0,130.0+(280.0-fit.y)/2.0,fit.x,fit.y),c.bright()).is_some() { return true; }
+fn ranger_image() -> Result<Image, bevy::image::TextureError> {
+    Image::from_buffer(
+        RANGER_PNG,
+        bevy::image::ImageType::Extension("png"),
+        default(),
+        true,
+        bevy::image::ImageSampler::linear(),
+        default(),
+    )
+}
+
+fn ranger_rect(size: Vec2) -> Rect {
+    let fit = size * (RANGER_FRAME.width() / size.x).min(RANGER_FRAME.height() / size.y);
+    Rect::from_center_size(RANGER_FRAME.center(), fit)
+}
+
+fn paperdoll(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) -> Option<Rect> {
+    if let Some(size) = c.picture_size(RANGER_TEXTURE).filter(|size| size.x > 0.0 && size.y > 0.0) {
+        let r = ranger_rect(size);
+        if c.image(p, RANGER_TEXTURE, at(r.min.x, r.min.y, r.width(), r.height()), c.bright()).is_some() {
+            return Some(r);
+        }
     }
-    // Fall back to the installed game's stock body textures until the Ranger artwork exists.
+    if c.kit.ranger.is_none() {
+        match ranger_image() {
+            Ok(image) => c.kit.ranger = Some(c.images.add(image)),
+            Err(error) => warn_once!("bundled Pip-Boy Ranger texture: {error}"),
+        }
+    }
+    if let Some(handle) = &c.kit.ranger {
+        if let Some(image) = c.images.get(handle) {
+            let r = ranger_rect(Vec2::new(image.width() as f32, image.height() as f32));
+            p.spawn((
+                at(r.min.x, r.min.y, r.width(), r.height()),
+                ImageNode { color: c.bright(), image_mode: NodeImageMode::Stretch, ..ImageNode::new(handle.clone()) },
+                Pickable::IGNORE,
+            ));
+            return Some(r);
+        }
+    }
+    // A failed image decode still leaves the original stock condition display usable.
     let z = 0.77;
     let head = Vec2::new(152.0, 130.0);
     let size = HEAD * z;
@@ -107,7 +141,7 @@ fn paperdoll(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) -> bool {
         let zoom = z * c.picture_zoom(&path, 128.0);
         c.image_cut(p, &path, torso.x + place.x * z, torso.y + place.y * z, size.x * z, size.y * z, zoom, c.bright());
     }
-    false
+    None
 }
 
 fn condition(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &StatsView, s: &Snapshot) {
@@ -115,18 +149,20 @@ fn condition(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &StatsView, s: &Snaps
     let ranger = paperdoll(p, c, s);
     // Anatomical left is the viewer's right. Keep native Limb indices for aid actions.
     let cards = [
-        ("Head", Rect::new(137.0, 82.0, 233.0, 127.0), Vec2::new(185.0, 143.0)),
-        ("Torso", Rect::new(137.0, 334.0, 233.0, 379.0), Vec2::new(182.0, 246.0)),
-        ("Left Arm", Rect::new(216.0, 179.0, 314.0, 224.0), Vec2::new(241.0, 212.0)),
-        ("Right Arm", Rect::new(56.0, 179.0, 154.0, 224.0), Vec2::new(129.0, 212.0)),
-        ("Left Leg", Rect::new(216.0, 387.0, 314.0, 432.0), Vec2::new(210.0, 319.0)),
-        ("Right Leg", Rect::new(56.0, 387.0, 154.0, 432.0), Vec2::new(161.0, 319.0)),
+        ("Head", Rect::new(231.0, 91.0, 313.0, 136.0), Vec2::new(185.0, 143.0)),
+        ("Torso", Rect::new(144.0, 248.0, 232.0, 293.0), Vec2::new(182.0, 246.0)),
+        ("Left Arm", Rect::new(232.0, 171.0, 313.0, 216.0), Vec2::new(241.0, 212.0)),
+        ("Right Arm", Rect::new(57.0, 171.0, 138.0, 216.0), Vec2::new(129.0, 212.0)),
+        ("Left Leg", Rect::new(232.0, 324.0, 313.0, 369.0), Vec2::new(210.0, 319.0)),
+        ("Right Leg", Rect::new(57.0, 324.0, 138.0, 369.0), Vec2::new(161.0, 319.0)),
     ];
-    // Exact anchor map for the optional front-facing alpha-mask image (head/chest/arms/legs).
-    let ranger_points = [Vec2::new(185.0, 157.0), Vec2::new(185.0, 224.0), Vec2::new(230.0, 244.0),
-        Vec2::new(140.0, 244.0), Vec2::new(207.0, 352.0), Vec2::new(163.0, 352.0)];
+    // These are normalized landmarks on the authored cutout, in native limb order.
+    let ranger_points = [
+        Vec2::new(0.61, 0.12), Vec2::new(0.55, 0.39), Vec2::new(0.83, 0.34),
+        Vec2::new(0.16, 0.33), Vec2::new(0.71, 0.69), Vec2::new(0.34, 0.70),
+    ];
     for (i, (name, r, fallback_anchor)) in cards.into_iter().enumerate() {
-        let anchor = if ranger { ranger_points[i] } else { fallback_anchor };
+        let anchor = ranger.map_or(fallback_anchor, |art| art.min + ranger_points[i] * art.size());
         let edge = anchor.clamp(r.min, r.max);
         // Link to the closest card boundary without painting a line through its text.
         if (edge.x-anchor.x).abs()>1.0 {
@@ -239,9 +275,15 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView,
     let speed = s.overview.speed.map_or("--".into(), |v| format!("{v:.0}%"));
     let dr = s.overview.dr.map_or("--".into(), |v| format!("{v:.0}%"));
     let dt = s.overview.dt.map_or("--".into(), |v| format!("{v:.1}"));
-    for (i, (name, value)) in [("Carry Weight", super::figures(s.overview.carry)), ("Move Speed", speed), ("Damage Threshold", dt), ("Damage Resistance", dr)].into_iter().enumerate() {
+    for (i, (name, value, icon)) in [
+        ("Carry Weight", super::figures(s.overview.carry), Glyph::Load),
+        ("Move Speed", speed, Glyph::Move),
+        ("Damage Threshold", dt, Glyph::Shield),
+        ("Damage Resistance", dr, Glyph::Armour),
+    ].into_iter().enumerate() {
         let y = DERIVED.min.y + 33.0 + i as f32 * 30.0;
-        row(p, c, Rect::new(DERIVED.min.x, y, DERIVED.max.x, y + 29.0), name, &value);
+        glyph(p, c, icon, Vec2::new(DERIVED.min.x + 8.0, y + 4.0), 16.0, c.bright());
+        row(p, c, Rect::new(DERIVED.min.x + 22.0, y, DERIVED.max.x, y + 29.0), name, &value);
         if i < 3 { c.line(p,DERIVED.min.x+7.0,y+28.0,DERIVED.width()-14.0,1.0,amber(45.0).with_alpha(0.5)); }
     }
     panel(p, c, CORE, "CORE STATS");
@@ -265,14 +307,30 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView,
     c.line(p, 50.0, 601.0, 855.0, 1.0, amber(LINE));
     glyph(p, c, Glyph::Clock, Vec2::new(53.0, 609.0), 19.0, c.bright());
     glyph(p, c, Glyph::Terminal, Vec2::new(465.0, 608.0), 24.0, c.bright());
-    glyph(p, c, Glyph::Map, Vec2::new(530.0, 609.0), 19.0, c.bright());
     c.compact_text(p, FONT, &s.overview.date_time, Rect::new(80.0, 604.0, 442.0, 632.0), Align::Left, c.bright());
-    c.compact_text(p, FONT, &s.overview.place, Rect::new(555.0, 604.0, 905.0, 632.0), Align::Right, c.bright());
+    let place_width = (c.width(FONT, &s.overview.place) * (28.0 / c.line_height(FONT)).min(1.0)).min(346.0);
+    let place_left = 905.0 - place_width;
+    glyph(p, c, Glyph::Map, Vec2::new(place_left - 25.0, 609.0), 19.0, c.bright());
+    c.compact_text(p, FONT, &s.overview.place, Rect::new(place_left, 604.0, 905.0, 632.0), Align::Right, c.bright());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unfiltered_pipboy_ranger_is_transparent_and_fits_the_condition_panel() {
+        let image = ranger_image().expect("bundled Ranger sprite must decode");
+        let size = Vec2::new(image.width() as f32, image.height() as f32);
+        let pixels = image.data.expect("decoded sprite pixels");
+        assert_eq!(size, Vec2::new(220.0, 560.0));
+        assert!(pixels.iter().skip(3).step_by(4).any(|&a| a == 0));
+        assert!(pixels.iter().skip(3).step_by(4).any(|&a| a == 255));
+        let fitted = ranger_rect(size);
+        assert!(LEFT.contains(fitted.min) && LEFT.contains(fitted.max));
+        assert!((fitted.width() / fitted.height() - size.x / size.y).abs() < 0.001);
+        assert!(fitted.max.y < 438.0);
+    }
+
     #[test]
     fn unfiltered_pipboy_overview_bars_are_bounded_and_do_not_invent_values() {
         assert_eq!(fraction(None), 0.0);

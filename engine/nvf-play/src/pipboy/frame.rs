@@ -159,6 +159,7 @@ pub fn base(font: &Font) -> f32 {
 pub struct Kit {
     faces: Vec<Face>,
     pictures: Option<Pictures>,
+    pub(super) ranger: Option<Handle<Image>>,
     /// The menus are the screen menu: the pages leave out their title, the header of page
     /// names stands in its place ([`heading_title`], [`header`]).
     pub screen: bool,

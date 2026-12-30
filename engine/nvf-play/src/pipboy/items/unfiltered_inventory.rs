@@ -29,7 +29,9 @@ fn label(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &str, r: Rect, align: Ali
 fn panel(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, title: &str) {
     c.boxed(p, r, amber(160.0), Some(amber(22.0).with_alpha(0.32)));
     c.line(p, r.min.x + 2.0, r.min.y + 2.0, r.width() - 4.0, 29.0, amber(55.0).with_alpha(0.32));
-    label(p, c, title, Rect::new(r.min.x + 8.0, r.min.y + 3.0, r.max.x - 8.0, r.min.y + 30.0), Align::Left, c.bright());
+    if !title.is_empty() {
+        label(p, c, title, Rect::new(r.min.x + 8.0, r.min.y + 3.0, r.max.x - 8.0, r.min.y + 30.0), Align::Left, c.bright());
+    }
 }
 
 #[derive(Component)]
@@ -72,8 +74,7 @@ fn filter_click(event: On<PointerClick>, buttons: Query<&FilterButton>, mut acti
     match model.set_native_filter(&mut sim.world,button.0) {
         Ok(true)=>{
             if let Some(rt)=script.as_mut().and_then(|s| s.bypass_change_detection().rt.as_mut()) {
-                let game=&mut rt.game;
-                model.apply_ysi_options(game.ysi_sort_inventory(),game.ysi_add_inventory_icons(),|item| game.ysi_item_display(item));
+                crate::menu::sync_ysi_model(model, &mut rt.game);
             }
             save_preferences(settings.as_deref(),model);
         },
@@ -93,11 +94,7 @@ fn category_rail(p: &mut ChildSpawnerCommands, c: &mut Ctx, tab: usize, m: &Menu
         label(p, c, title, Rect::new(r.min.x + 8.0, r.min.y + 3.0, r.max.x - 5.0, r.max.y - 3.0), Align::Left, if i == tab { c.bright() } else { amber(180.0) });
         p.spawn((at(r.min.x, r.min.y, r.width(), r.height()), CategoryTab(i), Pickable::default())).observe(category_click);
     }
-    let filters: &[NativeFilter] = match tab {
-        2=>&[NativeFilter::All,NativeFilter::Aid,NativeFilter::Books,NativeFilter::Medicine,NativeFilter::Chems,NativeFilter::Food,NativeFilter::Alcohol],
-        3=>&[NativeFilter::All,NativeFilter::Mods,NativeFilter::Notes,NativeFilter::Quest],
-        _=>&[],
-    };
+    let filters = super::TABS.get(tab).map_or(&[] as &[_], |&category| NativeFilter::for_category(category));
     if !filters.is_empty() {
         label(p,c,"FILTER",Rect::new(58.0,324.0,192.0,347.0),Align::Left,c.bright());
         for (i,&filter) in filters.iter().enumerate() {
@@ -125,7 +122,7 @@ fn base_value(r: &Row) -> String {
 }
 
 fn table(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MenuModel, first: usize, tab: usize, focused: bool) {
-    panel(p, c, TABLE, "INVENTORY");
+    panel(p, c, TABLE, "");
     let rows = &m.list(Side::Player).rows;
     let bright = c.bright();
     let query=if m.search_text().is_empty() && !focused { "Ctrl+F: Search".to_string() } else { format!("Search: {}{}",m.search_text(),if focused {"_"} else {""}) };

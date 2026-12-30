@@ -28,6 +28,14 @@ const COLUMNS: [NativeColumn; 8] = [NativeColumn::Name,NativeColumn::Weight,Nati
 pub(crate) enum NativeFilter { #[default] All, Books, Aid, Mods, Notes, Quest, Medicine, Chems, Food, Alcohol }
 const FILTERS: [NativeFilter; 10] = [NativeFilter::All,NativeFilter::Books,NativeFilter::Aid,NativeFilter::Mods,NativeFilter::Notes,NativeFilter::Quest,NativeFilter::Medicine,NativeFilter::Chems,NativeFilter::Food,NativeFilter::Alcohol];
 impl NativeFilter {
+    pub(crate) fn for_category(category: Category) -> &'static [Self] {
+        match category {
+            Category::Aid => &[Self::All, Self::Aid, Self::Books, Self::Medicine, Self::Chems, Self::Food, Self::Alcohol],
+            Category::Misc => &[Self::All, Self::Mods, Self::Notes, Self::Quest],
+            _ => &[],
+        }
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self { Self::All=>"All",Self::Books=>"Skill publications",Self::Aid=>"Aid items",Self::Mods=>"Weapon mods",Self::Notes=>"Notes",Self::Quest=>"Quest items (Misc)",Self::Medicine=>"Medicine",Self::Chems=>"Chems",Self::Food=>"Food & drink",Self::Alcohol=>"Alcohol" }
     }
@@ -173,7 +181,10 @@ impl MenuModel {
             let mut fields=line.split_whitespace();
             let (Some(order),Some(filter))=(fields.next().and_then(|v|v.parse::<usize>().ok()),fields.next().and_then(|v|v.parse::<usize>().ok())) else { continue; };
             if order>0 { self.search.native_orders[i]=COLUMNS.get((order-1)/2).map(|&c|(c,(order-1)%2==1)); }
-            if let Some(&f)=FILTERS.get(filter) { self.search.native_filters[i]=f; }
+            let category = Category::ORDER[i];
+            if let Some(&filter) = FILTERS.get(filter).filter(|filter| NativeFilter::for_category(category).contains(filter)) {
+                self.search.native_filters[i] = filter;
+            }
         }
         self.search.changed=true;
         self.refresh(world)
@@ -223,12 +234,19 @@ impl MenuModel {
     pub(crate) fn set_native_filter(&mut self, world: &mut World<'_>, filter: NativeFilter) -> Result<bool, SearchError> {
         if self.quantity.is_some() { return Err(SearchError::QuantityOpen); }
         if self.mode!=Mode::Inventory { return Ok(false); }
-        let index=category_index(self.category[Side::Player as usize]);
-        if self.search.native_filters[index]==filter { return Ok(false); }
-        self.search.native_filters[index]=filter;
-        self.search.changed=true;
-        self.pointer_pick=false;
-        self.refresh(world).map_err(SearchError::Simulation)?;
+        let category = self.category[Side::Player as usize];
+        let index = category_index(category);
+        let old_filter = self.search.native_filters[index];
+        if old_filter == filter || !NativeFilter::for_category(category).contains(&filter) {
+            return Ok(false);
+        }
+        self.search.native_filters[index] = filter;
+        self.search.changed = true;
+        self.pointer_pick = false;
+        if let Err(error) = self.refresh(world) {
+            self.search.native_filters[index] = old_filter;
+            return Err(SearchError::Simulation(error));
+        }
         Ok(true)
     }
     pub fn search_text(&self) -> &str {

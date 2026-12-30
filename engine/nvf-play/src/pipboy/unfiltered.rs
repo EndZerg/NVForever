@@ -24,10 +24,12 @@ pub(super) fn register(app:&mut App){
     });
 }
 
+pub(super) const TITLE_FONT: usize = 8;
+
 /// Original compact 7×7 interface pictograms, rendered with native UI fills.
 /// These are not copied textures or substitute gameplay data.
 #[derive(Clone, Copy)]
-pub(super) enum Glyph { Status, Inventory, Data, Map, Radio, Heart, Bolt, Radiation, Bars, Gear, Faction, Clock, Terminal }
+pub(super) enum Glyph { Status, Inventory, Data, Map, Radio, Heart, Bolt, Radiation, Bars, Gear, Faction, Clock, Terminal, Load, Move, Shield, Armour }
 impl Glyph {
     fn rows(self) -> [u8; 7] {
         match self {
@@ -44,6 +46,10 @@ impl Glyph {
             Self::Faction => [0b0101010, 0b0101010, 0b0000000, 0b1111111, 0b1111111, 0b1010101, 0b1010101],
             Self::Clock => [0b0011100, 0b0101010, 0b1001001, 0b1001101, 0b1000001, 0b0100010, 0b0011100],
             Self::Terminal => [0b0011100, 0b0100010, 0b1101011, 0b1101011, 0b1101011, 0b0100010, 0b0011100],
+            Self::Load => [0b0011100, 0b0010100, 0b0011100, 0b0111110, 0b0111110, 0b1111111, 0b1111111],
+            Self::Move => [0b0001000, 0b0000000, 0b0111100, 0b1010111, 0b0011000, 0b0100100, 0b1000100],
+            Self::Shield => [0b1111111, 0b1000001, 0b1000001, 0b1000001, 0b0100010, 0b0010100, 0b0001000],
+            Self::Armour => [0b1100011, 0b1101011, 0b1101011, 0b1111111, 0b0111110, 0b0111110, 0b0111110],
         }
     }
 }
@@ -140,6 +146,7 @@ pub(super) fn draw(root:&mut ChildSpawnerCommands,c:&mut Ctx,page:Page,tab:usize
     let y=4.0;
     let bright=c.bright();
     let ink=crate::interface::pipboy_amber(frame::LINE);
+    c.line(root, frame::MAIN.min.x, y + height, frame::MAIN.width(), 2.0, ink);
     for (i,section) in Section::ALL.into_iter().enumerate(){
         let x=frame::MAIN.min.x+i as f32*cell;
         let width=cell-4.0;
@@ -147,11 +154,13 @@ pub(super) fn draw(root:&mut ChildSpawnerCommands,c:&mut Ctx,page:Page,tab:usize
         let color = if selected { bright } else { crate::interface::pipboy_amber(frame::DIMMED) };
         root.spawn((crate::interface::at(x,y,width,height),SectionButton(section),Pickable::default()))
             .with_children(|b|{
-                c.boxed(b,Rect::new(0.0,0.0,width,height),ink,
-                    selected.then_some(ink.with_alpha(0.38)));
-                if selected { c.line(b, 2.0, height - 4.0, width - 4.0, 2.0, bright); }
+                if selected {
+                    c.boxed(b, Rect::new(0.0, 0.0, width, height), bright, Some(ink.with_alpha(0.29)));
+                } else if i > 0 {
+                    c.line(b, 0.0, 7.0, 1.0, height - 13.0, ink);
+                }
                 glyph(b, c, section.icon(), Vec2::new(9.0, 9.0), 21.0, color);
-                c.compact_text(b, 2, section.name(), Rect::new(36.0, 5.0, width - 7.0, height - 5.0), Align::Centre, color);
+                c.compact_text(b, TITLE_FONT, section.name(), Rect::new(36.0, 5.0, width - 7.0, height - 5.0), Align::Centre, color);
             }).observe(click);
     }
 }

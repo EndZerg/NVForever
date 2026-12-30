@@ -414,6 +414,10 @@ fn unfiltered_inventory_sort_keeps_condition_and_mod_identity_and_rejects_stale_
     assert_eq!(m.native_order(),Some((NativeColumn::Condition,false)));
     assert_eq!(m.selected_row(Side::Player).unwrap().mods,2);
     assert_eq!(w.snapshot(),before);
+    assert!(m.apply(&mut w, Command::One).changed);
+    let equipped = m.selected_row(Side::Player).unwrap();
+    assert!(equipped.equipped);
+    assert_eq!((equipped.mods, equipped.condition), (2, Some(0.6)));
 }
 
 #[test]
@@ -449,8 +453,30 @@ fn unfiltered_inventory_malformed_preferences_are_bounded() {
     let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
     let before = w.snapshot();
     let mut m = MenuModel::open_inventory(&mut w).unwrap();
-    m.restore_native_preferences(&mut w, "invalid\n999999 999999\n0 0\n0 0\n0 0\n0 0\n16 9\n").unwrap();
+    m.restore_native_preferences(&mut w, "invalid\n999999 999999\n0 0\n0 3\n0 6\n0 1\n16 9\n").unwrap();
     assert!(m.native_loaded());
     assert_eq!(m.native_preferences(), "0 0\n".repeat(6));
+    assert_eq!(w.snapshot(), before);
+}
+
+#[test]
+fn unfiltered_inventory_filter_and_search_restore_without_using_items() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let before = w.snapshot();
+    let mut m = MenuModel::open_inventory(&mut w).unwrap();
+    m.apply(&mut w, Command::SetCategory(Side::Player, Category::Aid));
+    assert!(m.set_native_filter(&mut w, NativeFilter::Aid).unwrap());
+    assert!(!m.set_native_filter(&mut w, NativeFilter::Quest).unwrap());
+    m.set_search(&mut w, "AiD").unwrap();
+    assert_eq!(names(m.list(Side::Player)), [("Aid", 2)]);
+    let prefs = m.native_preferences();
+
+    let mut reopened = MenuModel::open_inventory(&mut w).unwrap();
+    reopened.restore_native_preferences(&mut w, &prefs).unwrap();
+    reopened.apply(&mut w, Command::SetCategory(Side::Player, Category::Aid));
+    assert_eq!(reopened.native_filter(), NativeFilter::Aid);
+    assert_eq!(reopened.search_text(), "");
+    assert_eq!(names(reopened.list(Side::Player)), [("Aid", 2)]);
     assert_eq!(w.snapshot(), before);
 }
