@@ -718,7 +718,7 @@ fn on_row_click(
     }
 }
 
-type ItemsDrawState<'w, 's> = (Res<'w, PipBoy>, Local<'s, String>, Local<'s, Option<crate::pad::Labels>>, Option<ResMut<'w, super::scrollbar::ItemsScroll>>, Option<Res<'w, crate::tiles::inventory_menu::InventorySearch>>);
+type ItemsDrawState<'w, 's> = (Res<'w, PipBoy>, Local<'s, String>, Local<'s, Option<crate::pad::Labels>>, Option<ResMut<'w, super::scrollbar::ItemsScroll>>, Option<Res<'w, crate::tiles::inventory_menu::InventorySearch>>, Option<Res<'w, crate::settings::SettingsFile>>);
 
 /// Cached heading figures and hotkey-panel icons from the last draw of the ITEMS page.
 #[derive(Default)]
@@ -746,7 +746,7 @@ pub(crate) fn draw(
     mut forms: Local<Option<super::stats::read::Forms>>,
     (repair, modding, mut script): (Res<super::repair::PipRepair>, Res<super::item_mod::PipItemMod>, Option<ResMut<crate::script::ScriptState>>),
     (hold, hotkeys, mut drawn): (Res<HotkeyHold>, Res<Hotkeys>, Local<DrawnState>),
-    (pip, mut logged, mut drawn_with, mut scroll, search): ItemsDrawState<'_, '_>,
+    (pip, mut logged, mut drawn_with, mut scroll, search, settings): ItemsDrawState<'_, '_>,
 ) {
     // Laid out in the Pip-Boy's screen texture, at its size whatever the UI scale (#1631).
     let _canvas = crate::interface::original_units();
@@ -797,9 +797,32 @@ pub(crate) fn draw(
         commands.entity(body).despawn_children().with_children(|p| super::repair::draw_list(p, &mut c, s, combat.as_deref()));
         return;
     }
-    let Some(m) = active.0.as_ref().filter(|m| m.mode == Mode::Inventory) else { return };
     let sim = sim.bypass_change_detection();
     let mut script = script.as_mut().map(|s| s.bypass_change_detection());
+    if modern.is_some() && hold.slot.is_none() {
+        if let Some(m)=active.bypass_change_detection().0.as_mut().filter(|m|m.mode==Mode::Inventory && m.quantity.is_none()) {
+            if !m.native_loaded() {
+                if let Some(rt)=script.as_ref().and_then(|s|s.rt.as_ref()) { m.set_native_aid_types(&rt.game); }
+                let prefs=unfiltered_inventory::read_preferences(settings.as_deref());
+                if let Err(e)=m.restore_native_preferences(&mut sim.world,&prefs) { warn!("unfiltered inventory preferences: {e}"); }
+                if let Some(rt)=script.as_mut().and_then(|s|s.rt.as_mut()) { crate::menu::sync_ysi_model(m,&mut rt.game); }
+            }
+            let figures=m.list(Side::Player).rows.iter().filter_map(|r| {
+                let c=combat.as_deref()?;
+                let w=c.forms.weapons.get(&r.item)?.modded(r.mods);
+                if r.kind!=Some(fnv_sim::forms::ItemKind::Weapon) || w.base_damage==0 { return None; }
+                let d=fnv_combat::damage::Attacker::default();
+                let skill=w.skill.as_deref().and_then(fnv_game::functions::av_by_name).map_or(d.skill, |code| crate::combat::actor_av(script.as_deref_mut(),sim,FormId::PLAYER_REF,code).unwrap_or(d.skill));
+                let crit=crate::combat::actor_av(script.as_deref_mut(),sim,FormId::PLAYER_REF,fnv_game::actor_values::CRITICAL_CHANCE).unwrap_or(c.rules.crit_luck_base+c.rules.crit_luck_mult*d.luck);
+                let condition=r.condition.unwrap_or(1.0);
+                let dam=card_damage(&c.rules,&w,condition,skill);
+                let dps=card_dps(&c.rules,&w,condition,skill,crit);
+                (dam.is_finite() && dps.is_finite()).then_some((r.units(),(dam,dps)))
+            }).collect();
+            m.set_native_weapon_figures(figures);
+        }
+    }
+    let Some(m) = active.0.as_ref().filter(|m| m.mode == Mode::Inventory) else { return };
     let caps = sim.world.item_count(FormId::PLAYER_REF, model::CAPS).unwrap_or(0);
     let selected = m.list(Side::Player).rows.get(m.selected[Side::Player as usize]);
     // Stock view reserves the DPS card for its skill badge; compact detail can show both.

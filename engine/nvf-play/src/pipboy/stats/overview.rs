@@ -83,8 +83,10 @@ fn text_button(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, label: &str) 
 fn paperdoll(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) -> bool {
     // Optional independent alpha-mask DDS in the player's data/mod directory.
     // No bundled game textures, no fake live equipment preview.
-    if c.image(p, RANGER_TEXTURE, at(130.0, 130.0, 110.0, 280.0), c.bright()).is_some() {
-        return true;
+    if let Some(size)=c.picture_size(RANGER_TEXTURE).filter(|s|s.x>0.0 && s.y>0.0) {
+        let factor=(110.0/size.x).min(280.0/size.y);
+        let fit=size*factor;
+        if c.image(p,RANGER_TEXTURE,at(185.0-fit.x/2.0,130.0+(280.0-fit.y)/2.0,fit.x,fit.y),c.bright()).is_some() { return true; }
     }
     // Fall back to the installed game's stock body textures until the Ranger artwork exists.
     let z = 0.77;

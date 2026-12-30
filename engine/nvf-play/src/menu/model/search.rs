@@ -1,7 +1,8 @@
 //! Transient item-menu filtering (native-menu-search.md); input/publication is separate.
 use super::{Category, FolderRow, Listing, MenuModel, Mode, Row, RowKey, Side};
 use fnv_sim::forms::ItemKind;
-use fnv_sim::{world::SimError, World};
+use fnv_sim::{world::SimError, FormId, World};
+use std::collections::BTreeMap;
 
 /// Mapped input budget, not an original-game limit.
 pub const MAX_SEARCH_CHARS: usize = 256;
@@ -14,30 +15,38 @@ pub(super) struct Search {
     changed: bool,
     native_orders: [Option<(NativeColumn, bool)>; 6],
     native_filters: [NativeFilter; 6],
+    native_aid: BTreeMap<FormId, NativeFilter>,
+    native_weapon: BTreeMap<super::Units, (f32,f32)>,
+    native_loaded: bool,
 }
 
 /// Explicit, unit-record columns; absent/invalid values always sort last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NativeColumn { Name, Weight, Value, Quantity, Condition, ValueWeight }
+pub(crate) enum NativeColumn { Name, Weight, Value, Quantity, Condition, ValueWeight, Damage, Dps }
+const COLUMNS: [NativeColumn; 8] = [NativeColumn::Name,NativeColumn::Weight,NativeColumn::Value,NativeColumn::Quantity,NativeColumn::Condition,NativeColumn::ValueWeight,NativeColumn::Damage,NativeColumn::Dps];
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum NativeFilter { #[default] All, Books, Aid, Mods, Notes, Quest }
+pub(crate) enum NativeFilter { #[default] All, Books, Aid, Mods, Notes, Quest, Medicine, Chems, Food, Alcohol }
+const FILTERS: [NativeFilter; 10] = [NativeFilter::All,NativeFilter::Books,NativeFilter::Aid,NativeFilter::Mods,NativeFilter::Notes,NativeFilter::Quest,NativeFilter::Medicine,NativeFilter::Chems,NativeFilter::Food,NativeFilter::Alcohol];
 impl NativeFilter {
     pub(crate) fn label(self) -> &'static str {
-        match self { Self::All=>"All",Self::Books=>"Skill publications",Self::Aid=>"Aid items",Self::Mods=>"Weapon mods",Self::Notes=>"Notes",Self::Quest=>"Quest items (Misc)" }
+        match self { Self::All=>"All",Self::Books=>"Skill publications",Self::Aid=>"Aid items",Self::Mods=>"Weapon mods",Self::Notes=>"Notes",Self::Quest=>"Quest items (Misc)",Self::Medicine=>"Medicine",Self::Chems=>"Chems",Self::Food=>"Food & drink",Self::Alcohol=>"Alcohol" }
     }
-    fn matches(self, r: &Row) -> bool {
+    fn matches(self, r: &Row, aid: &BTreeMap<FormId,NativeFilter>) -> bool {
         r.folder == Some(FolderRow::Back) || match self {
             Self::All=>true,Self::Books=>r.kind==Some(ItemKind::Book),Self::Aid=>r.kind==Some(ItemKind::Aid),
             Self::Mods=>r.kind==Some(ItemKind::ItemMod),Self::Notes=>r.kind==Some(ItemKind::Note),Self::Quest=>r.quest,
+            Self::Medicine|Self::Chems|Self::Food|Self::Alcohol=>r.kind==Some(ItemKind::Aid) && aid.get(&r.item)==Some(&self),
         }
     }
 }
 fn category_index(category: Category) -> usize {
     Category::ORDER.iter().position(|&c| c==category).unwrap_or(0)
 }
-fn number(r: &Row, column: NativeColumn) -> Option<f64> {
+fn number(r: &Row, column: NativeColumn, weapons: &BTreeMap<super::Units,(f32,f32)>) -> Option<f64> {
     let v=match column {
         NativeColumn::Name=>None,
+        NativeColumn::Damage=>weapons.get(&r.units()).map(|v| f64::from(v.0)),
+        NativeColumn::Dps=>weapons.get(&r.units()).map(|v| f64::from(v.1)),
         NativeColumn::Weight=>r.weight.map(f64::from).filter(|v| *v>=0.0),
         NativeColumn::Value=>r.value.map(f64::from),
         NativeColumn::Quantity=>Some(f64::from(r.count)),
@@ -53,7 +62,7 @@ fn compare_number(a: Option<f64>, b: Option<f64>, descending: bool) -> std::cmp:
         (None,None)=>std::cmp::Ordering::Equal,
     }
 }
-fn sort_native(rows: &mut [Row], column: NativeColumn, descending: bool) {
+fn sort_native(rows: &mut [Row], column: NativeColumn, descending: bool, weapons: &BTreeMap<super::Units,(f32,f32)>) {
     // All folder rows stay ahead of items in their original relative order.
     rows.sort_by(|a,b| match (a.folder.is_some(),b.folder.is_some()) {
         (true,true)=>std::cmp::Ordering::Equal,
@@ -63,7 +72,7 @@ fn sort_native(rows: &mut [Row], column: NativeColumn, descending: bool) {
                 let order=a.name.to_lowercase().cmp(&b.name.to_lowercase());
                 if descending { order.reverse() } else { order }
             } else {
-                compare_number(number(a,column),number(b,column),descending).then_with(|| a.name.cmp(&b.name))
+                compare_number(number(a,column,weapons),number(b,column,weapons),descending).then_with(|| a.name.cmp(&b.name))
             }
         }
     });
@@ -123,7 +132,7 @@ impl Search {
         }
         if let Some(category)=category {
             let filter=self.native_filters[category_index(category)];
-            if filter!=NativeFilter::All { lists[Side::Player as usize].rows.retain(|r| filter.matches(r)); }
+            if filter!=NativeFilter::All { lists[Side::Player as usize].rows.retain(|r| filter.matches(r,&self.native_aid)); }
         }
         self.changed = false;
     }
@@ -150,6 +159,44 @@ impl Selection {
 }
 
 impl MenuModel {
+    pub(crate) fn native_loaded(&self) -> bool { self.search.native_loaded }
+    pub(crate) fn native_preferences(&self) -> String {
+        self.search.native_orders.iter().zip(self.search.native_filters).map(|(order,filter)| {
+            let code=order.and_then(|(c,d)| COLUMNS.iter().position(|v| *v==c).map(|i| 1+i*2+usize::from(d))).unwrap_or(0);
+            let f=FILTERS.iter().position(|v| *v==filter).unwrap_or(0);
+            format!("{code} {f}\n")
+        }).collect()
+    }
+    pub(crate) fn restore_native_preferences(&mut self, world: &mut World<'_>, text: &str) -> Result<(), SimError> {
+        self.search.native_loaded=true;
+        for (i,line) in text.lines().take(6).enumerate() {
+            let mut fields=line.split_whitespace();
+            let (Some(order),Some(filter))=(fields.next().and_then(|v|v.parse::<usize>().ok()),fields.next().and_then(|v|v.parse::<usize>().ok())) else { continue; };
+            if order>0 { self.search.native_orders[i]=COLUMNS.get((order-1)/2).map(|&c|(c,(order-1)%2==1)); }
+            if let Some(&f)=FILTERS.get(filter) { self.search.native_filters[i]=f; }
+        }
+        self.search.changed=true;
+        self.refresh(world)
+    }
+    /// Reuse decoded ingestible metadata; unknown records remain in All/Aid rather than guessed.
+    pub(crate) fn set_native_aid_types(&mut self, game: &fnv_game::Game<'_>) {
+        use fnv_game::services as svc;
+        self.search.native_aid=game.data.ingestibles.keys().filter_map(|&id| {
+            let f=match game.item_service(id)? {
+                svc::FOOD=>NativeFilter::Food,svc::ALCOHOL=>NativeFilter::Alcohol,svc::STIMPAKS=>NativeFilter::Medicine,svc::CHEMS=>NativeFilter::Chems,_=>return None,
+            };
+            Some((id,f))
+        }).collect();
+    }
+    pub(crate) fn set_native_weapon_figures(&mut self, figures: BTreeMap<super::Units,(f32,f32)>) {
+        if self.search.native_weapon!=figures {
+            self.search.native_weapon=figures;
+            self.apply_native_order();
+        }
+    }
+    pub(crate) fn native_weapon_figures(&self, row: &Row) -> Option<(f32,f32)> {
+        self.search.native_weapon.get(&row.units()).copied()
+    }
     pub(crate) fn native_order(&self) -> Option<(NativeColumn,bool)> {
         self.search.native_orders[category_index(self.category[Side::Player as usize])]
     }
@@ -168,7 +215,7 @@ impl MenuModel {
         let Some((column,desc))=self.native_order() else { return; };
         let i=Side::Player as usize;
         let keep=self.search.capture(self,Side::Player);
-        sort_native(&mut self.lists[i].rows,column,desc);
+        sort_native(&mut self.lists[i].rows,column,desc,&self.search.native_weapon);
         if let Some(at)=keep.and_then(|k| k.find(&self.lists[i].rows)) { self.selected[i]=at; }
         self.pointer_pick=false;
         self.ensure_visible(Side::Player);
