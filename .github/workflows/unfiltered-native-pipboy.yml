@@ -41,6 +41,9 @@ jobs:
       - name: Focused native HUD and UI tests
         working-directory: engine
         run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support -- unfiltered
+      - name: Complete native play library regression suite
+        working-directory: engine
+        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support
       - name: Native play lint
         working-directory: engine
         run: cargo clippy --release --locked -p nvf-play --all-targets -- -D warnings
@@ -100,7 +103,7 @@ jobs:
           Settings > Unfiltered: enable Pip-Boy navigation preview.
           Use hand-built Pip-Boy pages, not active XML tile pages.
           Keep existing mods and original executable; test in an isolated profile.
-          This navigation milestone uses the previously verified HUD base,
+          This Pip-Boy integration test build uses the previously verified HUD base,
           not the newer separately developed Workbench checkpoint.
           Singleplayer only; no TTW. Restore the original executable if needed.
           "@ | Set-Content dist/unfiltered-pipboy/UNFILTERED-README.txt -Encoding utf8

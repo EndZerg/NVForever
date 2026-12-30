@@ -2355,6 +2355,55 @@ mod tests {
     }
 
     #[test]
+    fn unfiltered_radio_settings_persist_across_app_restart() {
+        let dir=std::env::temp_dir().join(format!("nvf-unfiltered-radio-settings-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path=dir.join("NVForever.ini");
+        std::fs::write(&path,"[Settings]\nunrelated-key=keep-me\n").unwrap();
+        let start=||{
+            let mut app=App::new();
+            app.init_resource::<SoundVolumes>();
+            app.insert_resource(crate::settings::SettingsFile(Some(path.clone())));
+            register_settings(&mut app);
+            crate::settings::apply_stored(app.world_mut());
+            app
+        };
+        {
+            let mut app=start();
+            let world=app.world_mut();
+            let settings=world.resource::<crate::settings::Settings>();
+            let level=settings.index("volume-pipboy-radio").unwrap();
+            let mute=settings.index("pipboy-radio-muted").unwrap();
+            let global=settings.index("volume-radio").unwrap();
+            assert!((crate::settings::set_slider(world,level,0.65).unwrap()-0.65).abs()<1e-5);
+            assert!((crate::settings::set_slider(world,global,0.40).unwrap()-0.40).abs()<1e-5);
+            assert_eq!(crate::settings::flip(world,mute),Some(true));
+        }
+        let text=std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("unrelated-key=keep-me"));
+        {
+            let mut app=start();
+            let world=app.world_mut();
+            let v=world.resource::<SoundVolumes>();
+            assert!(v.pipboy_radio_muted());
+            assert!((v.pipboy_radio_volume()-0.65).abs()<1e-5);
+            assert!((v.get(SoundCategory::Radio)-0.40).abs()<1e-5);
+            assert_eq!(v.pipboy_radio_gain(),0.0);
+            let mute=world.resource::<crate::settings::Settings>().index("pipboy-radio-muted").unwrap();
+            assert_eq!(crate::settings::flip(world,mute),Some(false));
+        }
+        {
+            let app=start();
+            let v=app.world().resource::<SoundVolumes>();
+            assert!(!v.pipboy_radio_muted());
+            assert!((v.pipboy_radio_gain()-0.65).abs()<1e-5);
+            assert!((v.get(SoundCategory::Radio)-0.40).abs()<1e-5);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_category_turned_down_is_heard_but_not_audible() {
         let volumes = SoundVolumes::default();
         volumes.set(SoundCategory::Radio, 0.0);

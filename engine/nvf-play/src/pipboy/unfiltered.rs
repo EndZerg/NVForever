@@ -113,7 +113,7 @@ pub struct StatusOverview;
 #[derive(Component)]
 pub struct InventoryOverview;
 
-/// Opt-in quest and notes presentation; maps and radio remain on their native path.
+/// Opt-in quest, notes and radio presentation over the original native model.
 #[derive(Component)]
 pub struct DataOverview;
 
@@ -137,8 +137,9 @@ fn click(
     map:Option<Res<super::data::DataState>>,coop:Option<Res<crate::lobby::CoopSwitch>>,
     mut out:MessageWriter<PipBoyInput>,
 ){
-    if !options.is_some_and(|o|o.enabled) || !pip.open() || pip.live
+    if event.button!=PointerButton::Primary || !options.is_some_and(|o|o.enabled) || !pip.open() || pip.live
         || coop.is_some_and(|c|c.on) || prompt.held(&active) || taken.taken()
+        || active.0.as_ref().is_some_and(|m|m.quantity.is_some())
         || repair.is_open() || mods.is_open() || map.is_some_and(|m|m.has_popup()){
         return;
     }
@@ -209,6 +210,34 @@ mod tests{
         pip.tabs[2]=3;
         assert_eq!(Section::Data.inputs(&pip),[None,None]);
         assert_eq!(Section::Radio.inputs(&pip),[None,Some(PipBoyInput::Tab(4))]);
+    }
+    #[test]
+    fn unfiltered_pipboy_all_section_transitions_preserve_other_native_tabs(){
+        // All 3 pages, every combination of remembered subtabs, all five destinations.
+        for page in Page::ALL {
+            for stats in 0..5 {
+                for items in 0..5 {
+                    for data in 0..5 {
+                        let start=[stats,items,data];
+                        for destination in Section::ALL {
+                            let mut pip=PipBoy{page,tabs:start,..Default::default()};
+                            let (target,tab)=destination.route(&pip);
+                            let inputs=destination.inputs(&pip);
+                            if start[target.index()]==tab {
+                                assert!(inputs[1].is_none(),"no repeated native Tab event");
+                            }
+                            for input in inputs.into_iter().flatten(){pip.apply(input);}
+                            assert_eq!((pip.page,pip.tab()),(target,tab));
+                            assert_eq!(Section::current(pip.page,pip.tab()),destination);
+                            for other in Page::ALL {
+                                if other!=target {assert_eq!(pip.tabs[other.index()],start[other.index()]);}
+                            }
+                            assert_eq!(destination.inputs(&pip),[None,None],"selecting active section is idempotent");
+                        }
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn unfiltered_pipboy_falls_back_for_xml_coop_live_and_modal(){
