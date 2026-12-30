@@ -77,6 +77,7 @@ use std::collections::BTreeMap;
 
 mod search;
 pub use search::{SearchError, MAX_SEARCH_CHARS};
+pub(crate) use search::{NativeColumn, NativeFilter};
 
 /// Rows the inventory (the Pip-Boy's ITEMS list) shows at once; the list scrolls to keep
 /// the selection visible. Its list is 468 high and a row 51 (`pipboy::items`).
@@ -1716,7 +1717,8 @@ impl MenuModel {
             }
         }
         let columns = self.columns();
-        self.search.filter(&mut self.lists, columns);
+        let native_category = (self.mode == Mode::Inventory).then_some(self.category[Side::Player as usize]);
+        self.search.filter(&mut self.lists, columns, native_category);
         for &side in columns {
             let i = side as usize;
             let rows = &self.lists[i].rows;
@@ -1727,6 +1729,7 @@ impl MenuModel {
             self.selected[i] = at.unwrap_or(self.selected[i]).min(rows.len().saturating_sub(1));
             self.ensure_visible(side);
         }
+        self.apply_native_order();
         self.encumbrance = world.encumbrance(PLAYER).map_err(|e| e.to_string());
         Ok(())
     }
@@ -1849,6 +1852,7 @@ impl MenuModel {
             self.selected[i] = at.unwrap_or(self.selected[i]).min(self.lists[i].rows.len().saturating_sub(1));
             self.ensure_visible(side);
         }
+        self.apply_native_order();
     }
 
     /// Group the player's Pip-Boy inventory rows into clickable ySI category and nested
@@ -1903,7 +1907,7 @@ impl MenuModel {
 
         // Active search at tab root keeps all matching items flat so players can search
         // across collapsed categories directly.
-        let searching = !self.search_text().is_empty();
+        let searching = !self.search_text().is_empty() || self.native_filter() != NativeFilter::All;
         if searching && self.folder.is_none() {
             let rows = &mut self.lists[i].rows;
             sort_rows_by(rows, sort_by_tag);

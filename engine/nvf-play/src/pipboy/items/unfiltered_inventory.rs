@@ -1,6 +1,7 @@
 //! Native inventory visual pass. No independent item list, transactions or synthetic stats.
 use super::{Align, Ctx, Info, Row, MenuModel, Side, Page, PipBoy, Hint, ROW_H, LIST, RowButton, on_row_over, on_touch_row_press, on_row_click};
 use crate::interface::{at, pipboy_amber as amber};
+use crate::menu::model::{NativeColumn, NativeFilter, RowKey};
 use bevy::prelude::*;
 
 const RAIL: Rect = Rect { min: Vec2::new(50.0, 50.0), max: Vec2::new(200.0, 595.0) };
@@ -39,7 +40,31 @@ fn category_click(
     }
 }
 
-fn category_rail(p: &mut ChildSpawnerCommands, c: &mut Ctx, tab: usize) {
+#[derive(Component)]
+struct SortHeader(NativeColumn);
+fn sort_click(event: On<PointerClick>, headers: Query<&SortHeader>, mut active: ResMut<crate::menu::ActiveMenu>, pip: Res<PipBoy>, hold: Res<super::HotkeyHold>) {
+    if event.button!=PointerButton::Primary || !pip.open() || pip.page!=Page::Items || hold.slot.is_some() { return; }
+    if let (Ok(header),Some(model))=(headers.get(event.entity),active.0.as_mut()) { model.set_native_order(header.0); }
+}
+
+#[derive(Component)]
+struct FilterButton(NativeFilter);
+fn filter_click(event: On<PointerClick>, buttons: Query<&FilterButton>, mut active: ResMut<crate::menu::ActiveMenu>, mut sim: ResMut<crate::sim::SimState>, mut script: Option<ResMut<crate::script::ScriptState>>, pip: Res<PipBoy>, hold: Res<super::HotkeyHold>) {
+    if event.button!=PointerButton::Primary || !pip.open() || pip.page!=Page::Items || hold.slot.is_some() { return; }
+    let (Ok(button),Some(model))=(buttons.get(event.entity),active.0.as_mut()) else { return; };
+    match model.set_native_filter(&mut sim.world,button.0) {
+        Ok(true)=>{
+            if let Some(rt)=script.as_mut().and_then(|s| s.bypass_change_detection().rt.as_mut()) {
+                let game=&mut rt.game;
+                model.apply_ysi_options(game.ysi_sort_inventory(),game.ysi_add_inventory_icons(),|item| game.ysi_item_display(item));
+            }
+        },
+        Ok(false)=>(),
+        Err(e)=>warn!("unfiltered inventory filter: {e}"),
+    }
+}
+
+fn category_rail(p: &mut ChildSpawnerCommands, c: &mut Ctx, tab: usize, m: &MenuModel) {
     panel(p, c, RAIL, "CATEGORIES");
     for (i, title) in ["Weapons", "Apparel", "Aid", "Misc", "Ammo"].into_iter().enumerate() {
         let y = 90.0 + i as f32 * 46.0;
@@ -49,6 +74,21 @@ fn category_rail(p: &mut ChildSpawnerCommands, c: &mut Ctx, tab: usize) {
         }
         label(p, c, title, Rect::new(r.min.x + 8.0, r.min.y + 3.0, r.max.x - 5.0, r.max.y - 3.0), Align::Left, if i == tab { c.bright() } else { amber(180.0) });
         p.spawn((at(r.min.x, r.min.y, r.width(), r.height()), CategoryTab(i), Pickable::default())).observe(category_click);
+    }
+    let filters: &[NativeFilter] = match tab {
+        2=>&[NativeFilter::All,NativeFilter::Aid,NativeFilter::Books],
+        3=>&[NativeFilter::All,NativeFilter::Mods,NativeFilter::Notes,NativeFilter::Quest],
+        _=>&[],
+    };
+    if !filters.is_empty() {
+        label(p,c,"FILTER",Rect::new(58.0,324.0,192.0,347.0),Align::Left,c.bright());
+        for (i,&filter) in filters.iter().enumerate() {
+            let y=350.0+i as f32*32.0;
+            let r=Rect::new(56.0,y,194.0,y+29.0);
+            if m.native_filter()==filter { c.boxed(p,r,c.bright(),Some(amber(65.0).with_alpha(0.35))); }
+            label(p,c,filter.label(),Rect::new(60.0,y+2.0,190.0,y+27.0),Align::Left,c.bright());
+            p.spawn((at(r.min.x,r.min.y,r.width(),r.height()),FilterButton(filter),Pickable::default())).observe(filter_click);
+        }
     }
 }
 
@@ -66,13 +106,17 @@ fn base_value(r: &Row) -> String {
     r.value.map_or("--".into(), |v| v.to_string())
 }
 
-fn table(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MenuModel, first: usize, tab: usize) {
+fn table(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MenuModel, first: usize, tab: usize, focused: bool) {
     panel(p, c, TABLE, "INVENTORY");
     let rows = &m.list(Side::Player).rows;
     let bright = c.bright();
-    label(p, c, "ITEM", Rect::new(236.0, 87.0, 425.0, 111.0), Align::Left, bright);
-    for (s,x,end) in [("WGT", 430.0, 484.0), ("VAL", 490.0, 550.0), ("QTY", 557.0, 609.0)] {
-        cell(p,c,s,x,end,87.0,bright);
+    let query=if m.search_text().is_empty() && !focused { "Ctrl+F: Search".to_string() } else { format!("Search: {}{}",m.search_text(),if focused {"_"} else {""}) };
+    c.boxed(p,Rect::new(221.0,53.0,613.0,80.0),if focused { bright } else { amber(110.0) },Some(amber(12.0)));
+    label(p,c,&query,Rect::new(226.0,55.0,608.0,78.0),Align::Left,bright);
+    for (s,column,x,end) in [("ITEM",NativeColumn::Name,236.0,376.0),("WGT",NativeColumn::Weight,380.0,424.0),("VAL",NativeColumn::Value,428.0,478.0),("QTY",NativeColumn::Quantity,482.0,523.0),("CND",NativeColumn::Condition,527.0,568.0),("V/W",NativeColumn::ValueWeight,572.0,609.0)] {
+        let title=if let Some((_,desc))=m.native_order().filter(|(col,_)| *col==column) { format!("{s}{}",if desc {"-"} else {"+"}) } else { s.to_string() };
+        label(p,c,&title,Rect::new(x,87.0,end,111.0),if column==NativeColumn::Name { Align::Left } else { Align::Right },bright);
+        p.spawn((at(x,84.0,end-x,30.0),SortHeader(column),Pickable::default())).observe(sort_click);
     }
     let mut fit = 0;
     for (i, r) in rows.iter().enumerate().skip(first) {
@@ -89,13 +133,19 @@ fn table(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MenuModel, first: usize,
         if let Some(icon) = r.ysi.as_ref().and_then(|d| d.icon.as_deref()).or(r.icon.as_deref()) {
             c.image(p, icon, at(240.0, y + 9.0, 29.0, 29.0), ink);
         }
-        label(p,c,&r.name,Rect::new(274.0,y+3.0,425.0,y+46.0),Align::Left,ink);
-        cell(p,c,&base_weight(r),430.0,484.0,y+12.0,ink);
-        cell(p,c,&base_value(r),490.0,550.0,y+12.0,ink);
+        label(p,c,&r.name,Rect::new(274.0,y+3.0,376.0,y+46.0),Align::Left,ink);
+        cell(p,c,&base_weight(r),380.0,424.0,y+12.0,ink);
+        cell(p,c,&base_value(r),428.0,478.0,y+12.0,ink);
         let qty = if r.folder.is_some() { "--".into() } else { r.count.to_string() };
-        cell(p,c,&qty,557.0,609.0,y+12.0,ink);
+        cell(p,c,&qty,482.0,523.0,y+12.0,ink);
+        let condition=r.condition.filter(|v| v.is_finite()).map_or("--".into(),|v|format!("{:.0}%",v*100.0));
+        cell(p,c,&condition,527.0,568.0,y+12.0,ink);
+        let ratio=r.value.zip(r.weight).filter(|(_,w)| w.is_finite() && *w>0.0).map_or("--".into(),|(v,w)|format!("{:.1}",f64::from(v)/f64::from(w)));
+        cell(p,c,&ratio,572.0,609.0,y+12.0,ink);
         // Keep the exact native row index, touch capture, hover and selection observers.
-        p.spawn((at(228.0, y, 386.0, ROW_H), RowButton(i), Pickable::default())).observe(on_row_over).observe(on_touch_row_press).observe(on_row_click);
+        if let Some(key)=RowKey::at(rows,i) {
+            p.spawn((at(228.0, y, 386.0, ROW_H), RowButton(i), super::NativeRowKey(key), Pickable::default())).observe(on_row_over).observe(on_touch_row_press).observe(on_row_click);
+        }
     }
     if let Some((from, part)) = super::scroll_part(first, fit, rows.len()) {
         let x = 209.0;
@@ -174,9 +224,9 @@ fn preview(p: &mut ChildSpawnerCommands,c: &mut Ctx,r: Option<&Row>,i: Option<&I
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw(p: &mut ChildSpawnerCommands,c: &mut Ctx,m: &MenuModel,first: usize,tab: usize,r: Option<&Row>,i: Option<&Info>,description: &str,caps: i32,hints: &[Hint]) {
-    category_rail(p,c,tab);
-    table(p,c,m,first,tab);
+pub(super) fn draw(p: &mut ChildSpawnerCommands,c: &mut Ctx,m: &MenuModel,first: usize,tab: usize,r: Option<&Row>,i: Option<&Info>,description: &str,caps: i32,hints: &[Hint],focused: bool) {
+    category_rail(p,c,tab,m);
+    table(p,c,m,first,tab,focused);
     preview(p,c,r,i,description);
     let footer=format!("Weight {}   Caps {caps}",super::wg_text(m));
     label(p,c,&footer,Rect::new(50.0,599.0,360.0,629.0),Align::Left,c.bright());

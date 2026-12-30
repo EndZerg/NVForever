@@ -198,7 +198,7 @@ fn reputation(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &
             text_button(p, c, r, label);
             p.spawn((at(r.min.x, r.min.y, r.width(), r.height()), RepStep(by), Pickable::default())).observe(rep_click);
         }
-        let count = format!("{}-{} / {}", v.overview_top + 1, (v.overview_top + REP_ROWS).min(list.len()), list.len());
+        let count = format!("F/I  {}-{} / {}", v.overview_top + 1, (v.overview_top + REP_ROWS).min(list.len()), list.len());
         c.compact_text(p, FONT, &count, Rect::new(REP.min.x + 81.0, REP_FOOT + 4.0, REP.max.x - 81.0, 550.0), Align::Centre, c.bright());
     }
 }

@@ -552,6 +552,12 @@ pub fn info_of(r: &Row, combat: Option<&crate::combat::Combat>, sim: &mut SimSta
 #[derive(Component, Clone, Copy)]
 struct RowButton(usize);
 
+#[derive(Component, Clone, Copy)]
+struct NativeRowKey(model::RowKey);
+fn native_guard(index: usize, key: model::RowKey, then: u8) -> model::RowGuard {
+    model::RowGuard { mode: Mode::Inventory, side: Side::Player, index, key, selected: false, then }
+}
+
 /// The ITEMS page's keys and wheel, while it is shown.
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
@@ -644,12 +650,13 @@ pub fn keys(
 /// (`super::hover_takes`: the list redrawn under a resting pointer as the keys or the D-pad
 /// step it leaves their choice alone, #2310) and the wheel does not hold it
 /// (`crate::menu::WheelHold`: a list redrawn under a resting pointer would undo the wheel).
-fn on_row_over(over: On<PointerOver>, rows: Query<&RowButton>, active: Res<ActiveMenu>, hold: Option<Res<crate::menu::WheelHold>>, moved: Option<Res<super::PointerMoved>>, mut out: MessageWriter<MenuInput>) {
+fn on_row_over(over: On<PointerOver>, rows: Query<(&RowButton, Option<&NativeRowKey>)>, active: Res<ActiveMenu>, hold: Option<Res<crate::menu::WheelHold>>, moved: Option<Res<super::PointerMoved>>, mut out: MessageWriter<MenuInput>) {
     if hold.is_some_and(|h| h.held()) || !super::hover_takes(moved.as_deref()) {
         return;
     }
-    let (Ok(r), Some(m)) = (rows.get(over.entity), active.0.as_ref()) else { return };
+    let (Ok((r,key)), Some(m)) = (rows.get(over.entity), active.0.as_ref()) else { return };
     if m.selected[Side::Player as usize] != r.0 {
+        if let Some(key)=key { let g=native_guard(r.0,key.0,1); if !m.row_is(&g) { return; } out.write(MenuInput(Command::Expect(g))); }
         out.write(MenuInput(Command::Hover(Side::Player, r.0)));
     }
 }
@@ -657,9 +664,11 @@ fn on_row_over(over: On<PointerOver>, rows: Query<&RowButton>, active: Res<Activ
 /// A left click selects the row (and on the selected row acts on it); with a hotkey's key
 /// held, it puts the row's item in that slot instead (`super::hotkey_panel`). A right
 /// click selects the row without acting and drops one, with Shift the stack (module notes).
-fn on_touch_row_press(press: On<PointerPress>, rows: Query<&RowButton>, active: Res<ActiveMenu>, mut touch: Option<ResMut<super::touch_items::TouchItems>>, admission: super::touch_items::Admission) {
+fn on_touch_row_press(press: On<PointerPress>, rows: Query<(&RowButton, Option<&NativeRowKey>)>, active: Res<ActiveMenu>, mut touch: Option<ResMut<super::touch_items::TouchItems>>, admission: super::touch_items::Admission) {
     if press.pointer.id!=super::touch_items::POINTER || press.button!=PointerButton::Primary || !admission.allows() {return;}
-    if let (Some(touch),Ok(row),Some(menu))=(touch.as_deref_mut(),rows.get(press.entity),active.0.as_ref()) {touch.capture_row(menu,row.0);}
+    if let (Some(touch),Ok((row,key)),Some(menu))=(touch.as_deref_mut(),rows.get(press.entity),active.0.as_ref()) {
+        if key.is_none_or(|key| menu.row_is(&native_guard(row.0,key.0,1))) { touch.capture_row(menu,row.0); }
+    }
 }
 
 #[cfg(test)]
@@ -668,7 +677,7 @@ pub(super) fn binding_fixture_row(world: &mut World, index: usize) -> Entity {
 }
 fn on_row_click(
     click: On<PointerClick>,
-    (rows, active): (Query<&RowButton>, Res<ActiveMenu>),
+    (rows, active): (Query<(&RowButton, Option<&NativeRowKey>)>, Res<ActiveMenu>),
     keys: crate::pad::PageKeys,
     (mut hold, mut hotkeys): (ResMut<HotkeyHold>, ResMut<Hotkeys>),
     mut out: MessageWriter<MenuInput>,
@@ -683,11 +692,13 @@ fn on_row_click(
     }
     // The player's tweak: a right click does not drop [design: docs/design/tweaks.md].
     let no_right_drop = tweaks.as_ref().is_some_and(|t| t.no_right_click_drop);
-    let Ok(r) = rows.get(click.entity) else { return };
+    let Ok((r,key)) = rows.get(click.entity) else { return };
+    if key.is_some_and(|k| !active.0.as_ref().is_some_and(|m| m.row_is(&native_guard(r.0,k.0,1)))) { return; }
     if click.button == PointerButton::Secondary && !no_right_drop {
         if hold.slot.is_none() {
             let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
             let ctrl = active.0.as_ref().is_some_and(|m| m.qtt_select_short_keys) && keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+            if let Some(key)=key { out.write(MenuInput(Command::Expect(native_guard(r.0,key.0,2)))); }
             out.write(MenuInput(Command::Hover(Side::Player, r.0)));
             out.write(MenuInput(if shift { Command::DropStack } else if ctrl { Command::DropSingle } else { Command::Drop }));
         }
@@ -701,12 +712,13 @@ fn on_row_click(
         }
         Some(_) => {}
         None => {
+            if let Some(key)=key { out.write(MenuInput(Command::Expect(native_guard(r.0,key.0,1)))); }
             out.write(MenuInput(Command::Select(Side::Player, r.0)));
         }
     }
 }
 
-type ItemsDrawState<'w, 's> = (Res<'w, PipBoy>, Local<'s, String>, Local<'s, Option<crate::pad::Labels>>, Option<ResMut<'w, super::scrollbar::ItemsScroll>>);
+type ItemsDrawState<'w, 's> = (Res<'w, PipBoy>, Local<'s, String>, Local<'s, Option<crate::pad::Labels>>, Option<ResMut<'w, super::scrollbar::ItemsScroll>>, Option<Res<'w, crate::tiles::inventory_menu::InventorySearch>>);
 
 /// Cached heading figures and hotkey-panel icons from the last draw of the ITEMS page.
 #[derive(Default)]
@@ -733,7 +745,7 @@ pub fn draw(
     mut forms: Local<Option<super::stats::read::Forms>>,
     (repair, modding, mut script): (Res<super::repair::PipRepair>, Res<super::item_mod::PipItemMod>, Option<ResMut<crate::script::ScriptState>>),
     (hold, hotkeys, mut drawn): (Res<HotkeyHold>, Res<Hotkeys>, Local<DrawnState>),
-    (pip, mut logged, mut drawn_with, mut scroll): ItemsDrawState<'_, '_>,
+    (pip, mut logged, mut drawn_with, mut scroll, search): ItemsDrawState<'_, '_>,
 ) {
     // Laid out in the Pip-Boy's screen texture, at its size whatever the UI scale (#1631).
     let _canvas = crate::interface::original_units();
@@ -757,7 +769,7 @@ pub fn draw(
     if now_panel_icons.is_none() {
         drawn.panel_icons = None;
     }
-    if added.get(body).is_err() && !relabelled && !refigured && !reiconed && !active.is_changed() && !repair.is_changed() && !modding.is_changed() && !hold.is_changed() && !hotkeys.is_changed() && scroll.as_ref().is_none_or(|s| !s.is_changed()) {
+    if added.get(body).is_err() && !search.as_ref().is_some_and(|s| s.is_changed()) && !relabelled && !refigured && !reiconed && !active.is_changed() && !repair.is_changed() && !modding.is_changed() && !hold.is_changed() && !hotkeys.is_changed() && scroll.as_ref().is_none_or(|s| !s.is_changed()) {
         return;
     }
     if forms.is_none() {
@@ -829,7 +841,7 @@ pub fn draw(
     }
     commands.entity(body).despawn_children().with_children(|p| {
         if compact {
-            unfiltered_inventory::draw(p, &mut c, m, first, pip.tab(), selected, info.as_ref().map(|(_, i)| i), &description, caps, &hints);
+            unfiltered_inventory::draw(p, &mut c, m, first, pip.tab(), selected, info.as_ref().map(|(_, i)| i), &description, caps, &hints, search.as_ref().is_some_and(|s| s.focused()));
             return;
         }
         let cards = [

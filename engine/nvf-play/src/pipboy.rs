@@ -67,6 +67,7 @@ pub mod stats;
 mod test_aid;
 pub mod transition;
 mod unfiltered;
+pub(crate) use unfiltered::InventoryOverview;
 
 use crate::control::{PlayerControl, Pov};
 use fnv_game::game::menus;

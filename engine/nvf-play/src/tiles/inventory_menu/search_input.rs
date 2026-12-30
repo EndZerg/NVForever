@@ -36,6 +36,7 @@ pub(crate) struct Search {
 }
 
 impl Search {
+    pub(crate) fn focused(&self) -> bool { self.focused }
     pub(crate) fn holds_key(&self, key: KeyCode) -> bool {
         self.held.contains(&key)
     }
@@ -171,9 +172,11 @@ fn read(
         Option<ResMut<KeyboardCapture>>,
     ),
     owners: Owners,
+    native: Query<(), With<crate::pipboy::InventoryOverview>>,
 ) {
     let lost_focus = lost.read().count() != 0;
-    let items = on_items(&pip, &switch);
+    let native_items = !native.is_empty() && pip.open() && pip.page == Page::Items;
+    let items = on_items(&pip, &switch) || native_items;
     if !items && search.held.is_empty() {
         if let Some(alt) = typed.read().filter(|e| e.key_code == KeyCode::AltRight).last() {
             search.alt_graph = alt.state.is_pressed() && alt.logical_key == Key::AltGraph;
@@ -256,7 +259,7 @@ fn read(
     else {
         return;
     };
-    if !game.tweaks.menu_search || !items {
+    if (!game.tweaks.menu_search && !native_items) || !items {
         return;
     }
     let blocked = lost_focus
@@ -270,8 +273,7 @@ fn read(
             .0
             .as_ref()
             .is_none_or(|m| m.mode != Mode::Inventory || m.quantity.is_some())
-        || tiles.shown.is_none_or(|menu| !game.ui_tree.is_live(menu))
-        || game.ui_tree.find_tile(BAR).is_none();
+        || (!native_items && (tiles.shown.is_none_or(|menu| !game.ui_tree.is_live(menu)) || game.ui_tree.find_tile(BAR).is_none()));
     if blocked {
         if std::mem::take(&mut search.focused) {
             let query = inventory(&mut active).map_or("", |model| model.search_text());
@@ -393,6 +395,7 @@ fn finish(
     mut search: ResMut<Search>,
     (pip, switch): (Res<PipBoy>, Res<TileMenus>),
     (script, active, sim): InventoryState,
+    native: Query<(), With<crate::pipboy::InventoryOverview>>,
 ) {
     if !search.used {
         return;
@@ -410,9 +413,10 @@ fn finish(
         reset_page(&mut search);
         return;
     };
-    let enabled = game.tweaks.menu_search;
+    let native_items = !native.is_empty() && pip.open() && pip.page == Page::Items;
+    let enabled = game.tweaks.menu_search || native_items;
     search.clear |= !enabled
-        || !on_items(&pip, &switch)
+        || !(on_items(&pip, &switch) || native_items)
         || active.0.as_ref().is_none_or(|m| m.mode != Mode::Inventory);
     if !search.clear {
         return;
