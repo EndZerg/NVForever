@@ -22,6 +22,7 @@ fn panel(p: &mut ChildSpawnerCommands, c: &mut Ctx, r: Rect, title: &str) {
 #[derive(Component)]
 struct CategoryTab(usize);
 
+#[allow(clippy::too_many_arguments)]
 fn category_click(
     event: On<PointerClick>, tabs: Query<&CategoryTab>, pip: Res<PipBoy>,
     active: Res<crate::menu::ActiveMenu>, taken: Res<super::super::KeysTaken>,
@@ -33,8 +34,8 @@ fn category_click(
         || !active.0.as_ref().is_some_and(|m| m.mode == super::Mode::Inventory && m.quantity.is_none()) {
         return;
     }
-    if let Ok(tab) = tabs.get(event.entity) {
-        if tab.0 != pip.tab() { out.write(super::super::PipBoyInput::Tab(tab.0)); }
+    if let Some(tab) = tabs.get(event.entity).ok().filter(|tab| tab.0 != pip.tab()) {
+        out.write(super::super::PipBoyInput::Tab(tab.0));
     }
 }
 
@@ -100,9 +101,15 @@ fn table(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MenuModel, first: usize,
         let x = 209.0;
         let height = LIST.height();
         p.spawn((at(x,TOP,18.0,height), Pickable::IGNORE)).with_children(|b| {
-            super::super::data::scroll_bar(b,c,0.0,height,from,part);
             let (mt,mh) = super::super::data::bar_marker(height,from,part);
             let (tt,tb) = super::super::data::bar_track(height);
+            // Stock arrow textures are 32 units wide; draw them within the 18-unit
+            // compact hit area instead of overlapping the item-row pick targets.
+            let ah = tt - 4.0;
+            let ink = amber(160.0);
+            c.image(b, "Interface\\Shared\\scrollbar\\arrow_up.dds", at(0.0,0.0,18.0,ah), ink);
+            c.image(b, "Interface\\Shared\\scrollbar\\arrow_down.dds", at(0.0,height-ah,18.0,ah), ink);
+            c.line(b,8.0,mt,2.0,mh.min(tb-mt).max(0.0),ink);
             super::super::scrollbar::hits(b,Page::Items,tab,Rect::new(0.0,0.0,18.0,height),
                 Rect::new(0.0,tt,18.0,tb), Rect::new(0.0,mt,18.0,(mt+mh).min(tb)), Vec2::new(x,TOP));
         });
@@ -121,13 +128,14 @@ fn preview(p: &mut ChildSpawnerCommands,c: &mut Ctx,r: Option<&Row>,i: Option<&I
     panel(p,c,DETAIL,"SELECTED ITEM");
     let (Some(r),Some(i))=(r,i) else { return; };
     label(p,c,&r.name,Rect::new(637.0,87.0,896.0,119.0),Align::Left,c.bright());
-    if let Some(icon)=r.icon.as_deref() {
-        // Preserve the item's real icon and its aspect ratio.
-        if let Some(size)=c.picture_size(icon).filter(|s| s.x > 0.0 && s.y > 0.0) {
-            let scale=(234.0/size.x).min(135.0/size.y);
-            let size=size*scale;
-            c.image(p,icon,at(DETAIL.center().x-size.x/2.0,123.0+(135.0-size.y)/2.0,size.x,size.y),c.bright());
-        }
+    // Preserve the item's real icon and its aspect ratio.
+    let picture = r.icon.as_deref().and_then(|icon| {
+        c.picture_size(icon).filter(|s| s.x > 0.0 && s.y > 0.0).map(|size| (icon, size))
+    });
+    if let Some((icon,size))=picture {
+        let scale=(234.0/size.x).min(135.0/size.y);
+        let size=size*scale;
+        c.image(p,icon,at(DETAIL.center().x-size.x/2.0,123.0+(135.0-size.y)/2.0,size.x,size.y),c.bright());
     }
     let mut y=267.0;
     if let Some((_,title,value))=&i.first { detail_line(p,c,y,title,value); y+=25.0; }
@@ -172,8 +180,11 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands,c: &mut Ctx,m: &MenuModel,first:
     preview(p,c,r,i,description);
     let footer=format!("Weight {}   Caps {caps}",super::wg_text(m));
     label(p,c,&footer,Rect::new(50.0,599.0,360.0,629.0),Align::Left,c.bright());
-    let keys=hints.iter().map(Hint::text).collect::<Vec<_>>().join("   ");
-    label(p,c,&keys,Rect::new(365.0,599.0,905.0,629.0),Align::Right,c.bright());
+    let width=540.0/hints.len().max(1) as f32;
+    for (n,hint) in hints.iter().enumerate() {
+        let x=365.0+n as f32*width;
+        label(p,c,&hint.text(),Rect::new(x+3.0,599.0,x+width-3.0,629.0),Align::Centre,hint.color(c.kit.text()));
+    }
     // WGT/VAL columns are per-record unit figures; selected item's native card applies
     // the game's counted-weight and single/stack tweaks. Do not equate the two.
     label(p,c,"Table: unit record values",Rect::new(57.0,530.0,193.0,574.0),Align::Left,amber(170.0));
@@ -182,7 +193,8 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands,c: &mut Ctx,m: &MenuModel,first:
 #[cfg(test)]
 #[test]
 fn unfiltered_inventory_panels_and_rows_fit() {
-    assert!(RAIL.max.x<TABLE.min.x && TABLE.max.x<DETAIL.min.x);
+    let panels=[RAIL,TABLE,DETAIL];
+    assert!(panels.windows(2).all(|p| p[0].max.x<p[1].min.x));
     assert!(TOP+LIST.height()<=TABLE.max.y);
     assert_eq!((LIST.height()/ROW_H).floor() as usize,9);
     assert!(DETAIL.max.x<=super::super::frame::MAIN.max.x);

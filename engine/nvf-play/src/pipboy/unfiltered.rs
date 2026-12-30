@@ -103,7 +103,7 @@ pub struct StatusOverview;
 
 /// Opt-in native inventory presentation; the existing MenuModel remains authoritative.
 #[derive(Component)]
-pub(super) struct InventoryOverview;
+pub struct InventoryOverview;
 
 #[derive(Component)]
 struct SectionButton(Section);

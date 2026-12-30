@@ -787,10 +787,10 @@ pub fn draw(
     let mut script = script.as_mut().map(|s| s.bypass_change_detection());
     let caps = sim.world.item_count(FormId::PLAYER_REF, model::CAPS).unwrap_or(0);
     let selected = m.list(Side::Player).rows.get(m.selected[Side::Player as usize]);
-    // No DPS on this page: the skill badge stands over DAM (`item_info`).
+    // Stock view reserves the DPS card for its skill badge; compact detail can show both.
     let info = selected.map(|r| {
         let mut i = info_of(r, combat.as_deref(), sim, forms.as_mut(), script.as_deref_mut());
-        if modern.is_none() { i.dps = None; }
+        if modern.is_none() || hold.slot.is_some() { i.dps = None; }
         (r.icon.clone(), i)
     });
     let description = if modern.is_some() {
