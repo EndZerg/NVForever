@@ -1406,15 +1406,16 @@ fn active_radio_track<'a>(
     Some((station, form, played.file.as_str(), played.injected))
 }
 
+/// Personal attenuation applies only to the two reserved Pip-Boy receiver keys.
+fn receiver_gain(key:u32,gain:f32,personal:f32)->f32 {
+    if matches!(key,PIPBOY|PIPBOY_STATIC) {gain*personal} else {gain}
+}
+
 /// The level the Pip-Boy plays a line or song of the station it is tuned to (`tuned`:
 /// placed reference and base) at now, after the volumes, the conversation tweak,
 /// reception's static and the player's Radio volume: `None` when it plays none of that
 /// station's (between lines, static, a line still being read, or one of a station tuned
 /// away from).
-fn receiver_gain(key:u32,gain:f32,personal:f32)->f32 {
-    if matches!(key,PIPBOY|PIPBOY_STATIC) {gain*personal} else {gain}
-}
-
 fn pipboy_line_gain(playing: &HashMap<u32, Playing>, tuned: Option<(FormId, u32)>, radio_volume: f32) -> Option<f32> {
     let (_, base) = tuned?;
     let p = playing.get(&PIPBOY).filter(|p| p.station == base && matches!(p.track, Track::Line { .. }))?;
@@ -1609,8 +1610,7 @@ pub fn sync_codemod_radio_stations(
     places: Option<Res<RadioPlaces>>,
     phase4b: Option<Res<crate::codemod_p4b::Phase4bBridge>>,
     mut layered_assets: ResMut<Assets<crate::music::LayeredMusic>>,
-    tweaks: Option<Res<crate::tweaks::TweakSettings>>,
-    volumes: Option<Res<crate::audio_out::SoundVolumes>>,
+    (tweaks, volumes): (Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::audio_out::SoundVolumes>>),
 ) {
     let Some(bridge) = phase4b else {
         return;
