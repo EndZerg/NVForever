@@ -489,14 +489,14 @@ fn unfiltered_inventory_stock_fallback_suspends_without_erasing_preferences() {
     let before=w.snapshot();
     m.restore_native_preferences(&mut w,"").unwrap();
     m.apply(&mut w,Command::SetCategory(Side::Player,Category::Aid));
-    let stock=names(m.list(Side::Player));
+    let stock: Vec<_> = names(m.list(Side::Player)).into_iter().map(|(name,count)| (name.to_owned(),count)).collect();
     assert!(!stock.is_empty());
     assert!(m.set_native_filter(&mut w,NativeFilter::Food).unwrap());
     m.set_native_order(NativeColumn::Value);
     assert!(m.list(Side::Player).rows.is_empty());
     let prefs=m.native_preferences();
     assert!(m.set_native_suspended(&mut w,true).unwrap());
-    assert_eq!(names(m.list(Side::Player)),stock);
+    assert_eq!(names(m.list(Side::Player)),stock.iter().map(|(name,count)| (name.as_str(),*count)).collect::<Vec<_>>());
     assert_eq!(m.native_order(),None);
     assert_eq!(m.native_filter(),NativeFilter::All);
     assert_eq!(m.native_preferences(),prefs);
