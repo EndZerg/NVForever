@@ -55,7 +55,7 @@ fn category_click(
 #[derive(Component)]
 struct SortHeader(NativeColumn);
 fn sort_click(event: On<PointerClick>, headers: Query<&SortHeader>, mut active: ResMut<crate::menu::ActiveMenu>, pip: Res<PipBoy>, hold: Res<super::HotkeyHold>, settings: Option<Res<crate::settings::SettingsFile>>, taken: Res<super::super::KeysTaken>) {
-    if event.button!=PointerButton::Primary || !pip.open() || pip.page!=Page::Items || hold.slot.is_some() || taken.taken() { return; }
+    if event.button!=PointerButton::Primary || !pip.open() || pip.page!=Page::Items || pip.live || hold.slot.is_some() || taken.taken() { return; }
     if let (Ok(header),Some(model))=(headers.get(event.entity),active.0.as_mut().filter(|m|m.mode==super::Mode::Inventory && m.quantity.is_none())) {
         model.set_native_order(header.0);
         save_preferences(settings.as_deref(),model);
@@ -65,9 +65,9 @@ fn sort_click(event: On<PointerClick>, headers: Query<&SortHeader>, mut active: 
 #[derive(Component)]
 struct FilterButton(NativeFilter);
 #[allow(clippy::too_many_arguments)]
-fn filter_click(event: On<PointerClick>, buttons: Query<&FilterButton>, mut active: ResMut<crate::menu::ActiveMenu>, mut sim: ResMut<crate::sim::SimState>, mut script: Option<ResMut<crate::script::ScriptState>>, pip: Res<PipBoy>, hold: Res<super::HotkeyHold>, settings: Option<Res<crate::settings::SettingsFile>>) {
-    if event.button!=PointerButton::Primary || !pip.open() || pip.page!=Page::Items || hold.slot.is_some() { return; }
-    let (Ok(button),Some(model))=(buttons.get(event.entity),active.0.as_mut()) else { return; };
+fn filter_click(event: On<PointerClick>, buttons: Query<&FilterButton>, mut active: ResMut<crate::menu::ActiveMenu>, mut sim: ResMut<crate::sim::SimState>, mut script: Option<ResMut<crate::script::ScriptState>>, pip: Res<PipBoy>, hold: Res<super::HotkeyHold>, settings: Option<Res<crate::settings::SettingsFile>>, taken: Res<super::super::KeysTaken>) {
+    if event.button!=PointerButton::Primary || !pip.open() || pip.page!=Page::Items || pip.live || hold.slot.is_some() || taken.taken() { return; }
+    let (Ok(button),Some(model))=(buttons.get(event.entity),active.0.as_mut().filter(|m|m.mode==super::Mode::Inventory && m.quantity.is_none())) else { return; };
     if let Some(rt)=script.as_ref().and_then(|s|s.rt.as_ref()) { model.set_native_aid_types(&rt.game); }
     match model.set_native_filter(&mut sim.world,button.0) {
         Ok(true)=>{

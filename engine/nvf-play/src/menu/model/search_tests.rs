@@ -415,3 +415,42 @@ fn unfiltered_inventory_sort_keeps_condition_and_mod_identity_and_rejects_stale_
     assert_eq!(m.selected_row(Side::Player).unwrap().mods,2);
     assert_eq!(w.snapshot(),before);
 }
+
+#[test]
+fn unfiltered_inventory_weapon_columns_and_preferences_round_trip() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    w.add_item_extra(PLAYER, FormId(RIFLE), 1, Extra { condition: Some(0.4), ..Extra::default() }).unwrap();
+    w.add_item_extra(PLAYER, FormId(RIFLE), 1, Extra { condition: Some(0.6), mods: 2, ..Extra::default() }).unwrap();
+    let before = w.snapshot();
+    let mut m = MenuModel::open_inventory(&mut w).unwrap();
+    m.apply(&mut w, Command::SetCategory(Side::Player, Category::Weapons));
+    let figures = m.list(Side::Player).rows.iter().filter(|r| r.item == FormId(RIFLE))
+        .map(|r| (r.units(), if r.mods == 2 { (30.0, 60.0) } else { (20.0, 40.0) })).collect();
+    m.set_native_weapon_figures(figures);
+    let i = Side::Player as usize;
+    m.selected[i] = m.list(Side::Player).rows.iter().position(|r| r.mods == 2).unwrap();
+    m.set_native_order(NativeColumn::Dps);
+    assert_eq!(m.list(Side::Player).rows[0].mods, 2);
+    m.set_native_order(NativeColumn::Dps);
+    assert_eq!(m.selected_row(Side::Player).unwrap().mods, 2);
+    assert_eq!(m.list(Side::Player).rows[0].condition, Some(0.4));
+    let saved = m.native_preferences();
+    let mut reopened = MenuModel::open_inventory(&mut w).unwrap();
+    reopened.restore_native_preferences(&mut w, &saved).unwrap();
+    reopened.apply(&mut w, Command::SetCategory(Side::Player, Category::Weapons));
+    assert_eq!(reopened.native_order(), Some((NativeColumn::Dps, false)));
+    assert_eq!(reopened.native_preferences(), saved);
+    assert_eq!(w.snapshot(), before);
+}
+#[test]
+fn unfiltered_inventory_malformed_preferences_are_bounded() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let before = w.snapshot();
+    let mut m = MenuModel::open_inventory(&mut w).unwrap();
+    m.restore_native_preferences(&mut w, "invalid\n999999 999999\n0 0\n0 0\n0 0\n0 0\n16 9\n").unwrap();
+    assert!(m.native_loaded());
+    assert_eq!(m.native_preferences(), "0 0\n".repeat(6));
+    assert_eq!(w.snapshot(), before);
+}

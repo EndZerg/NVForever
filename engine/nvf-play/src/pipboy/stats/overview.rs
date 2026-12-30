@@ -182,9 +182,13 @@ fn reputation(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &
     for (i, st) in list.iter().skip(v.overview_top).take(REP_ROWS).enumerate() {
         let y = REP_FIRST + i as f32 * REP_PITCH;
         // Eight compact rows, with separate real fame and infamy tiers.
-        row(p, c, Rect::new(REP.min.x, y, REP.max.x, y + 18.0), &st.name, &st.title);
+        // Use the real REPU record's icon where installed, never a guessed faction emblem.
+        if let Some(icon)=st.icon.as_deref() {
+            c.image(p,icon,at(REP.min.x+6.0,y+1.0,17.0,17.0),c.bright());
+        }
+        row(p, c, Rect::new(REP.min.x+23.0, y, REP.max.x, y + 18.0), &st.name, &st.title);
         if let Some((_, [fame, infamy])) = s.overview.rep_levels.iter().find(|(form, _)| *form == st.form) {
-            let x = REP.min.x + 8.0;
+            let x = REP.min.x + 30.0;
             // Small separate tracks remain truthful even for mixed reputations.
             segments(p, c, Rect::new(x, y + 19.0, x + 48.0, y + 22.0), *fame as f32 / 3.0, 3);
             segments(p, c, Rect::new(x + 55.0, y + 19.0, x + 103.0, y + 22.0), *infamy as f32 / 3.0, 3);
