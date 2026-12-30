@@ -277,6 +277,9 @@ struct Levels {
     /// other half's game during a conversation (nvforever `split/sound.rs`); 1 otherwise.
     duck: AtomicU32,
     categories: [AtomicU32; 5],
+    // Personal radio gain, applied only to the Pip-Boy's receiver sources.
+    pipboy_radio: AtomicU32,
+    pipboy_radio_muted: AtomicBool,
     /// Bumped whenever master, duck or a category changes so [`Gain`] skips redundant
     /// slider loads and easing math in the steady state [design].
     gen: AtomicU64,
@@ -301,6 +304,8 @@ impl Default for SoundVolumes {
             master: level(1.0),
             duck: level(1.0),
             categories: DEFAULT_VOLUMES.map(level),
+            pipboy_radio: level(1.0),
+            pipboy_radio_muted: AtomicBool::new(false),
             gen: AtomicU64::new(1),
             meters: MeterCounters::default(),
         }))
@@ -324,6 +329,28 @@ impl SoundVolumes {
     pub fn set(&self, c: SoundCategory, v: f32) {
         self.0.categories[c.index()].store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         self.0.gen.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn pipboy_radio_volume(&self) -> f32 {
+        f32::from_bits(self.0.pipboy_radio.load(Ordering::Relaxed))
+    }
+
+    pub fn set_pipboy_radio_volume(&self, value: f32) {
+        if value.is_finite() {
+            self.0.pipboy_radio.store(value.clamp(0.0,1.0).to_bits(),Ordering::Relaxed);
+        }
+    }
+
+    pub fn pipboy_radio_muted(&self) -> bool {
+        self.0.pipboy_radio_muted.load(Ordering::Relaxed)
+    }
+
+    pub fn set_pipboy_radio_muted(&self, muted: bool) {
+        self.0.pipboy_radio_muted.store(muted,Ordering::Relaxed);
+    }
+
+    pub fn pipboy_radio_gain(&self) -> f32 {
+        if self.pipboy_radio_muted() { 0.0 } else { self.pipboy_radio_volume() }
     }
 
     /// The duck in force (split screen, nvforever `split/sound.rs`): 1 for none.
@@ -638,6 +665,19 @@ pub fn register_settings(app: &mut App) {
     for (key, label, note, get, set) in rows {
         add_setting(app, Setting::slider(key, GROUP_SOUND, label, note, slider(get, set)));
     }
+    add_setting(app, Setting::slider(
+        "volume-pipboy-radio", GROUP_SOUND, "Pip-Boy Radio",
+        "Personal radio volume, independent of world receivers; multiplied by the shared Radio and Master volumes.",
+        slider(|w| w.resource::<SoundVolumes>().pipboy_radio_volume(), |w,v| w.resource::<SoundVolumes>().set_pipboy_radio_volume(v)),
+    ));
+    add_setting(app, Setting {
+        key: "pipboy-radio-muted", group: GROUP_SOUND, label: "Mute Pip-Boy Radio",
+        note: "Mute only the personal radio without losing its selected station or volume.",
+        switches: "",
+        get: |w| w.resource::<SoundVolumes>().pipboy_radio_muted(),
+        set: |w,on| w.resource::<SoundVolumes>().set_pipboy_radio_muted(on),
+        slider: None,
+    });
     if app.world().contains_resource::<crate::sfx::SfxSettings>() {
         add_setting(
             app,

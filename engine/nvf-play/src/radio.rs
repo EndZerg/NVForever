@@ -488,6 +488,8 @@ pub struct Radio {
     /// The Pip-Boy's stations (bases) it has ever received, kept with the save
     /// ([`RECEIVED_SAVE_HOOK`]) [design: docs/design/tweaks.md].
     pub received_once: BTreeSet<u32>,
+    // Actual reception, without the Select Unavailable Radios list extension.
+    received_now: Option<BTreeSet<u32>>,
     logged_list: Option<Vec<u32>>,
     /// The Pip-Boy radio as last logged: on, the station, received.
     logged_pipboy: Option<(bool, Option<FormId>, bool)>,
@@ -533,6 +535,16 @@ impl Radio {
     /// it plays nothing), for the waveform panel.
     pub fn pipboy_loudness(&self) -> f32 {
         self.playing.get(&PIPBOY).or_else(|| self.playing.get(&PIPBOY_STATIC)).map_or(0.0, |p| f32::from_bits(p.meter.load(Ordering::Relaxed)))
+    }
+
+    /// Reception is unknown until the receiver has been evaluated. Code Mod station
+    /// IDs resolve through the same bijection as tuning.
+    pub(crate) fn pipboy_receives(&self, base: u32) -> Option<bool> {
+        if let Some(h)=self.find_codemod_station_by_id(base) {
+            return self.codemod_stations.iter().find(|s|s.handle==h)
+                .and_then(|s|s.signal_strength.is_finite().then_some(s.signal_strength>0.0));
+        }
+        self.received_now.as_ref().map(|s|s.contains(&base))
     }
 
     /// A file to play, read off the main thread (#1993): `Got::Pending` until it is in.
@@ -926,6 +938,7 @@ fn play(
     // The Pip-Boy: its list, a script's tuning, and its station.
     let received_now = pipboy_list(&sim, &places, &listener, None);
     radio.received_once.extend(received_now.iter().copied());
+    radio.received_now=Some(received_now.iter().copied().collect());
     // Turned on without a station: the first received here (not one only kept on the list).
     let first_received = received_now.first().copied();
     radio.pipboy_list = if rt.game.tweaks.select_unavailable_radios { pipboy_list(&sim, &places, &listener, Some(&radio.received_once)) } else { received_now };
@@ -1039,6 +1052,7 @@ fn play(
     // Heard at all: on, tuned to a station received here, sound on, not at the poker table.
     let pip_heard = settings.play && settings.volume > 0.0 && table.is_none() && pip_station.is_some() && pip_share.is_some();
     let radio_volume = volumes.as_ref().map_or(1.0, |v| v.get(SoundCategory::Radio));
+    let personal_gain=volumes.as_ref().map_or(1.0,|v|v.pipboy_radio_gain());
 
     // The Skip Radio Song key: the Pip-Boy's station, received, ends its line now, so the
     // line's end script runs and the station's own order picks the next. Not a
@@ -1193,7 +1207,7 @@ fn play(
     let cover_now = std::time::Instant::now();
     for w in &mut wants {
         let song = w.response.is_some_and(|(_, _, song)| song);
-        let gain = w.level * volume * heard_part(song, music_on);
+        let gain = receiver_gain(w.key,w.level * volume * heard_part(song, music_on),personal_gain);
         sounding.insert(w.key);
         // A radio at a place, heard at the listener (`crate::sound_cover`).
         if let (Some(at), Some(cover), true) = (w.at, cover.as_deref_mut(), settings.play) {
@@ -1332,7 +1346,7 @@ fn play(
     let tuned = pip_station.filter(|_| pip_heard);
     // Muted outright even between lines: no sound, the Radio volume or the conversation
     // tweak at 0, or the station all static.
-    let muted = volume <= 0.0 || radio_volume <= 0.0 || pip_share.is_some_and(|s| s >= 1.0);
+    let muted = volume <= 0.0 || radio_volume <= 0.0 || personal_gain<=0.0 || pip_share.is_some_and(|s| s >= 1.0);
     let line_gain = pipboy_line_gain(&radio.playing, tuned, radio_volume);
     if !held {
         let active_tuning = tuned.filter(|_| !muted && table.is_none());
@@ -1397,6 +1411,10 @@ fn active_radio_track<'a>(
 /// reception's static and the player's Radio volume: `None` when it plays none of that
 /// station's (between lines, static, a line still being read, or one of a station tuned
 /// away from).
+fn receiver_gain(key:u32,gain:f32,personal:f32)->f32 {
+    if matches!(key,PIPBOY|PIPBOY_STATIC) {gain*personal} else {gain}
+}
+
 fn pipboy_line_gain(playing: &HashMap<u32, Playing>, tuned: Option<(FormId, u32)>, radio_volume: f32) -> Option<f32> {
     let (_, base) = tuned?;
     let p = playing.get(&PIPBOY).filter(|p| p.station == base && matches!(p.track, Track::Line { .. }))?;
@@ -1592,6 +1610,7 @@ pub fn sync_codemod_radio_stations(
     phase4b: Option<Res<crate::codemod_p4b::Phase4bBridge>>,
     mut layered_assets: ResMut<Assets<crate::music::LayeredMusic>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
+    volumes: Option<Res<crate::audio_out::SoundVolumes>>,
 ) {
     let Some(bridge) = phase4b else {
         return;
@@ -1650,13 +1669,13 @@ pub fn sync_codemod_radio_stations(
         return;
     };
 
-    let gain = (signal * settings.volume.max(0.0)).clamp(0.0, 2.0);
+    let personal=volumes.as_ref().map_or(1.0,|v|v.pipboy_radio_gain());
+    let global=volumes.as_ref().map_or(1.0,|v|v.get(SoundCategory::Radio));
+    let gain = (signal * settings.volume.max(0.0) * personal).clamp(0.0, 2.0);
     if let Some((cur_tok, cur_asset, entity, levels)) = &radio.codemod_playing {
         if *cur_tok == tok && *cur_asset == asset {
             levels[0].store(gain.to_bits(), std::sync::atomic::Ordering::Relaxed);
-            if gain > 0.0 {
-                radio.pipboy_playing = true;
-            }
+            radio.pipboy_playing = gain>0.0 && global>0.0;
             return;
         }
         commands.entity(*entity).despawn();
@@ -1678,9 +1697,7 @@ pub fn sync_codemod_radio_stations(
                     ))
                     .id();
                 radio.codemod_playing = Some((tok, asset, entity, levels));
-                if gain > 0.0 {
-                    radio.pipboy_playing = true;
-                }
+                radio.pipboy_playing = gain>0.0 && global>0.0;
             }
         }
         Err(err) => {
@@ -1984,4 +2001,21 @@ mod tests {
         assert_eq!(fresh.resource::<Radio>().received_once, BTreeSet::from([vanilla]));
         assert!(!fresh.resource::<Radio>().received_once.contains(&synth));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn unfiltered_radio_personal_gain_does_not_change_world_receivers() {
+    let v=crate::audio_out::SoundVolumes::default();
+    v.set_pipboy_radio_volume(0.25);
+    assert_eq!(receiver_gain(PIPBOY,0.8,v.pipboy_radio_gain()),0.2);
+    assert_eq!(receiver_gain(PIPBOY_STATIC,0.8,v.pipboy_radio_gain()),0.2);
+    assert_eq!(receiver_gain(42,0.8,v.pipboy_radio_gain()),0.8);
+    assert_eq!(receiver_gain(TABLE,0.8,v.pipboy_radio_gain()),0.8);
+    v.set_pipboy_radio_muted(true);
+    assert_eq!(v.pipboy_radio_gain(),0.0);
+    assert_eq!(v.pipboy_radio_volume(),0.25);
+    assert_eq!(v.get(SoundCategory::Radio),0.5);
+    v.set_pipboy_radio_muted(false);
+    assert_eq!(v.pipboy_radio_gain(),0.25);
 }

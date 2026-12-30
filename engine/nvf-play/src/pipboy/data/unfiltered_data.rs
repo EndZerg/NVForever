@@ -98,6 +98,10 @@ fn record_click(e:On<PointerClick>, hits:Query<&RecordHit>, state:Option<ResMut<
     if let (Ok(r),Some(mut state))=(hits.get(e.entity),state) { state.acts.push(Act::UseRecord(r.0,r.1)); }
 }
 
+pub(super) fn record_hit(p:&mut ChildSpawnerCommands,rect:Rect,tab:usize,id:u32) {
+    p.spawn((at(rect.min.x,rect.min.y,rect.width(),rect.height()),RecordHit(tab,id),Pickable::default())).observe(record_over).observe(record_out).observe(record_click);
+}
+
 fn records(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View,rows:&[Row],first:usize) {
     panel(p,c,RECORDS,if v.tab==QUESTS {"QUEST LOG"} else if st.challenges {"CHALLENGES"} else {"NOTES"});
     let fit=rows.len().saturating_sub(first).min((LIST_HEIGHT/PITCH) as usize);
@@ -114,7 +118,7 @@ fn records(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View,rows
         if let Some(&(id,status))=st.native_rows.get(i) {
             let status=if v.tab==QUESTS && matches!(r.mark,Mark::Filled) && !r.done {"Tracked"} else {status};
             label(p,c,status,Rect::new(231.0,y+26.0,455.0,y+43.0),Align::Left,amber(175.0));
-            p.spawn((at(box_.min.x,box_.min.y,box_.width(),box_.height()),RecordHit(v.tab,id),Pickable::default())).observe(record_over).observe(record_out).observe(record_click);
+            record_hit(p,box_,v.tab,id);
         }
     }
     if !rows.is_empty() && (first>0 || first+fit<rows.len()) {

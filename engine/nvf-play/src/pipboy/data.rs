@@ -63,6 +63,7 @@
 pub mod marker;
 pub(super) mod unfiltered_data;
 mod unfiltered_map;
+mod unfiltered_radio;
 pub mod touch_map;
 pub(crate) mod model;
 pub(crate) mod outline;
@@ -336,6 +337,8 @@ pub(crate) enum Act {
     /// The page drawn from the file: its right pane's scroll bar's marker dragged to `.0`, by
     /// the file's own bar (its marker's `_step_height`): the pane's scroll there.
     PaneTo(f32),
+    /// Personal receiver power off, independently of the highlighted station.
+    RadioOff,
 }
 
 /// A part of the right pane's scroll bar ([`bar_spots`]): an arrow steps it as a wheel
@@ -411,6 +414,10 @@ pub struct DataState {
     native_map: bool,
     native_map_quest: String,
     native_map_drawn: String,
+    native_radio: bool,
+    radio_snapshot: unfiltered_radio::Snapshot,
+    radio_drawn: unfiltered_radio::Snapshot,
+    radio_drag: Option<u8>,
     /// Each tab's selected row and first row shown, and how many rows fit when last drawn.
     sel: [usize; 5],
     first: [usize; 5],
@@ -901,6 +908,8 @@ pub struct Tools<'w> {
     images: ResMut<'w, Assets<Image>>,
     formats: Option<Res<'w, CompressedImageFormatSupport>>,
     glyphs: Res<'w, crate::pad::PadGlyphs>,
+    volumes: Option<Res<'w,crate::audio_out::SoundVolumes>>,
+    settings: Option<Res<'w,crate::settings::Settings>>,
 }
 
 /// With the DATA page drawn from its file switched on (`[UI] TileMenus=MapMenu`), the page's
@@ -987,6 +996,14 @@ pub fn draw(
     let body = bodies.iter().find(|(_, b, _, _)| b.page == Page::Data && pip.open());
     let native_map = !prepares_early(switch.as_deref()) && body.is_some_and(|(_,b,_,m)| m.is_some() && matches!(b.tab,LOCAL|WORLD));
     unfiltered_map::set_mode(st,native_map);
+    let native_radio=body.is_some_and(|(_,b,modern,_)|modern.is_some() && b.tab==RADIO) && !prepares_early(switch.as_deref());
+    if st.native_radio!=native_radio { st.radio_drag=None; st.shown=None; }
+    st.native_radio=native_radio;
+    if native_radio {
+        let volume_available=tools.settings.as_ref().is_some_and(|s|s.index("volume-pipboy-radio").is_some() && s.index("pipboy-radio-muted").is_some());
+        let pointer=screen.as_deref().and_then(|s|s.pointer).filter(|_|!input.bindings.as_ref().is_some_and(|b|b.device==InputDevice::Controller));
+        unfiltered_radio::drag_volume(st,pointer,input.buttons.just_pressed(MouseButton::Left),input.buttons.pressed(MouseButton::Left),volume_available && tools.volumes.is_some(),&mut commands);
+    } else { st.radio_drag=None; }
     let view = if prepares_early(switch.as_deref()) {
         // Prepared before the frame, for the tab the body was made for.
         let tab = match (body, st.prepared.as_ref()) {
@@ -1031,7 +1048,10 @@ pub fn draw(
     };
     let Some((body, _, modern, _)) = body else { return };
     let modern = modern.is_some() && matches!(view.tab, QUESTS | NOTES) && view.popup.is_none();
-    let metadata_changed = st.native_detail != modern || (modern && st.native_drawn != st.native_rows) || (native_map && st.native_map_drawn != st.native_map_quest);
+    if native_radio {
+        st.radio_snapshot.volume=tools.volumes.as_ref().filter(|_|tools.settings.as_ref().is_some_and(|s|s.index("volume-pipboy-radio").is_some() && s.index("pipboy-radio-muted").is_some())).map(|v|((v.pipboy_radio_volume()*100.0).round() as u8,v.pipboy_radio_muted()));
+    }
+    let metadata_changed = st.native_detail != modern || (modern && st.native_drawn != st.native_rows) || (native_map && st.native_map_drawn != st.native_map_quest) || (native_radio && st.radio_snapshot!=st.radio_drawn);
     // The hand-built body is drawn: its map window is the file's numbers again.
     st.map_window = None;
     if added.get(body).is_err() && !metadata_changed && st.shown.as_ref() == Some(&view) {
@@ -1057,11 +1077,13 @@ pub fn draw(
     commands.entity(body).despawn_children().with_children(|p| {
         if modern { unfiltered_data::show(p, &mut c, st, &view); }
         else if native_map { unfiltered_map::show(p,&mut c,st,&view); }
+        else if native_radio && view.popup.is_none() {unfiltered_radio::show(p,&mut c,st,&view);}
         else { show(p, &mut c, st, &view); }
     });
     if modern { st.native_drawn.clone_from(&st.native_rows); } else { st.native_drawn.clear(); }
     if native_map { st.native_map_drawn.clone_from(&st.native_map_quest); }
     else { st.native_map_drawn.clear(); }
+    if native_radio { st.radio_drawn.clone_from(&st.radio_snapshot); }
     st.native_detail = modern;
     st.shown = Some(view);
 }
@@ -1157,6 +1179,7 @@ fn step(st: &mut DataState, open: Option<usize>, screen: Option<&PipBoyScreen>, 
     let on_map = pointer.filter(|_| !on_button(st, tab, pointer));
     let mut view = build(st, tab, &lists, game, on_map, pointer.is_some());
     st.native_rows = unfiltered_data::metadata(tab, &lists, game);
+    if st.native_radio && tab==RADIO {st.radio_snapshot=unfiltered_radio::snapshot(&lists,game);}
     if st.native_map && matches!(tab,LOCAL|WORLD) {
         st.native_map_quest = st.active_quest.map(|q| quest_name(game,q)).unwrap_or_default();
     }
@@ -2161,6 +2184,7 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
                 use_row(st, tab, i, l, game);
             }
             // The A button's hints do what Enter does on the tab.
+            Act::RadioOff if tab==RADIO && st.native_radio => unfiltered_radio::power_off(game),
             Act::Button(k) if k.is_a() => use_it = true,
             Act::Button(ButtonKind::PlaceMarker) => place_marker(st, tab, game, input.keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
             Act::Button(ButtonKind::ShowLocation) => show_location(st, tab, l, input),

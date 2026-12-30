@@ -742,7 +742,7 @@ fn hand_built_page(r: &mut ChildSpawnerCommands, c: &mut Ctx, page: Page, tab: u
         body.insert(super::unfiltered::StatusOverview);
     } else if modern && page == Page::Items {
         body.insert(super::unfiltered::InventoryOverview);
-    } else if modern && page == Page::Data && matches!(tab, super::data::QUESTS | super::data::NOTES) {
+    } else if modern && page == Page::Data && matches!(tab, super::data::QUESTS | super::data::NOTES | super::data::RADIO) {
         body.insert(super::unfiltered::DataOverview);
     } else if modern && page == Page::Data && matches!(tab,super::data::LOCAL|super::data::WORLD) {
         body.insert(super::unfiltered::MapOverview);
