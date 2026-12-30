@@ -108,7 +108,7 @@ fn category_rail(p: &mut ChildSpawnerCommands, c: &mut Ctx, tab: usize, m: &Menu
 }
 
 fn cell(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &str, x: f32, end: f32, y: f32, color: Color) {
-    label(p, c, s, Rect::new(x, y, end, y + 23.0), Align::Right, color);
+    label(p, c, s, Rect::new(x + 2.0, y, end - 4.0, y + 23.0), Align::Right, color);
 }
 
 fn base_weight(r: &Row) -> String {
@@ -137,6 +137,9 @@ fn table(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MenuModel, first: usize,
         let title=if let Some((_,desc))=m.native_order().filter(|(col,_)| *col==column) { format!("{s}{}",if desc {"-"} else {"+"}) } else { s.to_string() };
         label(p,c,&title,Rect::new(x,87.0,end,111.0),if column==NativeColumn::Name { Align::Left } else { Align::Right },bright);
         p.spawn((at(x,84.0,end-x,30.0),SortHeader(column),Pickable::default())).observe(sort_click);
+    }
+    for &(_, _, x, _) in &columns[1..] {
+        c.line(p, x - 2.0, 85.0, 1.0, TOP + LIST.height() - 85.0, amber(55.0).with_alpha(0.65));
     }
     let mut fit = 0;
     for (i, r) in rows.iter().enumerate().skip(first) {

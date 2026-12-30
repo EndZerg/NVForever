@@ -142,8 +142,9 @@ fn click(
 pub(super) fn draw(root:&mut ChildSpawnerCommands,c:&mut Ctx,page:Page,tab:usize){
     let current=Section::current(page,tab);
     let cell=frame::MAIN.width()/5.0;
-    let height=40.0;
-    let y=4.0;
+    // The device bezel rounds into the top of the canvas at its left and right edges.
+    let (y, height) = if c.kit.screen { (4.0, 40.0) } else { (28.0, 20.0) };
+    let icon_size = (height - 6.0_f32).min(21.0);
     let bright=c.bright();
     let ink=crate::interface::pipboy_amber(frame::LINE);
     c.line(root, frame::MAIN.min.x, y + height, frame::MAIN.width(), 2.0, ink);
@@ -157,10 +158,10 @@ pub(super) fn draw(root:&mut ChildSpawnerCommands,c:&mut Ctx,page:Page,tab:usize
                 if selected {
                     c.boxed(b, Rect::new(0.0, 0.0, width, height), bright, Some(ink.with_alpha(0.29)));
                 } else if i > 0 {
-                    c.line(b, 0.0, 7.0, 1.0, height - 13.0, ink);
+                    c.line(b, 0.0, 3.0, 1.0, height - 6.0, ink.with_alpha(0.7));
                 }
-                glyph(b, c, section.icon(), Vec2::new(9.0, 9.0), 21.0, color);
-                c.compact_text(b, TITLE_FONT, section.name(), Rect::new(36.0, 5.0, width - 7.0, height - 5.0), Align::Centre, color);
+                glyph(b, c, section.icon(), Vec2::new(7.0, (height - icon_size) / 2.0), icon_size, color);
+                c.compact_text(b, TITLE_FONT, section.name(), Rect::new(icon_size + 12.0, 2.0, width - 6.0, height - 2.0), Align::Centre, color);
             }).observe(click);
     }
 }
