@@ -125,12 +125,14 @@ fn condition(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &StatsView, s: &Snaps
         Vec2::new(140.0, 244.0), Vec2::new(207.0, 352.0), Vec2::new(163.0, 352.0)];
     for (i, (name, r, fallback_anchor)) in cards.into_iter().enumerate() {
         let anchor = if ranger { ranger_points[i] } else { fallback_anchor };
-        let centre = r.center();
-        let edge = if anchor.y < r.min.y { r.min.y } else { r.max.y };
-        let y = anchor.y;
-        let x = centre.x;
-        c.line(p, x.min(anchor.x), y, (x - anchor.x).abs().max(1.0), 1.0, amber(LINE));
-        c.line(p, x, y.min(edge), 1.0, (y - edge).abs().max(1.0), amber(LINE));
+        let edge = anchor.clamp(r.min, r.max);
+        // Link to the closest card boundary without painting a line through its text.
+        if (edge.x-anchor.x).abs()>1.0 {
+            c.line(p,edge.x.min(anchor.x),anchor.y,(edge.x-anchor.x).abs(),1.0,amber(LINE));
+        }
+        if (edge.y-anchor.y).abs()>1.0 {
+            c.line(p,edge.x,edge.y.min(anchor.y),1.0,(edge.y-anchor.y).abs(),amber(LINE));
+        }
         let active = v.limb == Some(i) || v.hover == Some(Spot::Limb(i));
         c.boxed(p, r, if active { c.bright() } else { amber(LINE) }, Some(amber(10.0)));
         c.compact_text(p, FONT, name, Rect::new(r.min.x + 4.0, r.min.y + 1.0, r.max.x - 4.0, r.min.y + 17.0), Align::Centre, c.bright());
@@ -198,7 +200,7 @@ fn reputation(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &
             text_button(p, c, r, label);
             p.spawn((at(r.min.x, r.min.y, r.width(), r.height()), RepStep(by), Pickable::default())).observe(rep_click);
         }
-        let count = format!("F/I  {}-{} / {}", v.overview_top + 1, (v.overview_top + REP_ROWS).min(list.len()), list.len());
+        let count = format!("Fame / Infamy  {}-{} / {}", v.overview_top + 1, (v.overview_top + REP_ROWS).min(list.len()), list.len());
         c.compact_text(p, FONT, &count, Rect::new(REP.min.x + 81.0, REP_FOOT + 4.0, REP.max.x - 81.0, 550.0), Align::Centre, c.bright());
     }
 }

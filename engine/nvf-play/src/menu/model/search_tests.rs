@@ -389,3 +389,29 @@ fn search_preserves_the_own_stock_role_beside_an_identical_offered_row() {
         "both are offers, not transfers"
     );
 }
+
+#[test]
+fn unfiltered_inventory_sort_keeps_condition_and_mod_identity_and_rejects_stale_click() {
+    let f=fixture();
+    let mut w=World::new(&f.forms,&f.refs,SimConfig::default());
+    w.add_item_extra(PLAYER,FormId(RIFLE),1,Extra{condition:Some(0.4),..Extra::default()}).unwrap();
+    w.add_item_extra(PLAYER,FormId(RIFLE),1,Extra{condition:Some(0.6),mods:2,..Extra::default()}).unwrap();
+    let mut m=MenuModel::open_inventory(&mut w).unwrap();
+    m.set_search(&mut w,"rifle").unwrap();
+    let i=Side::Player as usize;
+    m.selected[i]=m.list(Side::Player).rows.iter().position(|r| r.mods==2).unwrap();
+    let before=w.snapshot();
+    m.set_native_order(NativeColumn::Condition);
+    let at=m.selected[i];
+    let key=RowKey::at(&m.list(Side::Player).rows,at).unwrap();
+    let guard=RowGuard{mode:Mode::Inventory,side:Side::Player,index:at,key,selected:false,then:1};
+    assert!(m.row_is(&guard));
+    m.set_native_order(NativeColumn::Condition);
+    assert!(!m.row_is(&guard));
+    let r=m.selected_row(Side::Player).unwrap();
+    assert_eq!((r.item,r.mods,r.condition),(FormId(RIFLE),2,Some(0.6)));
+    m.refresh(&mut w).unwrap();
+    assert_eq!(m.native_order(),Some((NativeColumn::Condition,false)));
+    assert_eq!(m.selected_row(Side::Player).unwrap().mods,2);
+    assert_eq!(w.snapshot(),before);
+}

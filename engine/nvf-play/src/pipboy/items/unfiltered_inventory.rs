@@ -237,7 +237,8 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands,c: &mut Ctx,m: &MenuModel,first:
     }
     // WGT/VAL columns are per-record unit figures; selected item's native card applies
     // the game's counted-weight and single/stack tweaks. Do not equate the two.
-    label(p,c,"Table: unit record values",Rect::new(57.0,530.0,193.0,574.0),Align::Left,amber(170.0));
+    label(p,c,"Unit record values",Rect::new(57.0,530.0,193.0,551.0),Align::Left,amber(170.0));
+    label(p,c,"V/W: value per weight",Rect::new(57.0,553.0,193.0,574.0),Align::Left,amber(170.0));
 }
 
 #[cfg(test)]

@@ -725,6 +725,7 @@ type ItemsDrawState<'w, 's> = (Res<'w, PipBoy>, Local<'s, String>, Local<'s, Opt
 pub struct DrawnState {
     heading: Option<Heading>,
     panel_icons: Option<super::hotkey_panel::PanelIcons>,
+    search_focused: bool,
 }
 
 /// Fill the ITEMS page's body when it is new or the inventory changed.
@@ -753,6 +754,8 @@ pub fn draw(
     // The hints' set and keys follow the input device: a change of labels draws again.
     let labels = crate::pad::labels();
     let relabelled = drawn_with.replace(labels) != Some(labels);
+    let focused = modern.is_some() && search.as_ref().is_some_and(|s| s.focused());
+    let focus_changed = std::mem::replace(&mut drawn.search_focused, focused) != focused;
     // The heading's HP and DT, read every frame the page is up: an aid item used from the
     // list heals a frame after the list changed (the scripts run before the menu), and a
     // heal over time or a wear change touches no menu state, so the page draws again when
@@ -769,7 +772,7 @@ pub fn draw(
     if now_panel_icons.is_none() {
         drawn.panel_icons = None;
     }
-    if added.get(body).is_err() && !search.as_ref().is_some_and(|s| s.is_changed()) && !relabelled && !refigured && !reiconed && !active.is_changed() && !repair.is_changed() && !modding.is_changed() && !hold.is_changed() && !hotkeys.is_changed() && scroll.as_ref().is_none_or(|s| !s.is_changed()) {
+    if added.get(body).is_err() && !focus_changed && !relabelled && !refigured && !reiconed && !active.is_changed() && !repair.is_changed() && !modding.is_changed() && !hold.is_changed() && !hotkeys.is_changed() && scroll.as_ref().is_none_or(|s| !s.is_changed()) {
         return;
     }
     if forms.is_none() {
@@ -841,7 +844,7 @@ pub fn draw(
     }
     commands.entity(body).despawn_children().with_children(|p| {
         if compact {
-            unfiltered_inventory::draw(p, &mut c, m, first, pip.tab(), selected, info.as_ref().map(|(_, i)| i), &description, caps, &hints, search.as_ref().is_some_and(|s| s.focused()));
+            unfiltered_inventory::draw(p, &mut c, m, first, pip.tab(), selected, info.as_ref().map(|(_, i)| i), &description, caps, &hints, focused);
             return;
         }
         let cards = [
