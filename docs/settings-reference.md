@@ -1630,6 +1630,18 @@ crosshair's own rows the Cross, Dot or Cross and dot style.
 - On the page: Radio stations, from the Pip-Boy and from radios in the world.
 - Registered in `engine/nvf-play/src/audio_out.rs`
 
+### `volume-pipboy-radio`: Pip-Boy Radio
+
+- On the page: Personal radio volume, independent of world receivers; multiplied by the shared Radio and Master volumes.
+- Default: 100%; range 0–100%, in 5% steps. Also adjustable in the native Pip-Boy RADIO preview.
+- Registered in `engine/nvf-play/src/audio_out.rs`
+
+### `pipboy-radio-muted`: Mute Pip-Boy Radio
+
+- On the page: Mute only the personal radio without losing its selected station or volume.
+- Default: Off. Independent of radios in the world; saved with the other settings.
+- Registered in `engine/nvf-play/src/audio_out.rs`
+
 ## Audio › Sound
 
 ### `music`: Play Music
