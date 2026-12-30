@@ -125,10 +125,10 @@ fn records(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View,rows
 fn actions(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View,selected:Option<&Row>,right:&Right) {
     let mut buttons=v.buttons.clone();
     if v.tab==QUESTS && selected.is_some_and(|r|!r.done) && !buttons.iter().any(|b|matches!(b.kind,ButtonKind::MakeActive)) {
-        buttons.insert(0,Button{hint:Hint::new("Track quest".into(),a_key(),false),kind:ButtonKind::MakeActive});
+        buttons.insert(0,Button{hint:Hint::new("Track quest",a_key(),false),kind:ButtonKind::MakeActive});
     }
     if v.tab==NOTES && matches!(right,Right::Audio{..}) && !buttons.iter().any(|b|matches!(b.kind,ButtonKind::PlayAudio)) {
-        buttons.insert(0,Button{hint:Hint::new("Play / Stop".into(),a_key(),false),kind:ButtonKind::PlayAudio});
+        buttons.insert(0,Button{hint:Hint::new("Play / Stop",a_key(),false),kind:ButtonKind::PlayAudio});
     }
     let mut rects=Vec::new();
     for (i,b) in buttons.iter().enumerate() {
