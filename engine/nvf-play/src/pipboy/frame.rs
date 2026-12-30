@@ -742,6 +742,8 @@ fn hand_built_page(r: &mut ChildSpawnerCommands, c: &mut Ctx, page: Page, tab: u
         body.insert(super::unfiltered::StatusOverview);
     } else if modern && page == Page::Items {
         body.insert(super::unfiltered::InventoryOverview);
+    } else if modern && page == Page::Data && matches!(tab, super::data::QUESTS | super::data::NOTES) {
+        body.insert(super::unfiltered::DataOverview);
     }
 }
 

@@ -111,6 +111,10 @@ pub struct StatusOverview;
 #[derive(Component)]
 pub struct InventoryOverview;
 
+/// Opt-in quest and notes presentation; maps and radio remain on their native path.
+#[derive(Component)]
+pub struct DataOverview;
+
 #[derive(Component)]
 struct SectionButton(Section);
 

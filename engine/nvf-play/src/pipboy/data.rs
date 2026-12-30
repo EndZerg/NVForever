@@ -61,6 +61,7 @@
 //! plugin knows only [`draw`]).
 
 pub mod marker;
+mod unfiltered_data;
 pub mod touch_map;
 pub(crate) mod model;
 pub(crate) mod outline;
@@ -402,6 +403,9 @@ type TargetDoors = (Option<FormId>, Option<FormId>);
 /// The DATA page's state.
 #[derive(Resource, Default)]
 pub struct DataState {
+    // Presentation metadata keyed by the same records as the native list.
+    native_rows: Vec<(u32, &'static str)>,
+    native_drawn: Vec<(u32, &'static str)>,
     /// Each tab's selected row and first row shown, and how many rows fit when last drawn.
     sel: [usize; 5],
     first: [usize; 5],
@@ -955,7 +959,7 @@ pub(crate) fn prepares_early(switch: Option<&crate::tiles::vanilla::TileMenus>) 
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands,
-    bodies: Query<(Entity, &PageBody)>,
+    bodies: Query<(Entity, &PageBody, Option<&super::unfiltered::DataOverview>)>,
     added: Query<(), Added<PageBody>>,
     pip: Res<PipBoy>,
     screen: Option<Res<PipBoyScreen>>,
@@ -973,11 +977,11 @@ pub fn draw(
     };
     let _ = resolve_outline_res_scale(&mut state, tools.data.as_deref());
     let st = &mut *state;
-    let body = bodies.iter().find(|(_, b)| b.page == Page::Data && pip.open());
+    let body = bodies.iter().find(|(_, b, _)| b.page == Page::Data && pip.open());
     let view = if prepares_early(switch.as_deref()) {
         // Prepared before the frame, for the tab the body was made for.
         let tab = match (body, st.prepared.as_ref()) {
-            (Some((_, b)), Some(p)) if p.view.tab == b.tab => b.tab,
+            (Some((_, b, _)), Some(p)) if p.view.tab == b.tab => b.tab,
             _ => {
                 // Drawn from its tiles (or not shown): its refit, if any, is done, so the frame's
                 // click is taken now, against the highlight box as laid out for good (#3324).
@@ -1009,17 +1013,19 @@ pub fn draw(
     } else {
         // `MapMenu` off: prepared and drawn here, the question sent by this system in the frame it
         // was asked in, after the page's own preparation (before 2026-11-12 it was sent during it).
-        let view = step(st, body.map(|(_, b)| b.tab), screen.as_deref(), &mut game, &mut input, &mut tools.images, None);
+        let view = step(st, body.map(|(_, b, _)| b.tab), screen.as_deref(), &mut game, &mut input, &mut tools.images, None);
         flush_travel(st, &mut input);
         match view {
             Some(v) => v,
             None => return,
         }
     };
-    let Some((body, _)) = body else { return };
+    let Some((body, _, modern)) = body else { return };
+    let modern = modern.is_some() && matches!(view.tab, QUESTS | NOTES) && view.popup.is_none();
+    let metadata_changed = modern && st.native_drawn != st.native_rows;
     // The hand-built body is drawn: its map window is the file's numbers again.
     st.map_window = None;
-    if added.get(body).is_err() && st.shown.as_ref() == Some(&view) {
+    if added.get(body).is_err() && !metadata_changed && st.shown.as_ref() == Some(&view) {
         return;
     }
     // While a press is held (the mouse's left button, or the test aid's click between its
@@ -1028,7 +1034,7 @@ pub fn draw(
     // so the release fell on another node than the press and no click came (the
     // Challenges hint under a playing voice note, issue #2571).
     let pressing = input.buttons.pressed(MouseButton::Left) || input.aid.click == 1;
-    if added.get(body).is_err() && pressing && st.shown.as_ref().is_some_and(|s| meter_only_moved(s, &view)) {
+    if added.get(body).is_err() && !metadata_changed && pressing && st.shown.as_ref().is_some_and(|s| meter_only_moved(s, &view)) {
         return;
     }
     let mut c = Ctx::new(&mut tools.kit, tools.data.as_deref(), &mut tools.images, tools.formats.as_deref(), &tools.glyphs);
@@ -1039,7 +1045,11 @@ pub fn draw(
     if view.popup.is_some() {
         st.popup_hold.rebuilt();
     }
-    commands.entity(body).despawn_children().with_children(|p| show(p, &mut c, st, &view));
+    commands.entity(body).despawn_children().with_children(|p| {
+        if modern { unfiltered_data::show(p, &mut c, st, &view); }
+        else { show(p, &mut c, st, &view); }
+    });
+    if modern { st.native_drawn.clone_from(&st.native_rows); } else { st.native_drawn.clear(); }
     st.shown = Some(view);
 }
 
@@ -1133,6 +1143,7 @@ fn step(st: &mut DataState, open: Option<usize>, screen: Option<&PipBoyScreen>, 
     // it was, and with it the Travel hint's marker (#1897).
     let on_map = pointer.filter(|_| !on_button(st, tab, pointer));
     let mut view = build(st, tab, &lists, game, on_map, pointer.is_some());
+    st.native_rows = unfiltered_data::metadata(tab, &lists, game);
     touch_map::finish(st, &view, direct_map.and_then(|frame| frame.1));
     // A click on a map is resolved against the highlight box as drawn for good (#3324): here for
     // the hand-built page; the page drawn from the file may lay the map out again (its refit,
