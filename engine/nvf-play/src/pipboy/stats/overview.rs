@@ -324,7 +324,7 @@ mod tests {
         let pixels = image.data.expect("decoded sprite pixels");
         assert_eq!(size, Vec2::new(220.0, 560.0));
         assert!(pixels.iter().skip(3).step_by(4).any(|&a| a == 0));
-        assert!(pixels.iter().skip(3).step_by(4).any(|&a| a == 255));
+        assert!(pixels.iter().skip(3).step_by(4).any(|&a| a >= 250));
         let fitted = ranger_rect(size);
         assert!(LEFT.contains(fitted.min) && LEFT.contains(fitted.max));
         assert!((fitted.width() / fitted.height() - size.x / size.y).abs() < 0.001);

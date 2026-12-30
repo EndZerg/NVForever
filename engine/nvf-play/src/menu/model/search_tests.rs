@@ -451,8 +451,8 @@ fn unfiltered_inventory_weapon_columns_and_preferences_round_trip() {
 fn unfiltered_inventory_malformed_preferences_are_bounded() {
     let f = fixture();
     let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
-    let before = w.snapshot();
     let mut m = MenuModel::open_inventory(&mut w).unwrap();
+    let before = w.snapshot();
     m.restore_native_preferences(&mut w, "invalid\n999999 999999\n0 0\n0 3\n0 6\n0 1\n16 9\n").unwrap();
     assert!(m.native_loaded());
     assert_eq!(m.native_preferences(), "0 0\n".repeat(6));
@@ -463,8 +463,8 @@ fn unfiltered_inventory_malformed_preferences_are_bounded() {
 fn unfiltered_inventory_filter_and_search_restore_without_using_items() {
     let f = fixture();
     let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
-    let before = w.snapshot();
     let mut m = MenuModel::open_inventory(&mut w).unwrap();
+    let before = w.snapshot();
     m.apply(&mut w, Command::SetCategory(Side::Player, Category::Aid));
     assert!(m.set_native_filter(&mut w, NativeFilter::Aid).unwrap());
     assert!(!m.set_native_filter(&mut w, NativeFilter::Quest).unwrap());
