@@ -204,16 +204,26 @@ fn preview(p: &mut ChildSpawnerCommands,c: &mut Ctx,r: Option<&Row>,i: Option<&I
     panel(p,c,DETAIL,"SELECTED ITEM");
     let (Some(r),Some(i))=(r,i) else { return; };
     label(p,c,&r.name,Rect::new(637.0,87.0,896.0,119.0),Align::Left,c.bright());
+    // Quest protection and the equipped state are actual row flags, not inferred from names.
+    let state = match (r.quest,r.equipped || r.loaded) {
+        (true,true)=>"Quest item / Equipped",
+        (true,false)=>"Quest item",
+        (false,true)=>"Equipped",
+        _=>"",
+    };
+    if !state.is_empty() {
+        label(p,c,state,Rect::new(637.0,119.0,896.0,137.0),Align::Left,amber(175.0));
+    }
     // Preserve the item's real icon and its aspect ratio.
     let picture = r.icon.as_deref().and_then(|icon| {
         c.picture_size(icon).filter(|s| s.x > 0.0 && s.y > 0.0).map(|size| (icon, size))
     });
     if let Some((icon,size))=picture {
-        let scale=(234.0/size.x).min(135.0/size.y);
+        let scale=(234.0/size.x).min(105.0/size.y);
         let size=size*scale;
-        c.image(p,icon,at(DETAIL.center().x-size.x/2.0,123.0+(135.0-size.y)/2.0,size.x,size.y),c.bright());
+        c.image(p,icon,at(DETAIL.center().x-size.x/2.0,140.0+(105.0-size.y)/2.0,size.x,size.y),c.bright());
     }
-    let mut y=267.0;
+    let mut y=250.0;
     if r.folder.is_none() { detail_line(p,c,y,"Quantity",&r.count.to_string()); y+=25.0; }
     if let Some((_,title,value))=&i.first { detail_line(p,c,y,title,value); y+=25.0; }
     if let Some(dps)=&i.dps { detail_line(p,c,y,"DPS",dps); y+=25.0; }
@@ -230,8 +240,11 @@ fn preview(p: &mut ChildSpawnerCommands,c: &mut Ctx,r: Option<&Row>,i: Option<&I
     if let Some(req)=i.strength { detail_line(p,c,y,"Strength req.",&req.to_string()); y+=25.0; }
     if let Some(req)=i.skill_req { detail_line(p,c,y,"Skill req.",&req.to_string()); y+=25.0; }
     if let Some(effects)=i.effects.as_deref() {
-        label(p,c,effects,Rect::new(637.0,y,896.0,y+25.0),Align::Left,c.bright());
-        y+=27.0;
+        for line in effects.lines() {
+            if y+23.0>DETAIL.max.y-5.0 { break; }
+            label(p,c,line,Rect::new(637.0,y,896.0,y+23.0),Align::Left,c.bright());
+            y+=23.0;
+        }
     }
     if !description.trim().is_empty() && y+23.0<=DETAIL.max.y-5.0 {
         // Show only a bounded preview, not fabricated description text.

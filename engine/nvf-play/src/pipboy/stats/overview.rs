@@ -186,13 +186,16 @@ fn reputation(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &
         if let Some(icon)=st.icon.as_deref() {
             c.image(p,icon,at(REP.min.x+6.0,y+1.0,17.0,17.0),c.bright());
         }
-        row(p, c, Rect::new(REP.min.x+23.0, y, REP.max.x, y + 18.0), &st.name, &st.title);
+        // The approved reference uses inline reputation tracks. Keep two distinct
+        // tracks instead of implying a fictional net fame/infamy score.
+        c.compact_text(p, FONT, &st.name, Rect::new(REP.min.x+27.0,y,REP.min.x+153.0,y+19.0), Align::Left, c.bright());
+        c.compact_text(p, FONT, &st.title, Rect::new(REP.min.x+239.0,y,REP.max.x-7.0,y+19.0), Align::Right, c.bright());
         if let Some((_, [fame, infamy])) = s.overview.rep_levels.iter().find(|(form, _)| *form == st.form) {
-            let x = REP.min.x + 30.0;
-            // Small separate tracks remain truthful even for mixed reputations.
-            segments(p, c, Rect::new(x, y + 19.0, x + 48.0, y + 22.0), *fame as f32 / 3.0, 3);
-            segments(p, c, Rect::new(x + 55.0, y + 19.0, x + 103.0, y + 22.0), *infamy as f32 / 3.0, 3);
+            let x = REP.min.x + 158.0;
+            segments(p, c, Rect::new(x, y + 6.0, x + 34.0, y + 13.0), *fame as f32 / 3.0, 3);
+            segments(p, c, Rect::new(x + 41.0, y + 6.0, x + 75.0, y + 13.0), *infamy as f32 / 3.0, 3);
         }
+        c.line(p, REP.min.x+5.0, y+21.0, REP.width()-10.0, 1.0, amber(45.0).with_alpha(0.45));
     }
     if list.is_empty() {
         c.compact_text(p, FONT, "No reputation data", Rect::new(REP.min.x + 8.0, REP.min.y + 60.0, REP.max.x - 8.0, REP.min.y + 88.0), Align::Centre, amber(LINE));
@@ -220,8 +223,9 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView,
     let level = s.level.map_or("Level --".into(), |l| format!("Level {l}"));
     c.compact_text(p, FONT, &level, Rect::new(HEADER.min.x + 52.0, HEADER.min.y + 34.0, HEADER.min.x + 238.0, HEADER.max.y - 4.0), Align::Left, c.bright());
     let xp = Rect::new(HEADER.min.x + 245.0, HEADER.min.y + 5.0, HEADER.max.x - 5.0, HEADER.max.y - 5.0);
-    row(p, c, xp, "XP", &super::figures(s.xp));
-    bar(p, c, Rect::new(xp.min.x + 7.0, xp.max.y - 13.0, xp.max.x - 7.0, xp.max.y - 2.0), fraction(s.overview.xp_progress.map(|v| (v, 1.0))));
+    let xp_label = format!("XP: {}", super::figures(s.xp));
+    c.compact_text(p, FONT, &xp_label, Rect::new(xp.min.x+7.0,xp.min.y+2.0,xp.max.x-7.0,xp.min.y+28.0), Align::Right, c.bright());
+    bar(p, c, Rect::new(xp.min.x + 7.0, xp.max.y - 19.0, xp.max.x - 7.0, xp.max.y - 4.0), fraction(s.overview.xp_progress.map(|v| (v, 1.0))));
 
     panel(p, c, SPECIAL, "S.P.E.C.I.A.L.");
     for (i, name) in ["Strength", "Perception", "Endurance", "Charisma", "Intelligence", "Agility", "Luck"].into_iter().enumerate() {
@@ -229,6 +233,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView,
         let code = fnv_game::actor_values::STRENGTH + i as u16;
         let value = s.special.iter().find(|r| r.key == super::model::RowKey::Av(code)).and_then(|r| r.value.as_deref()).unwrap_or("--");
         row(p, c, Rect::new(SPECIAL.min.x, y, SPECIAL.max.x, y + 29.0), name, value);
+        if i < 6 { c.line(p,SPECIAL.min.x+7.0,y+28.0,SPECIAL.width()-14.0,1.0,amber(45.0).with_alpha(0.5)); }
     }
     panel(p, c, DERIVED, "DERIVED STATS");
     let speed = s.overview.speed.map_or("--".into(), |v| format!("{v:.0}%"));
@@ -237,6 +242,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView,
     for (i, (name, value)) in [("Carry Weight", super::figures(s.overview.carry)), ("Move Speed", speed), ("Damage Threshold", dt), ("Damage Resistance", dr)].into_iter().enumerate() {
         let y = DERIVED.min.y + 33.0 + i as f32 * 30.0;
         row(p, c, Rect::new(DERIVED.min.x, y, DERIVED.max.x, y + 29.0), name, &value);
+        if i < 3 { c.line(p,DERIVED.min.x+7.0,y+28.0,DERIVED.width()-14.0,1.0,amber(45.0).with_alpha(0.5)); }
     }
     panel(p, c, CORE, "CORE STATS");
     for (i, (name, value, icon)) in [("Health (HP)", s.hp, Glyph::Heart), ("Action Points (AP)", s.ap, Glyph::Bolt), ("Radiation (RAD)", s.overview.rad_known.then_some((s.rads, super::RAD_MAX)), Glyph::Radiation)].into_iter().enumerate() {
