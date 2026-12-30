@@ -80,6 +80,7 @@ impl Section{
     }
     fn current(page:Page,tab:usize)->Self{
         match page{
+            Page::Stats if tab==4=>Self::Data,
             Page::Stats=>Self::Status,
             Page::Items=>Self::Inventory,
             Page::Data=>match tab{0|1=>Self::Map,4=>Self::Radio,_=>Self::Data},
@@ -87,7 +88,7 @@ impl Section{
     }
     fn route(self,pip:&PipBoy)->(Page,usize){
         match self{
-            Self::Status=>(Page::Stats,pip.tabs[Page::Stats.index()].min(4)),
+            Self::Status=>(Page::Stats,if pip.tabs[Page::Stats.index()]==4 {0} else {pip.tabs[Page::Stats.index()].min(4)}),
             Self::Inventory=>(Page::Items,pip.tabs[Page::Items.index()].min(4)),
             Self::Data=>(Page::Data,if pip.tabs[Page::Data.index()]==3{3}else{2}),
             Self::Map=>(Page::Data,if pip.tabs[Page::Data.index()]==0{0}else{1}),
@@ -180,8 +181,13 @@ mod tests{
                 let section=Section::current(page,tab);
                 let mut pip=PipBoy{page,..Default::default()};
                 pip.tabs[page.index()]=tab;
-                assert_eq!(section.route(&pip),(page,tab));
-                assert_eq!(section.inputs(&pip),[None,None]);
+                if page==Page::Stats && tab==4 {
+                    assert!(matches!(section,Section::Data));
+                    assert_eq!(Section::Status.route(&pip),(Page::Stats,0));
+                } else {
+                    assert_eq!(section.route(&pip),(page,tab));
+                    assert_eq!(section.inputs(&pip),[None,None]);
+                }
             }
         }
     }

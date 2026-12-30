@@ -42,6 +42,7 @@
 pub mod model;
 pub mod read;
 mod overview;
+mod unfiltered_general;
 
 #[cfg(test)]
 mod input_tests;
@@ -757,6 +758,10 @@ pub fn draw(
     commands.entity(body).despawn_children().with_children(|p| {
         if modern.is_some() && tab == 0 && v.status == 0 {
             overview::draw(p, &mut c, v, snap);
+            return;
+        }
+        if modern.is_some() && tab == 4 {
+            unfiltered_general::draw(p,&mut c,v,snap);
             return;
         }
         let value = figures;

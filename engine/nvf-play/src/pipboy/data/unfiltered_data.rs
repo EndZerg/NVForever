@@ -2,9 +2,9 @@
 use super::*;
 use super::super::{PipBoyInput, stats::StatsView};
 
-const RAIL: Rect = Rect { min: Vec2::new(50.0,50.0), max: Vec2::new(176.0,595.0) };
-const RECORDS: Rect = Rect { min: Vec2::new(184.0,50.0), max: Vec2::new(465.0,595.0) };
-const DETAIL: Rect = Rect { min: Vec2::new(473.0,50.0), max: Vec2::new(905.0,595.0) };
+pub(in crate::pipboy) const RAIL: Rect = Rect { min: Vec2::new(50.0,50.0), max: Vec2::new(176.0,595.0) };
+pub(in crate::pipboy) const RECORDS: Rect = Rect { min: Vec2::new(184.0,50.0), max: Vec2::new(465.0,595.0) };
+pub(in crate::pipboy) const DETAIL: Rect = Rect { min: Vec2::new(473.0,50.0), max: Vec2::new(905.0,595.0) };
 const LIST_TOP: f32 = 91.0;
 const LIST_HEIGHT: f32 = 490.0;
 const PITCH: f32 = 49.0;
@@ -30,30 +30,34 @@ fn quest_status(failed: bool, completed: bool, done: bool) -> &'static str {
     if failed { "Failed" } else if completed { "Completed" } else if done { "Ended" } else { "In progress" }
 }
 
-fn label(p: &mut ChildSpawnerCommands,c:&mut Ctx,s:&str,r:Rect,align:Align,color:Color) {
+pub(in crate::pipboy) fn label(p: &mut ChildSpawnerCommands,c:&mut Ctx,s:&str,r:Rect,align:Align,color:Color) {
     c.compact_text(p,FONT,s,r,align,color);
 }
 
-fn panel(p:&mut ChildSpawnerCommands,c:&mut Ctx,r:Rect,title:&str) {
+pub(in crate::pipboy) fn panel(p:&mut ChildSpawnerCommands,c:&mut Ctx,r:Rect,title:&str) {
     c.boxed(p,r,amber(LINE),Some(amber(22.0).with_alpha(0.32)));
     c.line(p,r.min.x+2.0,r.min.y+2.0,r.width()-4.0,29.0,amber(55.0).with_alpha(0.32));
     c.compact_text(p,super::super::unfiltered::TITLE_FONT,title,Rect::new(r.min.x+8.0,r.min.y+3.0,r.max.x-8.0,r.min.y+30.0),Align::Left,c.bright());
 }
 
-#[derive(Component, Clone, Copy)]
-enum Destination { Quests, Notes, Reputation, Stats }
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(in crate::pipboy) enum Destination { Quests, Notes, Reputation, Stats }
 
 #[allow(clippy::too_many_arguments)]
 fn navigate(event: On<PointerClick>, links: Query<&Destination>, pip: Res<PipBoy>, state: Res<DataState>, taken: Res<super::super::KeysTaken>, options: Option<Res<super::super::unfiltered::Options>>, mut stats: Option<ResMut<StatsView>>, mut out: MessageWriter<PipBoyInput>) {
-    if event.button!=PointerButton::Primary || !pip.open() || pip.live || pip.page!=Page::Data
-        || !matches!(pip.tab(),QUESTS|NOTES) || state.has_popup() || taken.taken()
-        || !options.is_some_and(|o|o.enabled) { return; }
+    let in_data = pip.page==Page::Data && matches!(pip.tab(),QUESTS|NOTES);
+    let in_general = pip.page==Page::Stats && pip.tab()==4;
+    if event.button!=PointerButton::Primary || !pip.open() || pip.live || !(in_data || in_general)
+        || state.has_popup() || taken.taken() || !options.is_some_and(|o|o.enabled) { return; }
     let Ok(dest)=links.get(event.entity) else { return; };
     let (page,tab)=match dest {
         Destination::Quests=>(Page::Data,QUESTS),
         Destination::Notes=>(Page::Data,NOTES),
         Destination::Reputation|Destination::Stats=>{
-            if let Some(stats)=stats.as_deref_mut() { stats.reputation=matches!(dest,Destination::Reputation); }
+            if let Some(stats)=stats.as_deref_mut() {
+                let reputation=matches!(dest,Destination::Reputation);
+                if stats.reputation!=reputation { stats.switch(); }
+            }
             (Page::Stats,4)
         },
     };
@@ -61,18 +65,23 @@ fn navigate(event: On<PointerClick>, links: Query<&Destination>, pip: Res<PipBoy
     if pip.tabs[page.index()]!=tab { out.write(PipBoyInput::Tab(tab)); }
 }
 
-fn rail(p:&mut ChildSpawnerCommands,c:&mut Ctx,tab:usize) {
+pub(in crate::pipboy) fn rail(p:&mut ChildSpawnerCommands,c:&mut Ctx,current:Destination) {
     panel(p,c,RAIL,"DATA");
     for (i,(name,dest)) in [("Quests",Destination::Quests),("Notes",Destination::Notes),("Reputation",Destination::Reputation),("Stats",Destination::Stats)].into_iter().enumerate() {
         let y=91.0+i as f32*46.0;
         let r=Rect::new(56.0,y,170.0,y+40.0);
-        let selected=matches!((dest,tab),(Destination::Quests,QUESTS)|(Destination::Notes,NOTES));
+        let selected=dest==current;
         if selected { c.boxed(p,r,c.bright(),Some(amber(65.0).with_alpha(0.38))); }
         label(p,c,name,Rect::new(r.min.x+5.0,r.min.y+3.0,r.max.x-5.0,r.max.y-3.0),Align::Left,c.bright());
         p.spawn((at(r.min.x,r.min.y,r.width(),r.height()),dest,Pickable::default())).observe(navigate);
     }
-    label(p,c,"Enter: select / use",Rect::new(55.0,518.0,171.0,540.0),Align::Left,amber(175.0));
-    label(p,c,"PgUp/PgDn: detail",Rect::new(55.0,544.0,171.0,566.0),Align::Left,amber(175.0));
+    if matches!(current,Destination::Quests|Destination::Notes) {
+        label(p,c,"Enter: select / use",Rect::new(55.0,518.0,171.0,540.0),Align::Left,amber(175.0));
+        label(p,c,"PgUp/PgDn: detail",Rect::new(55.0,544.0,171.0,566.0),Align::Left,amber(175.0));
+    } else {
+        label(p,c,"Up / Down: select",Rect::new(55.0,518.0,171.0,540.0),Align::Left,amber(175.0));
+        label(p,c,"R: switch list",Rect::new(55.0,544.0,171.0,566.0),Align::Left,amber(175.0));
+    }
 }
 
 #[derive(Component)]
@@ -142,9 +151,57 @@ fn actions(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View,sele
     st.button_rects=(v.tab,rects);
 }
 
+// Wrap at the real text width. Use native bitmap lines and a clipped window, so
+// longer quest descriptions and notes remain readable without shrinking to one line.
+struct DetailLine { line: Option<fnv_font::Line>, mark: Mark, done: bool }
+fn objective_lines(c:&Ctx,rows:&[Row],width:f32)->Vec<DetailLine> {
+    let mut out=Vec::new();
+    for row in rows {
+        for (i,line) in c.lines(1,&row.text,Some(width)).into_iter().enumerate() {
+            out.push(DetailLine{line:Some(line),mark:if i==0 {row.mark.clone()} else {Mark::None},done:row.done});
+        }
+        out.push(DetailLine{line:None,mark:Mark::None,done:false});
+    }
+    out
+}
+fn text_lines(c:&Ctx,text:&str,width:f32)->Vec<DetailLine> {
+    let mut out=Vec::new();
+    for para in text.lines() {
+        let lines=c.lines(1,para,Some(width));
+        if lines.is_empty() { out.push(DetailLine{line:None,mark:Mark::None,done:false}); }
+        else { out.extend(lines.into_iter().map(|line|DetailLine{line:Some(line),mark:Mark::None,done:false})); }
+    }
+    out
+}
+fn scroll_extent(total:f32,height:f32)->f32 { (total-height).max(0.0) }
+fn detail_lines(p:&mut ChildSpawnerCommands,c:&mut Ctx,bounds:Rect,lines:&[DetailLine],first:f32)->f32 {
+    let pitch=c.line_height(1)+4.0;
+    let total=pitch*lines.len() as f32;
+    let height=bounds.height();
+    let max=scroll_extent(total,height);
+    let first=first.clamp(0.0,max);
+    p.spawn((Node{overflow:Overflow::clip(),..at(bounds.min.x,bounds.min.y,bounds.width(),height)},Pickable::IGNORE)).with_children(|p|{
+        for (i,l) in lines.iter().enumerate() {
+            let y=i as f32*pitch-first;
+            if y+pitch<=0.0 || y>=height { continue; }
+            let ink=if l.done {c.bright().with_alpha(DONE_ALPHA)} else {c.bright()};
+            if !matches!(l.mark,Mark::None) {
+                c.boxed(p,Rect::new(4.0,y+5.0,17.0,y+18.0),ink,matches!(l.mark,Mark::Filled).then_some(ink));
+            }
+            if let Some(line)=&l.line { c.set(p,1,line,24.0,y,Align::Left,ink); }
+        }
+        if max>0.0 {
+            let x=bounds.width()-SCROLLBAR;
+            scroll_bar(p,c,x,height,first/total,height/total);
+            bar_hits(p,bar_spots(x,height,first/total,height/total,total/bar_run(height)));
+        }
+    });
+    max
+}
+
 pub(super) fn show(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View) {
     let Body::List{rows,first,right,..}=&v.body else { return; };
-    rail(p,c,v.tab);
+    rail(p,c,if v.tab==QUESTS {Destination::Quests} else {Destination::Notes});
     records(p,c,st,v,rows,*first);
     panel(p,c,DETAIL,if v.tab==QUESTS {"QUEST DETAIL"} else {"RECORD DETAIL"});
     let selected=rows.get(st.sel[v.tab]);
@@ -153,15 +210,30 @@ pub(super) fn show(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&V
     st.text_max=0.0;
     st.pane_rect=None;
     st.pane_page=None;
-    let data=Vec2::new(505.0,187.0);
+    let bounds=Rect::new(481.0,217.0,897.0,587.0);
+    let heading=match right { Right::Objectives{..}=>"OBJECTIVES / LOG",Right::Text{..}=>"TEXT",Right::Image(_)=>"IMAGE",Right::Audio{..}=>"HOLOTAPE",_=>"" };
+    label(p,c,heading,Rect::new(481.0,190.0,897.0,214.0),Align::Left,c.bright());
     match right {
         Right::Objectives{rows,first}=>{
-            st.text_max=objectives_pane(p,c,data,rows,*first);
-            st.pane_rect=Some(objectives_rect(data));
+            let lines=objective_lines(c,rows,bounds.width()-SCROLLBAR-32.0);
+            st.text_max=detail_lines(p,c,bounds,&lines,*first);
+            st.pane_rect=Some(bounds);
+            st.pane_page=Some(bounds.height());
         },
-        Right::Text{text,first}=>st.text_max=note_text(p,c,Vec2::new(473.0,197.0),text,*first),
-        Right::Image(path)=>{ c.image(p,path,at(509.0,194.0,360.0,360.0),c.bright()); },
-        Right::Audio{left,played}=>audio_meter(p,c,data,*left,*played),
+        Right::Text{text,first}=>{
+            let lines=text_lines(c,text,bounds.width()-SCROLLBAR-32.0);
+            st.text_max=detail_lines(p,c,bounds,&lines,*first);
+            st.pane_rect=Some(bounds);
+            st.pane_page=Some(bounds.height());
+        },
+        Right::Image(path)=>{
+            if let Some(size)=c.picture_size(path).filter(|s|s.x>0.0 && s.y>0.0) {
+                let size=size*(bounds.width()/size.x).min(bounds.height()/size.y);
+                let r=Rect::from_center_size(bounds.center(),size);
+                c.image(p,path,at(r.min.x,r.min.y,r.width(),r.height()),c.bright());
+            }
+        },
+        Right::Audio{left,played}=>audio_meter(p,c,bounds.min,*left,*played),
         _=>{},
     }
     c.line(p,50.0,601.0,855.0,1.0,amber(LINE));
@@ -184,6 +256,11 @@ mod tests {
         assert_eq!(by_record(Act::UseRecord(QUESTS,42),QUESTS,&[11,42]),Some(Act::Use(QUESTS,1)));
         assert_eq!(by_record(Act::UseRecord(QUESTS,42),QUESTS,&[42,11]),Some(Act::Use(QUESTS,0)));
         assert_eq!(by_record(Act::UseRecord(QUESTS,42),QUESTS,&[11]),None);
+    }
+    #[test]
+    fn unfiltered_data_detail_scroll_extent() {
+        assert_eq!(scroll_extent(900.0,370.0),530.0);
+        assert_eq!(scroll_extent(100.0,370.0),0.0);
     }
     #[test]
     fn unfiltered_data_panels_fit() {

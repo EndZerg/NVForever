@@ -61,7 +61,7 @@
 //! plugin knows only [`draw`]).
 
 pub mod marker;
-mod unfiltered_data;
+pub(super) mod unfiltered_data;
 pub mod touch_map;
 pub(crate) mod model;
 pub(crate) mod outline;
@@ -2303,7 +2303,7 @@ fn wheel_on_pane(tab: usize, pointer: Option<Vec2>, pane: Option<Rect>) -> bool 
     let Some(p) = pointer else { return false };
     match tab {
         QUESTS => pane.is_some_and(|r| r.contains(p)),
-        NOTES => p.x >= MAIN.min.x + DATA_X + TEXT_AT.x,
+        NOTES => pane.map_or(p.x >= MAIN.min.x + DATA_X + TEXT_AT.x, |r| r.contains(p)),
         _ => false,
     }
 }
