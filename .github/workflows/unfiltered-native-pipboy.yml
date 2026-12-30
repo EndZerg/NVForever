@@ -5,12 +5,13 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: unfiltered-native-pipboy-${{ github.ref }}
-  # Let a running compile finish; intermediate queued commits may be superseded.
-  cancel-in-progress: false
+# Separate job queues: a Windows build must not hold up the next revision's checks.
+# Never cancel a running job; GitHub may supersede intermediate pending jobs.
 jobs:
   checks:
+    concurrency:
+      group: unfiltered-native-pipboy-checks-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -27,6 +28,13 @@ jobs:
         run: |
           git rev-parse HEAD
           rustc --version
+      - name: Restore dependency compilation cache (Linux)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # upstream CI v2 pin
+        with:
+          workspaces: engine -> target
+          key: unfiltered-pipboy-linux-checks-v1
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/feature/unfiltered-native-pipboy' }}
       - name: Native play compile check
         working-directory: engine
         run: cargo check --release --locked -p nvf-play
@@ -39,6 +47,9 @@ jobs:
   windows:
     needs: checks
     if: github.ref == 'refs/heads/feature/unfiltered-native-pipboy'
+    concurrency:
+      group: unfiltered-native-pipboy-windows-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: windows-latest
     timeout-minutes: 120
     env:
@@ -57,6 +68,13 @@ jobs:
         run: |
           git rev-parse HEAD
           rustc --version
+      - name: Restore dependency compilation cache (Windows)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # upstream CI v2 pin
+        with:
+          workspaces: engine -> target
+          key: unfiltered-pipboy-windows-x64-v1
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/feature/unfiltered-native-pipboy' }}
       - name: Build Windows game executable
         working-directory: engine
         run: cargo build --release --locked -p nvforever

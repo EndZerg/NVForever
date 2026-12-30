@@ -62,6 +62,7 @@
 
 pub mod marker;
 pub(super) mod unfiltered_data;
+mod unfiltered_map;
 pub mod touch_map;
 pub(crate) mod model;
 pub(crate) mod outline;
@@ -407,6 +408,9 @@ pub struct DataState {
     native_rows: Vec<(u32, &'static str)>,
     native_drawn: Vec<(u32, &'static str)>,
     native_detail: bool,
+    native_map: bool,
+    native_map_quest: String,
+    native_map_drawn: String,
     /// Each tab's selected row and first row shown, and how many rows fit when last drawn.
     sel: [usize; 5],
     first: [usize; 5],
@@ -929,6 +933,8 @@ pub fn prepare(
     };
     let _ = resolve_outline_res_scale(&mut state, data.as_deref());
     let open = (pip.open() && pip.page == Page::Data).then(|| pip.tab());
+    // XML preparation owns its published viewport, even if a tile page falls back.
+    unfiltered_map::set_mode(&mut state,false);
     let early = Early {
         // The list the player saw last frame was the tile page's, on a tab it draws: the wheel
         // over it is that page's scroll.
@@ -960,7 +966,7 @@ pub(crate) fn prepares_early(switch: Option<&crate::tiles::vanilla::TileMenus>) 
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands,
-    bodies: Query<(Entity, &PageBody, Option<&super::unfiltered::DataOverview>)>,
+    bodies: Query<(Entity, &PageBody, Option<&super::unfiltered::DataOverview>, Option<&super::unfiltered::MapOverview>)>,
     added: Query<(), Added<PageBody>>,
     pip: Res<PipBoy>,
     screen: Option<Res<PipBoyScreen>>,
@@ -978,11 +984,13 @@ pub fn draw(
     };
     let _ = resolve_outline_res_scale(&mut state, tools.data.as_deref());
     let st = &mut *state;
-    let body = bodies.iter().find(|(_, b, _)| b.page == Page::Data && pip.open());
+    let body = bodies.iter().find(|(_, b, _, _)| b.page == Page::Data && pip.open());
+    let native_map = !prepares_early(switch.as_deref()) && body.is_some_and(|(_,b,_,m)| m.is_some() && matches!(b.tab,LOCAL|WORLD));
+    unfiltered_map::set_mode(st,native_map);
     let view = if prepares_early(switch.as_deref()) {
         // Prepared before the frame, for the tab the body was made for.
         let tab = match (body, st.prepared.as_ref()) {
-            (Some((_, b, _)), Some(p)) if p.view.tab == b.tab => b.tab,
+            (Some((_, b, _, _)), Some(p)) if p.view.tab == b.tab => b.tab,
             _ => {
                 // Drawn from its tiles (or not shown): its refit, if any, is done, so the frame's
                 // click is taken now, against the highlight box as laid out for good (#3324).
@@ -1014,16 +1022,16 @@ pub fn draw(
     } else {
         // `MapMenu` off: prepared and drawn here, the question sent by this system in the frame it
         // was asked in, after the page's own preparation (before 2026-11-12 it was sent during it).
-        let view = step(st, body.map(|(_, b, _)| b.tab), screen.as_deref(), &mut game, &mut input, &mut tools.images, None);
+        let view = step(st, body.map(|(_, b, _, _)| b.tab), screen.as_deref(), &mut game, &mut input, &mut tools.images, None);
         flush_travel(st, &mut input);
         match view {
             Some(v) => v,
             None => return,
         }
     };
-    let Some((body, _, modern)) = body else { return };
+    let Some((body, _, modern, _)) = body else { return };
     let modern = modern.is_some() && matches!(view.tab, QUESTS | NOTES) && view.popup.is_none();
-    let metadata_changed = st.native_detail != modern || (modern && st.native_drawn != st.native_rows);
+    let metadata_changed = st.native_detail != modern || (modern && st.native_drawn != st.native_rows) || (native_map && st.native_map_drawn != st.native_map_quest);
     // The hand-built body is drawn: its map window is the file's numbers again.
     st.map_window = None;
     if added.get(body).is_err() && !metadata_changed && st.shown.as_ref() == Some(&view) {
@@ -1048,9 +1056,12 @@ pub fn draw(
     }
     commands.entity(body).despawn_children().with_children(|p| {
         if modern { unfiltered_data::show(p, &mut c, st, &view); }
+        else if native_map { unfiltered_map::show(p,&mut c,st,&view); }
         else { show(p, &mut c, st, &view); }
     });
     if modern { st.native_drawn.clone_from(&st.native_rows); } else { st.native_drawn.clear(); }
+    if native_map { st.native_map_drawn.clone_from(&st.native_map_quest); }
+    else { st.native_map_drawn.clear(); }
     st.native_detail = modern;
     st.shown = Some(view);
 }
@@ -1146,6 +1157,9 @@ fn step(st: &mut DataState, open: Option<usize>, screen: Option<&PipBoyScreen>, 
     let on_map = pointer.filter(|_| !on_button(st, tab, pointer));
     let mut view = build(st, tab, &lists, game, on_map, pointer.is_some());
     st.native_rows = unfiltered_data::metadata(tab, &lists, game);
+    if st.native_map && matches!(tab,LOCAL|WORLD) {
+        st.native_map_quest = st.active_quest.map(|q| quest_name(game,q)).unwrap_or_default();
+    }
     touch_map::finish(st, &view, direct_map.and_then(|frame| frame.1));
     // A click on a map is resolved against the highlight box as drawn for good (#3324): here for
     // the hand-built page; the page drawn from the file may lay the map out again (its refit,
@@ -2083,6 +2097,7 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
     if notches != 0.0 {
         match tab {
             LOCAL | WORLD => {
+                if !st.native_map || pointer.is_none_or(|p| map_window(st,tab).contains(p)) {
                 let before = st.magnify[tab].max(ZOOM.0);
                 st.magnify[tab] = (before * ZOOM_STEP.powf(notches)).clamp(ZOOM.0, ZOOM.1);
                 // The player's tweak keeps the place under the pointer there: the map is
@@ -2090,7 +2105,9 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
                 // growth [design: docs/design/tweaks.md].
                 let at_pointer = game.script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.map_zoom_at_pointer);
                 if let Some(p) = in_window(map_window(st, tab), pointer).filter(|_| at_pointer) {
-                    st.drag -= (p - MAP_MID) * (st.magnify[tab] / before - 1.0);
+                    let mid = if st.native_map { map_window(st,tab).size()/2.0 } else { MAP_MID };
+                    st.drag -= (p - mid) * (st.magnify[tab] / before - 1.0);
+                }
                 }
             }
             NOTES | QUESTS if native_or_stock_pane(st.native_detail,tab,pointer,st.pane_rect) => pane.notches += notches,
@@ -3042,7 +3059,7 @@ fn hand_built_window() -> Rect {
 /// it published one for this tab ([`DataState::publish_map`]); else the hand-built page's. With
 /// the file's numbers the two are the same.
 fn map_window(st: &DataState, tab: usize) -> Rect {
-    st.map_window.filter(|w| w.0 == tab).map_or_else(hand_built_window, |w| w.1)
+    st.map_window.filter(|w| w.0 == tab).map_or_else(|| if st.native_map && matches!(tab,LOCAL|WORLD) { unfiltered_map::WINDOW } else { hand_built_window() }, |w| w.1)
 }
 
 /// Move the map cursor `at` by the right stick `v` for `dt` seconds, kept in the window;
@@ -3596,7 +3613,9 @@ fn blank_map(st: &mut DataState, tab: usize) -> MapShown {
         st.travel_marker = None;
         st.companions_under.clear();
     }
-    empty_map()
+    let mut m=empty_map();
+    if st.native_map { m.cursor=map_window(st,tab).size()/2.0; }
+    m
 }
 
 fn empty_map() -> MapShown {
@@ -3944,7 +3963,7 @@ fn local_map(st: &mut DataState, game: &Game, pointer: Option<Vec2>) -> MapShown
     // Quest markers stay inside the window [documented: map_menu.xml
     // LocalMapQuestMarkerTemplate, clamped to the view rectangle].
     let targets: Vec<Target> = quest_targets(st, game).into_iter().filter(|t| t.interior == loc.interior && (t.interior.is_some() || t.world == loc.world)).collect();
-    let quests = targets.iter().map(|t| local_quest_corner(on_map(t.pos[0], t.pos[1]))).collect();
+    let quests = targets.iter().map(|t| local_quest_corner(on_map(t.pos[0], t.pos[1]),extent)).collect();
     let target_uvs = targets.iter().map(|t| (t.form, view.local_uv(t.pos[0], t.pos[1]))).collect();
     let (cursor, label, under) = place_cursor(st, LOCAL, pointer, &mut marks, &names);
     // The page drawn from the file keeps every door and marker here as its rows, those panned out
@@ -3964,7 +3983,7 @@ fn local_map(st: &mut DataState, game: &Game, pointer: Option<Vec2>) -> MapShown
     log_custom(st, LOCAL, custom);
     st.custom_on_map[LOCAL] = custom.map(|c| on_map(c.pos[0], c.pos[1]));
     let custom_uv = custom.map(|c| view.local_uv(c.pos[0], c.pos[1]));
-    let custom = custom.map(|c| local_quest_corner(on_map(c.pos[0], c.pos[1])));
+    let custom = custom.map(|c| local_quest_corner(on_map(c.pos[0], c.pos[1]),extent));
     let world = WorldParts {
         view,
         texture: String::new(),
@@ -3989,10 +4008,10 @@ fn quest_corner(at: Vec2) -> Vec2 {
 
 /// A Local Map quest marker's top left, kept inside the window [documented: map_menu.xml
 /// LocalMapQuestMarkerTemplate, clamped to the view rectangle].
-fn local_quest_corner(at: Vec2) -> Vec2 {
+fn local_quest_corner(at: Vec2, extent: Vec2) -> Vec2 {
     let (w, h) = (QUEST_MARKER, QUEST_MARKER * QUEST_ASPECT);
     let c = quest_corner(at);
-    Vec2::new(c.x.clamp(0.0, MAP.width() - w), c.y.clamp(0.0, MAP.height() - 0.75 * h))
+    Vec2::new(c.x.clamp(0.0, (extent.x-w).max(0.0)), c.y.clamp(0.0, (extent.y-0.75*h).max(0.0)))
 }
 
 /// The World Map's waypoint nodes and dotted lines (#1954): with the player's arrow
@@ -4371,7 +4390,7 @@ fn on_bar_press(e: On<PointerPress>, hits: Query<&BarHit>, state: Option<ResMut<
 fn show(p: &mut ChildSpawnerCommands, c: &mut Ctx, st: &mut DataState, v: &View) {
     heading(p, c, &v.place, &v.when);
     match &v.body {
-        Body::Map(m) => map(p, c, m),
+        Body::Map(m) => map(p, c, m, hand_built_window(),true),
         Body::List { rows, first, boxed, right } => {
             st.fit[v.tab] = list(p, c, MAIN.min + LIST.min, LIST.height(), true, rows, *first, *boxed, Some(v.tab));
             // Under the hints' rect when any shows, a button's height higher on the tabs
@@ -4950,9 +4969,9 @@ pub fn wave_moves(time: Res<Time<Real>>, radio: Option<Res<Radio>>, mut scope: R
 
 /// A map in its window: the picture, the markers, the player's arrow and the highlight
 /// box; the window takes drags.
-fn map(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MapShown) {
-    let o = MAIN.min + MAP.min;
-    p.spawn((Node { overflow: Overflow::clip(), ..at(o.x, o.y, MAP.width(), MAP.height()) }, Pickable::IGNORE)).with_children(|p| {
+fn map(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MapShown,window:Rect,inline_labels:bool) {
+    let o = window.min;
+    p.spawn((Node { overflow: Overflow::clip(), ..at(o.x, o.y, window.width(), window.height()) }, Pickable::IGNORE)).with_children(|p| {
         if let Some((path, r)) = &m.picture {
             c.image(p, path, at(r.min.x, r.min.y, r.width(), r.height()), c.bright().with_alpha(MAP_ALPHA / 255.0));
         }
@@ -5032,8 +5051,8 @@ fn map(p: &mut ChildSpawnerCommands, c: &mut Ctx, m: &MapShown) {
         for mk in m.marks.iter().filter(|mk| mk.highlighted) {
             marker(p, c, mk);
         }
-        highlight(p, c, m.cursor, m.label.as_deref(), m.detail.as_deref());
-        p.spawn((at(0.0, 0.0, MAP.width(), MAP.height()), MapHit, Pickable::default()));
+        highlight(p,c,m.cursor,m.label.as_deref().filter(|_|inline_labels),m.detail.as_deref().filter(|_|inline_labels));
+        p.spawn((at(0.0,0.0,window.width(),window.height()),MapHit,Pickable::default()));
     });
 }
 
@@ -7185,7 +7204,7 @@ mod tests {
         assert!((long - 46.0).abs() < 0.01, "{long}");
         // The Local Map shows the same marker x / 28 right of its middle, and no line.
         let local = local_map(&mut st, &game, None);
-        assert!(near(local.custom.unwrap(), local_quest_corner(MAP_MID + Vec2::new(x / LOCAL_SCALE, 0.0))), "{:?}", local.custom);
+        assert!(near(local.custom.unwrap(), local_quest_corner(MAP_MID + Vec2::new(x / LOCAL_SCALE, 0.0),MAP.size())), "{:?}", local.custom);
         assert!(local.lines.is_empty() && local.nodes.is_empty());
         // Moved from the Local Map: 100 left of its middle is 2800 west of the player.
         st.cursor[LOCAL] = Some(MAP_MID - Vec2::new(100.0, 0.0));

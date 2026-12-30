@@ -117,6 +117,10 @@ pub struct InventoryOverview;
 #[derive(Component)]
 pub struct DataOverview;
 
+/// Opt-in map layout over the original native map model.
+#[derive(Component)]
+pub struct MapOverview;
+
 #[derive(Component)]
 struct SectionButton(Section);
 
