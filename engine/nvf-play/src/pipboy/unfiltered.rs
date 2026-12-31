@@ -148,31 +148,48 @@ fn click(
     }
 }
 
-/// Fit in the existing top margin, outside the native MAIN rectangle.
-/// All native lower subtabs remain visible, including Skills and Notes.
+/// Keep the navigation within the existing top margin. Device edges have
+/// extra clearance for the physical bezel; the flat screen uses the full width.
+fn navigation_rects(screen: bool) -> [Rect; 5] {
+    let (top, height, inset) = if screen { (2.0, 46.0, 0.0) } else { (12.0, 36.0, 16.0) };
+    let cell = (frame::MAIN.width() - 2.0 * inset) / 5.0;
+    std::array::from_fn(|i| {
+        let x = frame::MAIN.min.x + inset + i as f32 * cell;
+        Rect::new(x, top, x + cell - 3.0, top + height)
+    })
+}
+
+/// Icon and text use the same local coordinates as the button hit area.
+fn navigation_content(width: f32, height: f32) -> (Rect, Rect) {
+    let icon_size = (height - 10.0).min(26.0);
+    let icon = Rect::from_corners(Vec2::new(6.0, (height - icon_size) / 2.0),
+        Vec2::new(6.0 + icon_size, (height + icon_size) / 2.0));
+    let label = Rect::new(icon.max.x + 5.0, 3.0, width - 5.0, height - 3.0);
+    (icon, label)
+}
+
+/// All native lower subtabs remain visible until their replacement preserves
+/// access to every original function, including Skills and Notes.
 pub(super) fn draw(root:&mut ChildSpawnerCommands,c:&mut Ctx,page:Page,tab:usize){
     let current=Section::current(page,tab);
-    let cell=frame::MAIN.width()/5.0;
-    // The device bezel rounds into the top of the canvas at its left and right edges.
-    let (y, height) = if c.kit.screen { (4.0, 40.0) } else { (28.0, 20.0) };
-    let icon_size = (height - 6.0_f32).min(21.0);
+    let rects = navigation_rects(c.kit.screen);
     let bright=c.bright();
     let ink=crate::interface::pipboy_amber(frame::LINE);
-    c.line(root, frame::MAIN.min.x, y + height, frame::MAIN.width(), 2.0, ink);
-    for (i,section) in Section::ALL.into_iter().enumerate(){
-        let x=frame::MAIN.min.x+i as f32*cell;
-        let width=cell-4.0;
+    c.line(root, rects[0].min.x, rects[0].max.y, rects[4].max.x - rects[0].min.x, 2.0, ink);
+    for (i,(section,r)) in Section::ALL.into_iter().zip(rects).enumerate(){
+        let (width,height) = (r.width(),r.height());
+        let (icon,label) = navigation_content(width,height);
         let selected=current==section;
         let color = if selected { bright } else { crate::interface::pipboy_amber(frame::DIMMED) };
-        root.spawn((crate::interface::at(x,y,width,height),SectionButton(section),Pickable::default()))
+        root.spawn((crate::interface::at(r.min.x,r.min.y,width,height),SectionButton(section),Pickable::default()))
             .with_children(|b|{
                 if selected {
                     c.boxed(b, Rect::new(0.0, 0.0, width, height), bright, Some(ink.with_alpha(0.29)));
                 } else if i > 0 {
                     c.line(b, 0.0, 3.0, 1.0, height - 6.0, ink.with_alpha(0.7));
                 }
-                glyph(b, c, section.icon(), Vec2::new(7.0, (height - icon_size) / 2.0), icon_size, color);
-                c.compact_text(b, TITLE_FONT, section.name(), Rect::new(icon_size + 12.0, 2.0, width - 6.0, height - 2.0), Align::Centre, color);
+                glyph(b, c, section.icon(), icon.min, icon.width(), color);
+                c.compact_text(b, TITLE_FONT, section.name(), label, Align::Centre, color);
             }).observe(click);
     }
 }
@@ -180,6 +197,24 @@ pub(super) fn draw(root:&mut ChildSpawnerCommands,c:&mut Ctx,page:Page,tab:usize
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn unfiltered_navigation_larger_targets_fit_without_overlapping_page() {
+        for screen in [false, true] {
+            let rects = navigation_rects(screen);
+            for r in rects {
+                assert!(r.min.x >= frame::MAIN.min.x && r.max.x <= frame::MAIN.max.x);
+                assert!(r.min.y >= 0.0 && r.max.y + 2.0 <= frame::MAIN.min.y);
+                assert!(r.height() >= if screen { 46.0 } else { 36.0 });
+                let (icon,label) = navigation_content(r.width(),r.height());
+                assert!(icon.max.x < label.min.x);
+                assert!(icon.min.y >= 0.0 && icon.max.y <= r.height());
+                assert!(label.max.x <= r.width() && label.max.y <= r.height());
+                assert!(label.width() > 100.0 && label.height() > 20.0);
+            }
+            assert!(rects.windows(2).all(|pair| pair[0].max.x < pair[1].min.x));
+        }
+    }
+
     #[test]
     fn unfiltered_pipboy_all_native_tabs_have_exactly_one_section(){
         for page in Page::ALL{
