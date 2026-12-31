@@ -7,7 +7,20 @@ pub(in crate::pipboy) const RECORDS: Rect = Rect { min: Vec2::new(184.0,50.0), m
 pub(in crate::pipboy) const DETAIL: Rect = Rect { min: Vec2::new(473.0,50.0), max: Vec2::new(905.0,595.0) };
 const LIST_TOP: f32 = 91.0;
 const LIST_HEIGHT: f32 = 490.0;
-const PITCH: f32 = 49.0;
+const PITCH: f32 = 60.0;
+const ACTION_TOP: f32 = 123.0;
+const ACTION_HEIGHT: f32 = 36.0;
+const ACTION_GAP: f32 = 5.0;
+
+fn action_rect(index: usize) -> Rect {
+    let y = ACTION_TOP + index as f32 * (ACTION_HEIGHT + ACTION_GAP);
+    Rect::new(481.0, y, 897.0, y + ACTION_HEIGHT)
+}
+
+fn detail_layout(actions: usize) -> (Rect, Rect) {
+    let top = if actions == 0 { ACTION_TOP } else { action_rect(actions - 1).max.y + 10.0 };
+    (Rect::new(481.0, top, 897.0, top + 32.0), Rect::new(481.0, top + 36.0, 897.0, 587.0))
+}
 const ROW_CAPACITY:usize=(LIST_HEIGHT/PITCH) as usize;
 const FONT: usize = 3;
 
@@ -117,10 +130,10 @@ fn records(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View,rows
         else { c.line(p,219.0,y+PITCH-2.0,240.0,1.0,amber(55.0)); }
         let color=if r.done { bright.with_alpha(DONE_ALPHA) } else { bright };
         if matches!(r.mark,Mark::Filled) { c.line(p,222.0,y+5.0,3.0,PITCH-12.0,bright); }
-        label(p,c,&r.text,Rect::new(231.0,y+2.0,455.0,y+25.0),Align::Left,color);
+        label(p,c,&r.text,Rect::new(231.0,y+3.0,455.0,y+33.0),Align::Left,color);
         if let Some(&(id,status))=st.native_rows.get(i) {
             let status=if v.tab==QUESTS && matches!(r.mark,Mark::Filled) && !r.done {"Tracked"} else {status};
-            label(p,c,status,Rect::new(231.0,y+26.0,455.0,y+43.0),Align::Left,amber(175.0));
+            label(p,c,status,Rect::new(231.0,y+34.0,455.0,y+54.0),Align::Left,amber(175.0));
             record_hit(p,box_,v.tab,id);
         }
     }
@@ -138,7 +151,7 @@ fn records(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View,rows
     if rows.is_empty() { label(p,c,"No records",Rect::new(196.0,135.0,455.0,164.0),Align::Centre,bright); }
 }
 
-fn actions(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View,selected:Option<&Row>,right:&Right) {
+fn actions(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View,selected:Option<&Row>,right:&Right) -> usize {
     let mut buttons=v.buttons.clone();
     if v.tab==QUESTS && selected.is_some_and(|r|!r.done) && !buttons.iter().any(|b|matches!(b.kind,ButtonKind::MakeActive)) {
         buttons.insert(0,Button{hint:Hint::new("Track quest",a_key(),false),kind:ButtonKind::MakeActive});
@@ -148,14 +161,15 @@ fn actions(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&View,sele
     }
     let mut rects=Vec::new();
     for (i,b) in buttons.iter().enumerate() {
-        let y=115.0+i as f32*23.0;
-        let r=Rect::new(481.0,y,897.0,y+21.0);
+        let r=action_rect(i);
         c.boxed(p,r,amber(LINE),None);
-        label(p,c,&b.hint.text(),Rect::new(r.min.x+5.0,r.min.y+1.0,r.max.x-5.0,r.max.y-1.0),Align::Left,b.hint.color(c.kit.text()));
+        label(p,c,&b.hint.text(),Rect::new(r.min.x+8.0,r.min.y+4.0,r.max.x-8.0,r.max.y-4.0),Align::Centre,b.hint.color(c.kit.text()));
         p.spawn((at(r.min.x,r.min.y,r.width(),r.height()),ButtonHit(b.kind),Pickable::default())).observe(on_button_click);
         rects.push(r);
     }
+    let count = rects.len();
     st.button_rects=(v.tab,rects);
+    count
 }
 
 // Wrap at the real text width. Use native bitmap lines and a clipped window, so
@@ -212,14 +226,14 @@ pub(super) fn show(p:&mut ChildSpawnerCommands,c:&mut Ctx,st:&mut DataState,v:&V
     records(p,c,st,v,rows,*first);
     panel(p,c,DETAIL,if v.tab==QUESTS {"QUEST DETAIL"} else {"RECORD DETAIL"});
     let selected=rows.get(st.sel[v.tab]);
-    if let Some(r)=selected { label(p,c,&r.text,Rect::new(481.0,85.0,897.0,111.0),Align::Left,c.bright()); }
-    actions(p,c,st,v,selected,right);
+    if let Some(r)=selected { label(p,c,&r.text,Rect::new(481.0,85.0,897.0,119.0),Align::Left,c.bright()); }
+    let action_count = actions(p,c,st,v,selected,right);
     st.text_max=0.0;
     st.pane_rect=None;
     st.pane_page=None;
-    let bounds=Rect::new(481.0,217.0,897.0,587.0);
+    let (heading_rect, bounds) = detail_layout(action_count);
     let heading=match right { Right::Objectives{..}=>"OBJECTIVES / LOG",Right::Text{..}=>"TEXT",Right::Image(_)=>"IMAGE",Right::Audio{..}=>"HOLOTAPE",_=>"" };
-    label(p,c,heading,Rect::new(481.0,190.0,897.0,214.0),Align::Left,c.bright());
+    label(p,c,heading,heading_rect,Align::Left,c.bright());
     match right {
         Right::Objectives{rows,first}=>{
             let lines=objective_lines(c,rows,bounds.width()-SCROLLBAR-32.0);
@@ -271,10 +285,25 @@ mod tests {
     }
     #[test]
     fn unfiltered_data_last_page_keeps_full_scroll_capacity() {
-        assert_eq!(ROW_CAPACITY,10);
+        assert_eq!(ROW_CAPACITY,8);
         assert_eq!(visible_rows(13,11),2);
-        assert_eq!(visible_rows(13,3),ROW_CAPACITY);
+        assert_eq!(visible_rows(13,5),ROW_CAPACITY);
         assert_eq!(visible_rows(0,0),0);
+    }
+    #[test]
+    fn unfiltered_data_action_rects_and_detail_do_not_overlap() {
+        for count in 0..=4 {
+            let (heading, detail) = detail_layout(count);
+            for i in 0..count {
+                let button = action_rect(i);
+                assert!(button.max.y < heading.min.y);
+                assert!(button.min.x >= DETAIL.min.x && button.max.x <= DETAIL.max.x);
+                if i > 0 { assert!(action_rect(i - 1).max.y < button.min.y); }
+            }
+            assert!(heading.max.y < detail.min.y);
+            assert!(detail.height() > 0.0 && detail.max.y < DETAIL.max.y);
+        }
+        assert_eq!(action_rect(0).height(), 36.0);
     }
     #[test]
     fn unfiltered_data_panels_fit() {
