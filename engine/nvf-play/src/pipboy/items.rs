@@ -879,7 +879,7 @@ pub(crate) fn draw(
     // two lines taking more room (owner's playtest list 7 item 15).
     let compact = modern.is_some() && !panel;
     let heights = if compact { vec![unfiltered_inventory::ROW_HEIGHT; m.list(Side::Player).rows.len()] } else { row_heights(&mut c, m) };
-    let list_height = if compact { unfiltered_inventory::LIST_HEIGHT } else { LIST.height() };
+    let list_height = if compact { unfiltered_inventory::list_height(pip.tab()) } else { LIST.height() };
     let first = scroll.as_mut().map(|s| s.bypass_change_detection().resolve(m, &heights, list_height)).unwrap_or_else(|| {
         if m.pointer_pick { m.scroll[Side::Player as usize].min(heights.len()) } else { first_shown(&heights, m.scroll[Side::Player as usize], m.selected[Side::Player as usize], list_height) }
     });

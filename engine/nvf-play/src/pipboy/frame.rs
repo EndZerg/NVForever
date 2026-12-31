@@ -816,7 +816,8 @@ pub fn draw(
 
 /// What a hand-built page has inside the shell: the tab line and the body its module fills.
 fn hand_built_page(r: &mut ChildSpawnerCommands, c: &mut Ctx, page: Page, tab: usize, modern: bool) {
-    if modern {
+    // Inventory keeps the original bottom category strip; no duplicate rail.
+    if modern && page != Page::Items {
         modern_subsection_line(r, c, page, tab);
     } else {
         tab_line(r, c, page, tab);
