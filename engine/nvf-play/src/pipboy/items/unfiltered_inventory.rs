@@ -302,7 +302,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands,c: &mut Ctx,m: &MenuModel,first:
 #[cfg(test)]
 #[test]
 fn unfiltered_inventory_panels_and_rows_fit() {
-    assert!(TABLE.max.x < DETAIL.min.x);
+    const { assert!(TABLE.max.x < DETAIL.min.x); }
     assert_eq!(TABLE.min.x, super::super::frame::MAIN.min.x);
     for tab in 0..5 {
         let top = list_top(tab);

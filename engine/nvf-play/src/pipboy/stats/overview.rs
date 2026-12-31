@@ -385,7 +385,7 @@ mod tests {
                 assert!(art.contains(anchor));
             }
         }
-        assert!(NEEDS_TOP + 2.0 * 30.0 + 28.0 < LEFT.max.y);
+        const { assert!(NEEDS_TOP + 2.0 * 30.0 + 28.0 < LEFT.max.y); }
     }
 
     #[test]
