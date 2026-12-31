@@ -124,6 +124,12 @@ pub struct MapOverview;
 #[derive(Component)]
 struct SectionButton(Section);
 
+/// Presentation-only quality profile. Does not select a page implementation:
+/// XML pages keep their original layout and input even when the preview is on.
+pub(super) fn sharp_rendering(enabled: bool, coop: bool, live: bool) -> bool {
+    enabled && !coop && !live
+}
+
 pub(super) fn available(enabled:bool,tiled:bool,coop:bool,live:bool,modal:bool)->bool{
     enabled && !tiled && !coop && !live && !modal
 }

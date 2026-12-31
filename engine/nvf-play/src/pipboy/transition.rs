@@ -218,6 +218,16 @@ impl ScreenLook {
         ScreenLook { roll, gain, add: add / 255.0, ..default() }
     }
 
+    /// Sharper opt-in screen: keep the original roll, wash, brightness and
+    /// normalized material bounds, but remove the tent blur and reduce noise.
+    fn with_unfiltered_clarity(mut self, sharp: bool) -> Self {
+        if sharp {
+            self.soften = 0.0;
+            self.noise = SCREEN_NOISE * 0.25;
+        }
+        self
+    }
+
     /// As the material takes it (nvf_assets `NifSurface::pipboy_a`, `pipboy_b`).
     pub fn surface(&self) -> (Vec4, Vec4) {
         (Vec4::new(self.roll, 1.0 - self.gain, self.add, CANVAS.y / TARGET.y as f32), Vec4::new(self.soften, self.noise, CANVAS.x / TARGET.x as f32, 0.0))
@@ -300,10 +310,13 @@ impl PageChange {
 
 /// Each frame: start a change when the page or the tab on the arm changed, run it, and put
 /// the look in [`ScreenLook`] (module docs).
-pub fn run(time: Res<Time<Real>>, paused: Res<crate::pause::Paused>, pip: Res<PipBoy>, mut change: ResMut<PageChange>, mut look: ResMut<ScreenLook>) {
+pub fn run(time: Res<Time<Real>>, paused: Res<crate::pause::Paused>, pip: Res<PipBoy>, mut change: ResMut<PageChange>, mut look: ResMut<ScreenLook>, quality: (Option<Res<super::unfiltered::Options>>, Option<Res<crate::lobby::CoopSwitch>>)) {
     let up = pip.open() && pip.on_arm();
     let now = up.then(|| (pip.page, pip.tab()));
     let (started, next) = change.step(now, time.delta_secs() * 1000.0, paused.0);
+    let (options, coop) = quality;
+    let sharp = super::unfiltered::sharp_rendering(options.is_some_and(|o| o.enabled), coop.is_some_and(|c| c.on), pip.live);
+    let next = next.with_unfiltered_clarity(sharp);
     if let Some(kind) = started {
         let ms = kind.millis();
         match kind {
@@ -319,6 +332,20 @@ pub fn run(time: Res<Time<Real>>, paused: Res<crate::pause::Paused>, pip: Res<Pi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unfiltered_sharp_look_keeps_material_bounds_and_transition_values() {
+        for original in [ScreenLook::default(), ScreenLook::during(Kind::Shudder, 95.0),
+            ScreenLook::during(Kind::VerticalHold, 150.0), ScreenLook::during(Kind::Tab, 20.0)] {
+            assert_eq!(original.with_unfiltered_clarity(false), original);
+            let sharp = original.with_unfiltered_clarity(true);
+            assert_eq!(sharp.soften, 0.0);
+            assert_eq!(sharp.noise, SCREEN_NOISE * 0.25);
+            assert_eq!(sharp.surface().0, original.surface().0);
+            assert_eq!(sharp.surface().1.z, original.surface().1.z);
+            assert_eq!(sharp.surface().1.w, original.surface().1.w);
+        }
+    }
 
     #[test]
     fn the_chances_pick_the_hold_first_then_the_shudder() {

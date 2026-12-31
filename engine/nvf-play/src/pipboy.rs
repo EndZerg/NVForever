@@ -1287,18 +1287,28 @@ pub struct FlatPresentation<'w, 's> {
     dismissal: Option<Res<'w, touch_presentation::DismissalSpace>>,
 }
 
-/// The scale of the image for the frame in use: 1 on the device; in the screen menu as
-/// many of the window's pixels as the canvas is drawn over, so the picture is not
-/// magnified, at most [`MAX_SCALE`]. The image is made again at that size, and the
-/// camera told, so the menus still lay out on the canvas's units.
-fn image_scale(pip: Res<PipBoy>, sizing: Option<Res<touch_presentation::PipBoySize>>, screen: Option<ResMut<PipBoyScreen>>, windows: Query<&Window, With<PrimaryWindow>>, mut images: ResMut<Assets<Image>>, mut targets: Query<&mut RenderTarget>) {
-    let Some(mut screen) = screen else { return };
-    let want = match (pip.shown() && pip.warming.is_none() && pip.frame == Frame::Screen, windows.single()) {
-        (true, Ok(w)) => (w.physical_height() as f32 * SCREEN_IMAGE_H * sizing.as_deref().map_or(1.0, touch_presentation::PipBoySize::ratio) / 960.0 / SCREEN_CROP.y).clamp(1.0, MAX_SCALE),
-        _ => 1.0,
-    };
+/// The Unfiltered preview supersamples the same logical canvas. Keeping a
+/// bounded 1.5x minimum avoids allocating a new image on every device open.
+const UNFILTERED_MIN_SCALE: f32 = 1.5;
+
+fn render_scale(flat_scale: Option<f32>, sharp: bool) -> f32 {
+    let minimum = if sharp { UNFILTERED_MIN_SCALE } else { 1.0 };
+    let want = flat_scale.filter(|v| v.is_finite()).unwrap_or(minimum).clamp(minimum, MAX_SCALE);
     // Steps of an eighth, so a window dragged a pixel does not remake the image.
-    let want = (want * 8.0).round() / 8.0;
+    (want * 8.0).round() / 8.0
+}
+
+/// Resize both the texture and its render-target scale factor: the canvas,
+/// material UV fraction and pointer coordinates stay in the original units.
+fn image_scale(pip: Res<PipBoy>, sizing: Option<Res<touch_presentation::PipBoySize>>, screen: Option<ResMut<PipBoyScreen>>, windows: Query<&Window, With<PrimaryWindow>>, mut images: ResMut<Assets<Image>>, mut targets: Query<&mut RenderTarget>, quality: (Option<Res<unfiltered::Options>>, Option<Res<crate::lobby::CoopSwitch>>)) {
+    let Some(mut screen) = screen else { return };
+    let (options, coop) = quality;
+    let sharp = unfiltered::sharp_rendering(options.is_some_and(|o| o.enabled), coop.is_some_and(|c| c.on), pip.live);
+    let flat_scale = match (pip.shown() && pip.warming.is_none() && pip.frame == Frame::Screen, windows.single()) {
+        (true, Ok(w)) => Some(w.physical_height() as f32 * SCREEN_IMAGE_H * sizing.as_deref().map_or(1.0, touch_presentation::PipBoySize::ratio) / 960.0 / SCREEN_CROP.y),
+        _ => None,
+    };
+    let want = render_scale(flat_scale, sharp);
     if want == screen.scale {
         return;
     }
@@ -2177,6 +2187,44 @@ mod tests {
         assert!(events.iter().any(|p|p.pointer_id==PIPBOY_POINTER && matches!(p.action,PointerAction::Press(PointerButton::Secondary))));
         assert!(app.world().resource::<ButtonInput<KeyCode>>().pressed(KeyCode::KeyW));
         assert!(!app.world().resource::<touch_items::TouchItems>().busy());
+    }
+
+    #[test]
+    fn unfiltered_sharp_target_preserves_logical_canvas_and_stock_fallback() {
+        assert_eq!(render_scale(None, false), 1.0);
+        assert_eq!(render_scale(None, true), 1.5);
+        assert_eq!(render_scale(Some(1.1), true), 1.5);
+        assert_eq!(render_scale(Some(1.625), true), 1.625);
+        assert_eq!(render_scale(Some(20.0), true), MAX_SCALE);
+        assert_eq!(render_scale(Some(f32::NAN), true), 1.5);
+        assert!(!unfiltered::sharp_rendering(false, false, false));
+        assert!(!unfiltered::sharp_rendering(true, true, false));
+        assert!(!unfiltered::sharp_rendering(true, false, true));
+        assert!(unfiltered::sharp_rendering(true, false, false));
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .insert_resource(PipBoy { phase: Phase::Up, frame: Frame::Device, ..default() })
+            .insert_resource(unfiltered::Options { enabled: true })
+            .add_systems(Startup, setup_screen)
+            .add_systems(Update, image_scale);
+        app.update();
+        let screen = app.world().resource::<PipBoyScreen>();
+        assert_eq!(screen.scale, 1.5);
+        let image = screen.image.clone();
+        let camera = screen.camera;
+        let size = app.world().resource::<Assets<Image>>().get(&image).unwrap().texture_descriptor.size;
+        assert_eq!((size.width, size.height), (1920, 1440));
+        let RenderTarget::Image(target) = app.world().get::<RenderTarget>(camera).unwrap() else { panic!("image target") };
+        assert_eq!(target.scale_factor, 1.5);
+        assert_eq!(Vec2::new(size.width as f32, size.height as f32) / target.scale_factor, TARGET.as_vec2());
+        app.world_mut().resource_mut::<unfiltered::Options>().enabled = false;
+        app.update();
+        let screen = app.world().resource::<PipBoyScreen>();
+        assert_eq!(screen.scale, 1.0);
+        assert_eq!(screen.image, image);
+        let size = app.world().resource::<Assets<Image>>().get(&image).unwrap().texture_descriptor.size;
+        assert_eq!((size.width, size.height), (TARGET.x, TARGET.y));
     }
 
     #[test]
