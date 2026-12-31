@@ -602,6 +602,86 @@ fn tab_line(p: &mut ChildSpawnerCommands, c: &mut Ctx, page: Page, current: usiz
     c.line(p, x, TABLINE_Y - THICK / 2.0, MAIN.max.x - x, THICK, line);
 }
 
+/// Contextual subsections of the five-section preview. Native indices are
+/// intentionally retained: the original input system still owns navigation,
+/// inventory sorting, selection, and controller/touch behavior.
+fn modern_subsections(page: Page, tab: usize) -> &'static [(usize, &'static str)] {
+    match (page, tab) {
+        (Page::Stats, 4) => &[(4, "Reputation / Stats")],
+        (Page::Stats, _) => &[(0, "Overview"), (1, "SPECIAL"), (2, "Skills"), (3, "Perks")],
+        (Page::Items, _) => &[(0, "Weapons"), (1, "Apparel"), (2, "Aid"), (3, "Misc"), (4, "Ammo")],
+        (Page::Data, 0 | 1) => &[(0, "Local Map"), (1, "World Map")],
+        (Page::Data, 4) => &[(4, "Stations")],
+        (Page::Data, _) => &[(2, "Quests"), (3, "Notes / Challenges")],
+    }
+}
+
+/// Reserve the old navigation strip, not the content area. A centered group
+/// keeps short subsections from stretching across the entire device screen.
+fn modern_subsection_rects(count: usize) -> Vec<Rect> {
+    if count == 0 { return Vec::new(); }
+    let gap = 6.0;
+    let width = ((MAIN.width() - gap * (count - 1) as f32) / count as f32).min(212.0);
+    let total = width * count as f32 + gap * (count - 1) as f32;
+    let x = MAIN.center().x - total / 2.0;
+    (0..count).map(|i| {
+        let left = x + i as f32 * (width + gap);
+        Rect::new(left, TABLINE_Y - 15.0, left + width, TABLINE_Y + 20.0)
+    }).collect()
+}
+
+fn modern_subsection_line(p: &mut ChildSpawnerCommands, c: &mut Ctx, page: Page, current: usize) {
+    let sections = modern_subsections(page, current);
+    let bright = c.bright();
+    let ink = amber(LINE);
+    for (&(index, name), r) in sections.iter().zip(modern_subsection_rects(sections.len())) {
+        let selected = index == current;
+        let local = Rect::new(0.0, 0.0, r.width(), r.height());
+        p.spawn((at(r.min.x, r.min.y, r.width(), r.height()), Clickable(PipBoyInput::Tab(index)), super::tab_swipe::Strip(super::tab_swipe::Kind::Subtabs), Pickable::default()))
+            .with_children(|b| {
+                if selected {
+                    c.boxed(b, local, ink, Some(amber(65.0).with_alpha(0.32)));
+                    c.line(b, 3.0, local.max.y - 3.0, local.width() - 6.0, 2.0, bright);
+                } else {
+                    c.boxed(b, local, ink.with_alpha(0.42), None);
+                    b.spawn((at(0.0, 0.0, local.width(), local.height()), TabHoverBox(index), Visibility::Hidden, Pickable::IGNORE)).with_children(|h| c.boxed(h, local, bright, None));
+                }
+                c.compact_text(b, super::unfiltered::TITLE_FONT, name,
+                    Rect::new(5.0, 3.0, local.width() - 5.0, local.height() - 6.0),
+                    Align::Centre, if selected { bright } else { amber(DIMMED) });
+            })
+            .observe(super::on_click)
+            .observe(on_tab_over)
+            .observe(on_tab_out);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn unfiltered_modern_subsections_keep_native_routes_and_fit_footer() {
+    for page in Page::ALL {
+        let mut covered = [false; 5];
+        for tab in 0..5 {
+            let sections = modern_subsections(page, tab);
+            assert!(sections.iter().any(|&(index, _)| index == tab));
+            let rects = modern_subsection_rects(sections.len());
+            assert!(rects.windows(2).all(|pair| pair[0].max.x < pair[1].min.x));
+            for (&(index, name), r) in sections.iter().zip(rects) {
+                assert!(index < 5 && !name.is_empty());
+                covered[index] = true;
+                assert!(r.min.x >= MAIN.min.x && r.max.x <= MAIN.max.x);
+                assert!(r.min.y >= 635.0 && r.max.y <= MAIN.max.y);
+                assert!(r.width() > 100.0 && r.height() >= 35.0);
+                let mut pip = PipBoy { page, ..Default::default() };
+                pip.tabs[page.index()] = tab;
+                pip.apply(PipBoyInput::Tab(index));
+                assert_eq!((pip.page, pip.tab()), (page, index));
+            }
+        }
+        assert!(covered.into_iter().all(|v| v));
+    }
+}
+
 /// The box shown round tab `.0` while the pointer is on it.
 #[derive(Component, Clone, Copy)]
 pub struct TabHoverBox(pub usize);
@@ -736,7 +816,11 @@ pub fn draw(
 
 /// What a hand-built page has inside the shell: the tab line and the body its module fills.
 fn hand_built_page(r: &mut ChildSpawnerCommands, c: &mut Ctx, page: Page, tab: usize, modern: bool) {
-    tab_line(r, c, page, tab);
+    if modern {
+        modern_subsection_line(r, c, page, tab);
+    } else {
+        tab_line(r, c, page, tab);
+    }
     let mut body = r.spawn((at(0.0, 0.0, CANVAS.x, CANVAS.y), PageBody { page, tab }, Pickable::IGNORE));
     if modern && page == Page::Stats && matches!(tab,0|4) {
         body.insert(super::unfiltered::StatusOverview);
