@@ -1522,7 +1522,7 @@ fn draw_marked(
         return;
     }
     if !needs_cjk_line(face, line) {
-        set_bevy_line(p, face, line.text_spaced(&face.font), x, base, color, mark);
+        set_bevy_line(p, face, line.text_spaced(&face.font), x, base, scale, color, mark);
         return;
     }
     // Keep Bevy's original shaping for consecutive primary glyphs. The fallback
@@ -1535,8 +1535,9 @@ fn draw_marked(
                 p,
                 face,
                 run.text_spaced(&face.font),
-                x + start,
+                x + start * scale,
                 base,
+                scale,
                 color,
                 mark.clone(),
             );
@@ -1550,7 +1551,7 @@ fn draw_marked(
         if face.font.needs_cjk_fallback(placed.ch) {
             if let Some((key, glyph)) = crate::cjk_font::lookup(placed.ch, face.font.size) {
                 flush(p, &mut run, start);
-                set_cjk_glyph(p, key, glyph, x + shift + placed.x, base, 1.0, color, mark.clone());
+                set_cjk_glyph(p, key, glyph, x + (shift + placed.x) * scale, base, scale, color, mark.clone());
                 continue;
             }
             native.ch = '?';
@@ -1564,12 +1565,14 @@ fn draw_marked(
     flush(p, &mut run, start);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn set_bevy_line(
     p: &mut ChildSpawnerCommands,
     face: &Face,
     text: String,
     x: f32,
     base: f32,
+    scale: f32,
     color: Color,
     mark: impl Bundle,
 ) {
@@ -1578,11 +1581,11 @@ fn set_bevy_line(
         // The line's text in the vector font, its baseline on `base`: Bevy lays it out at the
         // screen's resolution, without kerning or ligatures so it is as wide as `face.font`
         // measured it (`crate::vector_font`), in one line.
-        let font = TextFont { font_size: font_units(v.em), weight: bevy::text::FontWeight(v.weight), font_features: crate::vector_font::features(), ..TextFont::default().with_font(v.font.clone()) };
+        let font = TextFont { font_size: font_units(v.em * scale), weight: bevy::text::FontWeight(v.weight), font_features: crate::vector_font::features(), ..TextFont::default().with_font(v.font.clone()) };
         let layout = (bevy::text::LineHeight::RelativeToFont(1.0), TextLayout::new(Justify::Left, LineBreak::NoWrap));
         let shadow = |part: Vec2, alpha: f32| (TextGlow(part), bevy::ui::widget::TextShadow { offset: Vec2::ZERO, color: Color::BLACK.with_alpha(alpha) });
         let ink = color.alpha();
-        p.spawn((Node { position_type: PositionType::Absolute, left: u(x + v.shift), top: u(base - v.base), ..default() }, Pickable::IGNORE, GlowInk(ink))).with_children(|n| {
+        p.spawn((Node { position_type: PositionType::Absolute, left: u(x + v.shift * scale), top: u(base - v.base * scale), ..default() }, Pickable::IGNORE, GlowInk(ink))).with_children(|n| {
             // Dark words (black on a lit bar) have no dark glow round them.
             if dark_ink(color) {
                 n.spawn((Text::new(text), font, layout, TextColor(color), mark));
@@ -1595,7 +1598,7 @@ fn set_bevy_line(
                 let dark = Color::BLACK.with_alpha(alpha * ink);
                 for at in [Vec2::new(-r, 0.0), Vec2::new(0.0, -r), Vec2::new(-d, -d), Vec2::new(d, -d)] {
                     n.spawn((
-                        Node { position_type: PositionType::Absolute, left: u(at.x * v.em), top: u(at.y * v.em), ..default() },
+                        Node { position_type: PositionType::Absolute, left: u(at.x * v.em * scale), top: u(at.y * v.em * scale), ..default() },
                         Text::new(text.clone()),
                         font.clone(),
                         layout,
@@ -1609,7 +1612,7 @@ fn set_bevy_line(
             n.spawn((Text::new(text), font, layout, TextColor(color), shadow(DROP, DROP_ALPHA * ink), mark));
         });
     } else {
-        let size = face.font.size * 0.75;
+        let size = face.font.size * 0.75 * scale;
         p.spawn(Node { position_type: PositionType::Absolute, left: u(x), top: u(base - size), ..default() }).with_children(|n| {
             n.spawn((Text::new(text), TextFont { font_size: font_units(size), ..default() }, TextColor(color), mark));
         });
@@ -1971,6 +1974,35 @@ mod tga_consumer_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn unfiltered_scaled_vector_and_fallback_text_keep_the_requested_baseline() {
+        let _units = original_units();
+        for vector in [false, true] {
+            for scale in [0.5, 1.0, 1.5] {
+                let face = Face {
+                    font: plain_font(32.0, 12.0),
+                    image: None,
+                    vector: vector.then(|| VectorFace {
+                        font: Handle::default(), em: 24.0, weight: 400,
+                        base: 18.0, caps: false, shift: 2.0,
+                    }),
+                };
+                let line = face.font.lines("Track Quest", None).remove(0);
+                let mut world = World::new();
+                let root = world.commands().spawn_empty().with_children(|p| {
+                    set_scaled_bitmap_line(p, &face, &line, 10.0, 40.0, scale, Color::BLACK, ());
+                }).id();
+                world.flush();
+                let anchor = world.get::<Children>(root).unwrap().iter().next().unwrap();
+                let node = world.get::<Node>(anchor).unwrap();
+                assert_eq!(node.left, u(10.0 + if vector { 2.0 * scale } else { 0.0 }));
+                assert_eq!(node.top, u(40.0 - if vector { 18.0 * scale } else { 24.0 * scale }));
+                let text = world.get::<Children>(anchor).unwrap().iter().next().unwrap();
+                assert_eq!(world.get::<TextFont>(text).unwrap().font_size, font_units(24.0 * scale));
+            }
+        }
+    }
 
     /// Outside split screen a HUD system's [`HudRebuild`] is never stale, frame after
     /// frame, with or without a [`HudBuild`]: a single player's HUD is never made again
